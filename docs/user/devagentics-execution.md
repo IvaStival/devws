@@ -440,6 +440,16 @@ until you approve one:
   section with your answers, which the floor and the reviewers read. None
   approved: it shows a new round built from your comments.
 
+Any image the team wants you to judge goes on the same page, not only a
+designer's: any worker can show what it made (`references_add`, then
+`references_submit`), and the leader can show images already made
+(`design_references` with `show`). You comment on each one and approve or
+reject it, and the leader hears your answer. To put files there yourself:
+`devagentics references show <task> <step> 01.png="live view" 02.png="history"`
+(files inside the task's folder). To see one in the terminal, over SSH too:
+`devagentics references view <task> ORG/1/r2` draws it with chafa (ids from
+`devagentics references list <task>`).
+
 The page listens on `127.0.0.1:13100` (`references_port` in task.toml) while
 the team's dispatcher runs. Every account on the machine can reach 127.0.0.1,
 so its address carries a random key: without it everything is 404. Over SSH,

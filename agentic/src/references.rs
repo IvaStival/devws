@@ -248,20 +248,17 @@ fn scratch_folder(task: &Task, agent: &str) -> PathBuf {
     task.dir().join("workers").join(agent).join("scratch")
 }
 
-/// Adds a reference to the round a designer is drafting for its order's
-/// step. The file is copied, so what the user sees cannot change after.
+/// Adds an image to the round an agent is drafting for its order's step.
+/// Any agent may show the user what it made; only a role that shows
+/// references waits for the approval before it plans. The file is copied,
+/// so what the user sees cannot change after.
 pub fn add(task: &Task, agent: &str, file: &Path, note: &str) -> Result<String> {
     ensure!(
         !note.trim().is_empty(),
-        "say in the note what this direction takes from the user's images and what it changes"
+        "say in the note what this image shows and what the user should look at"
     );
     let (bytes, kind) = read_reference(file)?;
     task.transaction(|tx| {
-        let shows = tx
-            .state
-            .agent(agent)
-            .is_some_and(|agent| agent.shows_references);
-        ensure!(shows, "your role does not show references");
         let step = tx
             .state
             .open_order_of(agent)
@@ -358,6 +355,81 @@ pub fn submit(task: &Task, agent: &str) -> Result<(String, usize)> {
     })
 }
 
+/// The leader shows the user images the team already made for a step (a
+/// worker's mockups in its lane, say) as a round waiting for the user's
+/// answer, each with a note on what to look at. Only files in this task's
+/// folder: the leader shows the team's work, not files from elsewhere.
+pub fn show(task: &Task, step: &str, images: &[(PathBuf, String)]) -> Result<u32> {
+    ensure!(!images.is_empty(), "name the images to show");
+    ensure!(
+        images.len() <= MAX_PER_ROUND,
+        "a round shows at most {MAX_PER_ROUND} images"
+    );
+    let root = task.dir().canonicalize()?;
+    let mut files = Vec::new();
+    for (path, note) in images {
+        ensure!(
+            !note.trim().is_empty(),
+            "{}: say in its note what the user should look at",
+            path.display()
+        );
+        let file = path
+            .canonicalize()
+            .with_context(|| format!("{} is not a file", path.display()))?;
+        ensure!(
+            file.starts_with(&root) && file.is_file(),
+            "{} is not a file of this task (its lanes or the workers' scratch)",
+            path.display()
+        );
+        let (bytes, kind) = read_reference(&file)?;
+        files.push((bytes, kind, note.trim().to_string()));
+    }
+    task.transaction(|tx| {
+        ensure!(
+            tx.state.steps.iter().any(|known| known.id == step),
+            "{step} is not a step of this task"
+        );
+        let round = match latest(&tx.state, step).map(|set| (set.status, set.round, &set.agent)) {
+            Some((SetStatus::Drafting | SetStatus::Waiting, _, agent)) => {
+                bail!("{agent} already has a round of {step} open for the user")
+            }
+            Some((_, round, _)) => round + 1,
+            None => 1,
+        };
+        let folder = round_folder(task, step, round);
+        let mut items = Vec::new();
+        for (index, (bytes, kind, note)) in files.iter().enumerate() {
+            let id = format!("r{}", index + 1);
+            let name = format!("{id}.{}", kind.extension());
+            write_file(&folder, &name, bytes)?;
+            items.push(Reference {
+                id,
+                file: name,
+                kind: *kind,
+                note: note.clone(),
+                verdict: None,
+                comment: None,
+            });
+        }
+        let count = items.len();
+        tx.state.references.push(ReferenceSet {
+            step: step.to_string(),
+            agent: LEADER.to_string(),
+            round,
+            status: SetStatus::Waiting,
+            items,
+            comment: None,
+        });
+        tx.log(
+            LogKind::Plan,
+            Some(LEADER),
+            Some(step),
+            &format!("{count} images wait for the user (round {round})"),
+        );
+        Ok(round)
+    })
+}
+
 /// The user's answer to one reference.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Answer {
@@ -426,17 +498,19 @@ pub fn answer(
         let (status, agent, round) = (set.status, set.agent.clone(), set.round);
         let told = told_designer(set);
         tx.state.say(&agent, told);
-        tx.state.say(
-            LEADER,
-            format!(
-                "The user {} {agent}'s design references for step {step} (round {round}).",
-                if approved {
-                    "approved"
-                } else {
-                    "rejected all of"
-                }
-            ),
-        );
+        if agent != LEADER {
+            tx.state.say(
+                LEADER,
+                format!(
+                    "The user {} {agent}'s design references for step {step} (round {round}).",
+                    if approved {
+                        "approved"
+                    } else {
+                        "rejected all of"
+                    }
+                ),
+            );
+        }
         tx.log(
             LogKind::Plan,
             Some(&agent),
@@ -480,7 +554,12 @@ fn told_designer(set: &ReferenceSet) -> String {
     if let Some(comment) = &set.comment {
         lines.push(format!("Their comment: \"{comment}\""));
     }
-    lines.push(if set.status == SetStatus::Approved {
+    lines.push(if set.agent == LEADER {
+        format!(
+            "Pass their answer to the agent who builds {}, with each comment.",
+            set.step
+        )
+    } else if set.status == SetStatus::Approved {
         "Write your execution plan from the approved ones, following their comments.".to_string()
     } else {
         "None was approved: show a new round built from their comments (references_add, then references_submit).".to_string()
@@ -624,31 +703,14 @@ pub enum View {
     },
 }
 
+/// Where one reference's file is on this machine, and its note.
+pub fn file_of(task: &Task, id: &str) -> Result<(PathBuf, String)> {
+    let (path, item) = locate(task, id)?;
+    Ok((path, item.note))
+}
+
 pub fn view(task: &Task, id: &str) -> Result<View> {
-    let state = task.state()?;
-    let (path, item) = if let Some(item) = state.user_references.iter().find(|item| item.id == id) {
-        (user_folder(task).join(&item.file), item.clone())
-    } else {
-        let mut parts = id.split('/');
-        let (Some(step), Some(round), Some(name), None) =
-            (parts.next(), parts.next(), parts.next(), parts.next())
-        else {
-            bail!(
-                "{id} is not a reference: u1 for yours, G9/1/r2 for a designer's (design_references lists them)"
-            );
-        };
-        let set = state
-            .references
-            .iter()
-            .find(|set| set.step == step && set.round.to_string() == round)
-            .with_context(|| format!("no round {round} of {step}"))?;
-        let item = set
-            .items
-            .iter()
-            .find(|item| item.id == name)
-            .with_context(|| format!("round {round} of {step} has no {name}"))?;
-        (set.folder(task).join(&item.file), item.clone())
-    };
+    let (path, item) = locate(task, id)?;
     let bytes = std::fs::read(&path).with_context(|| format!("reading {id}"))?;
     let note = item.note.clone();
     Ok(match item.kind {
@@ -675,6 +737,35 @@ pub fn view(task: &Task, id: &str) -> Result<View> {
     })
 }
 
+/// A reference by its id: u1 for the user's, G9/1/r2 for a round's.
+fn locate(task: &Task, id: &str) -> Result<(PathBuf, Reference)> {
+    let state = task.state()?;
+    let (path, item) = if let Some(item) = state.user_references.iter().find(|item| item.id == id) {
+        (user_folder(task).join(&item.file), item.clone())
+    } else {
+        let mut parts = id.split('/');
+        let (Some(step), Some(round), Some(name), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            bail!(
+                "{id} is not a reference: u1 for yours, G9/1/r2 for a designer's (design_references lists them)"
+            );
+        };
+        let set = state
+            .references
+            .iter()
+            .find(|set| set.step == step && set.round.to_string() == round)
+            .with_context(|| format!("no round {round} of {step}"))?;
+        let item = set
+            .items
+            .iter()
+            .find(|item| item.id == name)
+            .with_context(|| format!("round {round} of {step} has no {name}"))?;
+        (set.folder(task).join(&item.file), item.clone())
+    };
+    Ok((path, item))
+}
+
 /// Every reference, for the leader: the user's images and each round.
 pub fn listing(state: &State) -> serde_json::Value {
     serde_json::json!({
@@ -689,7 +780,7 @@ pub fn listing(state: &State) -> serde_json::Value {
                 "note": item.note, "kind": item.kind, "verdict": item.verdict, "comment": item.comment,
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
-        "how": "design_references view=<id> shows one; the user answers rounds on the references page, never you",
+        "how": "design_references view=<id> shows one; show={step, images:[{file, note}]} puts the team's images on the references page for the user; the user answers rounds there, never you",
     })
 }
 
@@ -995,10 +1086,101 @@ mod tests {
             plan_refusal(&task.state().unwrap(), "designer-1", "G9"),
             None
         );
-        let error = add(&task, "designer-1", &scratch_png(&task, "a.png"), "a")
+        add(&task, "designer-1", &scratch_png(&task, "a.png"), "a").unwrap();
+        submit(&task, "designer-1").unwrap();
+        assert_eq!(
+            plan_refusal(&task.state().unwrap(), "designer-1", "G9"),
+            None,
+            "it may show the user images, and plans without waiting"
+        );
+    }
+
+    fn with_step(task: &Task, id: &str) {
+        task.transaction(|tx| {
+            tx.state.steps.push(crate::state::Step {
+                id: id.into(),
+                title: id.into(),
+                status: crate::state::StepStatus::Accepted,
+                attempts: 1,
+                spec: None,
+                review_since: None,
+            });
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn the_leader_shows_the_user_images_the_team_made_and_hears_the_answer() {
+        let (_dir, task) = task_with_designer();
+        with_step(&task, "ORG");
+        let lane = task.dir().join("lanes/docs/design");
+        std::fs::create_dir_all(&lane).unwrap();
+        std::fs::write(lane.join("01.png"), PNG).unwrap();
+        std::fs::write(lane.join("02.png"), PNG).unwrap();
+        let images = vec![
+            (lane.join("01.png"), "live view".to_string()),
+            (lane.join("02.png"), "history view".to_string()),
+        ];
+        assert_eq!(show(&task, "ORG", &images).unwrap(), 1);
+        let state = task.state().unwrap();
+        let set = latest(&state, "ORG").unwrap();
+        assert_eq!(set.status, SetStatus::Waiting);
+        assert_eq!(set.agent, LEADER);
+        assert_eq!(set.items[1].note, "history view");
+        assert!(set.folder(&task).join("r2.png").is_file());
+        assert!(
+            show(&task, "ORG", &images).is_err(),
+            "one open round per step"
+        );
+
+        let mut answers = BTreeMap::new();
+        for (id, verdict, comment) in [
+            ("r1", Verdict::Rejected, Some("more room for the chart")),
+            ("r2", Verdict::Approved, None),
+        ] {
+            answers.insert(
+                id.to_string(),
+                Answer {
+                    verdict,
+                    comment: comment.map(str::to_string),
+                },
+            );
+        }
+        answer(&task, "ORG", &answers, None).unwrap();
+        let told: Vec<_> = task
+            .state()
+            .unwrap()
+            .queue
+            .iter()
+            .filter(|message| message.to == LEADER)
+            .map(|message| message.text.clone())
+            .collect();
+        assert_eq!(told.len(), 1, "the leader hears it once: {told:?}");
+        assert!(told[0].contains("more room for the chart"), "{}", told[0]);
+        assert!(told[0].contains("agent who builds ORG"), "{}", told[0]);
+    }
+
+    #[test]
+    fn the_leader_shows_only_this_tasks_files_for_a_known_step() {
+        let (dir, task) = task_with_designer();
+        with_step(&task, "ORG");
+        let outside = dir.path().join("elsewhere.png");
+        std::fs::write(&outside, PNG).unwrap();
+        let error = show(&task, "ORG", &[(outside, "x".into())])
             .unwrap_err()
             .to_string();
-        assert!(error.contains("does not show references"), "{error}");
+        assert!(error.contains("not a file of this task"), "{error}");
+        let inside = task.dir().join("a.png");
+        std::fs::write(&inside, PNG).unwrap();
+        let error = show(&task, "../ORG", &[(inside.clone(), "x".into())])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("not a step"), "{error}");
+        let error = show(&task, "ORG", &[(inside, " ".into())])
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("note"), "{error}");
     }
 
     #[test]

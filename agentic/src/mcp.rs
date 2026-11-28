@@ -217,8 +217,29 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "design_references",
-            "The design references: the images the user gave the designers, and each round a designer showed the user with their answers. With view (u1, or G9/1/r2 from the listing) you see one: an image as itself, an HTML mockup or SVG as its source. Only the user answers a round, on the references page; you never do.",
-            json!({ "view": text("A reference's id to look at; without it, the listing") }),
+            "The design references: the images the user gave the designers, and each round shown to the user with their answers. With view (u1, or G9/1/r2 from the listing) you see one: an image as itself, an HTML mockup or SVG as its source. With show you put images the team made (mockups in a lane, a worker's scratch) on the references page, each with a note on what to look at; the user sees them there, comments on each and approves or rejects it, and you are told the answer. Only the user answers a round; you never do.",
+            json!({
+                "view": text("A reference's id to look at; without it, the listing"),
+                "show": {
+                    "type": "object",
+                    "description": "Images to put on the references page for the user",
+                    "properties": {
+                        "step": text("The step they are for"),
+                        "images": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "file": text("The image's path on this machine, inside the task's folder (~/.devagentics/tasks/<task>/…)"),
+                                    "note": text("What it shows and what the user should look at"),
+                                },
+                                "required": ["file", "note"],
+                            },
+                        },
+                    },
+                    "required": ["step", "images"],
+                },
+            }),
             &[],
         ),
         tool(
@@ -986,6 +1007,25 @@ impl Server<'_> {
                 ))
             }
             "read_plan" => crate::plans::read(self.task, &string(arguments, "step")?),
+            "design_references" if arguments["show"].is_object() => {
+                let show = &arguments["show"];
+                let step = show["step"].as_str().context("show.step is missing")?;
+                let images = show["images"]
+                    .as_array()
+                    .context("show.images is missing")?
+                    .iter()
+                    .map(|image| {
+                        let file = image["file"].as_str().context("an image has no file")?;
+                        let note = image["note"].as_str().unwrap_or_default();
+                        Ok((PathBuf::from(file), note.to_string()))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let round = crate::references::show(self.task, step, &images)?;
+                Ok(format!(
+                    "{} images of {step} (round {round}) wait for the user on the references page. Tell the user to open it from the board's DESIGN REFERENCES line; their answer comes to you.",
+                    images.len()
+                ))
+            }
             "design_references" => Ok(serde_json::to_string_pretty(&crate::references::listing(
                 &self.task.state()?,
             ))?),
@@ -2343,6 +2383,37 @@ mod tests {
         assert_eq!(content[1]["data"], base64(b"\x89PNG\r\n\x1a\nMan"));
         let (failed, text) = f.call("design_references", json!({ "view": "u7" }));
         assert!(failed, "{text}");
+    }
+
+    #[test]
+    fn the_leader_puts_the_teams_images_on_the_page_for_the_user() {
+        let f = fixture();
+        f.task
+            .transaction(|tx| {
+                tx.state.steps.push(crate::state::Step {
+                    id: "ORG".into(),
+                    title: "org chart".into(),
+                    status: crate::state::StepStatus::Accepted,
+                    attempts: 1,
+                    spec: None,
+                    review_since: None,
+                });
+                Ok(())
+            })
+            .unwrap();
+        let mockup = f.task.dir().join("lanes/docs/01.png");
+        std::fs::create_dir_all(mockup.parent().unwrap()).unwrap();
+        std::fs::write(&mockup, b"\x89PNG\r\n\x1a\nMan").unwrap();
+        let (failed, text) = f.call(
+            "design_references",
+            json!({ "show": { "step": "ORG", "images": [{ "file": mockup, "note": "live view" }] } }),
+        );
+        assert!(!failed, "{text}");
+        assert!(text.contains("wait for the user"), "{text}");
+        let state = f.task.state().unwrap();
+        let round = crate::references::latest(&state, "ORG").unwrap();
+        assert_eq!(round.items[0].note, "live view");
+        assert_eq!(round.status, crate::references::SetStatus::Waiting);
     }
 
     #[test]

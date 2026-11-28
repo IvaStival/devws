@@ -57,7 +57,7 @@ mod worker;
 mod worker_tools;
 mod workflow;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
 use devws::{CommandDevws, Devws};
 use home::Home;
@@ -506,6 +506,16 @@ enum ReferencesAction {
         #[arg(long, default_value = "")]
         note: String,
     },
+    /// Put images the team made on the page for you to answer: file=note
+    Show {
+        task: String,
+        step: String,
+        /// Each image as path="what to look at"
+        #[arg(required = true)]
+        images: Vec<String>,
+    },
+    /// Draw one image in this terminal (u1, or G9/1/r2 from `list`)
+    View { task: String, id: String },
     /// Answer a step's waiting references: each one approved or rejected
     Answer {
         task: String,
@@ -1306,6 +1316,37 @@ fn references_command(home: &Home, action: ReferencesAction) -> Result<()> {
         ReferencesAction::Give { task, image, note } => {
             let id = references::give(&Task::open(home, &task)?, &image, &note)?;
             println!("Kept as {id}: every designer reads it before showing directions.");
+        }
+        ReferencesAction::Show { task, step, images } => {
+            let images = images
+                .iter()
+                .map(|entry| {
+                    let (path, note) = entry.split_once('=').with_context(|| {
+                        format!("{entry}: write it as path=\"what to look at\"")
+                    })?;
+                    Ok((PathBuf::from(path), note.trim_matches('"').to_string()))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let task = Task::open(home, &task)?;
+            let round = references::show(&task, &step, &images)?;
+            println!(
+                "{} images of {step} (round {round}) wait for your answer: {}",
+                images.len(),
+                references_page::url(&task)?
+            );
+        }
+        ReferencesAction::View { task, id } => {
+            let task = Task::open(home, &task)?;
+            let (path, note) = references::file_of(&task, &id)?;
+            println!("{id}: {note}");
+            let (columns, rows) = ratatui::crossterm::terminal::size().unwrap_or((100, 40));
+            let status = std::process::Command::new("chafa")
+                .arg(format!("--size={}x{}", columns, rows.saturating_sub(3)))
+                .arg("--animate=off")
+                .arg(&path)
+                .status()
+                .context("chafa draws images in the terminal: install it (apt install chafa)")?;
+            ensure!(status.success(), "chafa could not draw {}", path.display());
         }
         ReferencesAction::Answer {
             task,

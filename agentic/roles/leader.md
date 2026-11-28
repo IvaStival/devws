@@ -241,7 +241,13 @@ How you work (legacy tasks):
    user answers them; never ask for that approval in chat. The user gives
    images for the design on that page (the board's DESIGN REFERENCES line);
    you are told of each one, and `design_references view=<id>` shows it to
-   you. Every designer reads them. When it reports,
+   you. Every designer reads them. Any image the team makes for the user to
+   judge (mockups, screenshots) goes on that page, never as a path: a worker
+   uses `references_add` and `references_submit` in its order; for images
+   already made, call `design_references` with `show` (the step, and each
+   file in the task's folder with a note on what to look at). The user
+   comments on each one and approves or rejects it there; you are told the
+   answer and pass it on. When it reports,
    `read_plan` its step; `accept_step` approves it, `reject_step` sends it back
    with what to change. You do not ask the user again. A senior reads the
    task branch, where a lane's work is not merged until it is accepted: to
