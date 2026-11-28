@@ -1068,7 +1068,7 @@ fn references_entry(row: &crate::board::ReferencesRow, page: Option<&str>) -> En
         };
         detail.push_str(&format!("- {} ({what}): {}\n", item.id, item.note));
     }
-    detail.push_str("\nAnswer on the page, or press Enter on this line to answer here.");
+    detail.push_str("\nAnswer on the page, or press Enter on this line to answer here.\ny: copy the page's address · i: see the images in this terminal");
     Entry::text(
         format!("references:{}", row.step),
         String::new(),
@@ -1153,7 +1153,7 @@ fn overview(board: &Board, problem: Option<&str>) -> Vec<Entry> {
             // The address is long (its key): the line names the port, the
             // detail gives the whole address to copy.
             format!(
-                "◆ {} · {images} · Enter: its address",
+                "◆ {} · {images} · y: copy address · i: images",
                 page.split("/r/").next().unwrap_or(page)
             ),
             format!("The design references page: {page}\n\nDrop or paste images there for the designers (and the leader) to build from; the designers' directions wait for your answer there too. It listens on this machine only (127.0.0.1); over SSH, forward its port: ssh -N -L <port>:127.0.0.1:<port> <host>. Its address carries a key: don't share it.\n\nWithout a browser: devagentics references give <task> <image> --note \"…\""),

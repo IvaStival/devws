@@ -109,6 +109,16 @@ pub struct Reference {
     pub verdict: Option<Verdict>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
+    /// An image the user attached to their answer: what they mean, shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub example: Option<Example>,
+}
+
+/// The user's own image for one reference, kept beside it (`r2-example.png`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Example {
+    pub file: String,
+    pub kind: FileKind,
 }
 
 /// The references a designer shows for one step, round by round.
@@ -313,6 +323,7 @@ pub fn add(task: &Task, agent: &str, file: &Path, note: &str) -> Result<String> 
             note: note.trim().to_string(),
             verdict: None,
             comment: None,
+            example: None,
         });
         Ok(id)
     })
@@ -409,6 +420,7 @@ pub fn show(task: &Task, step: &str, images: &[(PathBuf, String)]) -> Result<u32
                 note: note.clone(),
                 verdict: None,
                 comment: None,
+                example: None,
             });
         }
         let count = items.len();
@@ -435,6 +447,8 @@ pub fn show(task: &Task, step: &str, images: &[(PathBuf, String)]) -> Result<u32
 pub struct Answer {
     pub verdict: Verdict,
     pub comment: Option<String>,
+    /// An image of the user's own beside their answer: what they mean.
+    pub example: Option<Vec<u8>>,
 }
 
 /// The user's answer to a waiting round: every reference approved or
@@ -446,6 +460,24 @@ pub fn answer(
     answers: &BTreeMap<String, Answer>,
     comment: Option<&str>,
 ) -> Result<SetStatus> {
+    // Every example is checked before anything is kept.
+    let mut examples = BTreeMap::new();
+    for (id, answer) in answers {
+        let Some(bytes) = answer.example.as_ref().filter(|bytes| !bytes.is_empty()) else {
+            continue;
+        };
+        ensure!(
+            bytes.len() as u64 <= MAX_BYTES,
+            "your image for {id} is more than {} MB",
+            MAX_BYTES / (1024 * 1024)
+        );
+        let kind = FileKind::of(bytes)
+            .filter(|kind| kind.is_image())
+            .with_context(|| {
+                format!("your image for {id} is not a PNG, JPEG, WebP or SVG image")
+            })?;
+        examples.insert(id.clone(), (bytes, kind));
+    }
     task.transaction(|tx| {
         let set = tx
             .state
@@ -472,6 +504,7 @@ pub fn answer(
             "approve or reject every reference: {} not answered",
             missing.join(", ")
         );
+        let folder = set.folder(task);
         for item in &mut set.items {
             let answer = &answers[&item.id];
             item.verdict = Some(answer.verdict);
@@ -481,6 +514,11 @@ pub fn answer(
                 .map(str::trim)
                 .filter(|text| !text.is_empty())
                 .map(str::to_string);
+            if let Some((bytes, kind)) = examples.get(&item.id) {
+                let file = format!("{}-example.{}", item.id, kind.extension());
+                write_file(&folder, &file, bytes)?;
+                item.example = Some(Example { file, kind: *kind });
+            }
         }
         set.comment = comment
             .map(str::trim)
@@ -532,13 +570,21 @@ fn verdict_word(verdict: Option<Verdict>) -> &'static str {
     }
 }
 
-fn item_line(item: &Reference) -> String {
+fn item_line(set: &ReferenceSet, item: &Reference) -> String {
     let comment = item
         .comment
         .as_ref()
         .map_or_else(String::new, |comment| format!(" — \"{comment}\""));
+    let example = if item.example.is_some() {
+        format!(
+            " — with an image of theirs showing what they mean: {}/{}/{}-example (references_status copies it to your /scratch; the leader sees it with design_references view)",
+            set.step, set.round, item.id
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "- {} ({}): {}{comment}",
+        "- {} ({}): {}{comment}{example}",
         item.id,
         verdict_word(item.verdict),
         item.note
@@ -550,7 +596,7 @@ fn told_designer(set: &ReferenceSet) -> String {
         "The user answered your design references for step {} (round {}):",
         set.step, set.round
     )];
-    lines.extend(set.items.iter().map(item_line));
+    lines.extend(set.items.iter().map(|item| item_line(set, item)));
     if let Some(comment) = &set.comment {
         lines.push(format!("Their comment: \"{comment}\""));
     }
@@ -584,13 +630,13 @@ pub fn plan_section(set: &ReferenceSet) -> String {
         set.items
             .iter()
             .filter(|item| item.verdict == Some(Verdict::Approved))
-            .map(item_line),
+            .map(|item| item_line(set, item)),
     );
     let rejected: Vec<String> = set
         .items
         .iter()
         .filter(|item| item.verdict == Some(Verdict::Rejected))
-        .map(item_line)
+        .map(|item| item_line(set, item))
         .collect();
     if !rejected.is_empty() {
         lines.push(String::new());
@@ -644,6 +690,7 @@ pub fn give_bytes(task: &Task, bytes: &[u8], kind: FileKind, note: &str) -> Resu
             note: note.trim().to_string(),
             verdict: None,
             comment: None,
+            example: None,
         });
         tx.log(
             LogKind::Plan,
@@ -756,12 +803,32 @@ fn locate(task: &Task, id: &str) -> Result<(PathBuf, Reference)> {
             .iter()
             .find(|set| set.step == step && set.round.to_string() == round)
             .with_context(|| format!("no round {round} of {step}"))?;
+        // `r2-example`: the image the user attached to their answer on r2.
+        let (wanted, example) = match name.strip_suffix("-example") {
+            Some(id) => (id, true),
+            None => (name, false),
+        };
         let item = set
             .items
             .iter()
-            .find(|item| item.id == name)
+            .find(|item| item.id == wanted)
             .with_context(|| format!("round {round} of {step} has no {name}"))?;
-        (set.folder(task).join(&item.file), item.clone())
+        match (&item.example, example) {
+            (Some(attached), true) => (
+                set.folder(task).join(&attached.file),
+                Reference {
+                    file: attached.file.clone(),
+                    kind: attached.kind,
+                    note: format!(
+                        "the user's image for {wanted}: {}",
+                        item.comment.clone().unwrap_or_default()
+                    ),
+                    ..item.clone()
+                },
+            ),
+            (None, true) => bail!("the user attached no image to {wanted}"),
+            _ => (set.folder(task).join(&item.file), item.clone()),
+        }
     };
     Ok((path, item))
 }
@@ -782,6 +849,75 @@ pub fn listing(state: &State) -> serde_json::Value {
         })).collect::<Vec<_>>(),
         "how": "design_references view=<id> shows one; show={step, images:[{file, note}]} puts the team's images on the references page for the user; the user answers rounds there, never you",
     })
+}
+
+/// One reference to look at in the terminal: the user's, or one a round
+/// showed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GalleryItem {
+    pub id: String,
+    pub label: String,
+    pub file: PathBuf,
+    pub is_image: bool,
+}
+
+/// Every reference, in the order the user wants them: `first`'s rounds,
+/// then what waits for an answer, then the user's own, then the answered
+/// ones, newest first.
+pub fn gallery(task: &Task, state: &State, first: Option<&str>) -> Vec<GalleryItem> {
+    let mut rounds: Vec<&ReferenceSet> = state.references.iter().collect();
+    rounds.sort_by_key(|set| {
+        (
+            Some(set.step.as_str()) != first,
+            set.status != SetStatus::Waiting,
+            std::cmp::Reverse(set.round),
+        )
+    });
+    let (waiting, answered): (Vec<_>, Vec<_>) = rounds
+        .into_iter()
+        .partition(|set| Some(set.step.as_str()) == first || set.status == SetStatus::Waiting);
+    let round_items = |set: &ReferenceSet| -> Vec<GalleryItem> {
+        set.items
+            .iter()
+            .flat_map(|item| {
+                let example = item.example.as_ref().map(|attached| GalleryItem {
+                    id: format!("{}/{}/{}-example", set.step, set.round, item.id),
+                    label: format!(
+                        "{}/{}/{}-example · your image for {}",
+                        set.step, set.round, item.id, item.id
+                    ),
+                    file: set.folder(task).join(&attached.file),
+                    is_image: attached.kind.is_image(),
+                });
+                std::iter::once(GalleryItem {
+                    id: format!("{}/{}/{}", set.step, set.round, item.id),
+                    label: format!(
+                        "{}/{}/{} · {} · {}",
+                        set.step,
+                        set.round,
+                        item.id,
+                        match set.status {
+                            SetStatus::Waiting | SetStatus::Drafting => "waiting",
+                            _ => verdict_word(item.verdict),
+                        },
+                        item.note
+                    ),
+                    file: set.folder(task).join(&item.file),
+                    is_image: item.kind.is_image(),
+                })
+                .chain(example)
+            })
+            .collect()
+    };
+    let mut items: Vec<GalleryItem> = waiting.into_iter().flat_map(round_items).collect();
+    items.extend(state.user_references.iter().map(|item| GalleryItem {
+        id: item.id.clone(),
+        label: format!("{} · yours · {}", item.id, item.note),
+        file: user_folder(task).join(&item.file),
+        is_image: item.kind.is_image(),
+    }));
+    items.extend(answered.into_iter().flat_map(round_items));
+    items
 }
 
 /// What a designer sees: the user's images, copied into its scratch folder
@@ -811,8 +947,28 @@ pub fn worker_status(task: &Task, agent: &str) -> Result<serde_json::Value> {
         .iter()
         .filter(|set| Some(&set.step) == step.as_ref())
         .collect();
+    // The images the user attached to their answers, where it can open them.
+    let mut examples = Vec::new();
+    for set in &rounds {
+        for item in &set.items {
+            let Some(attached) = &item.example else {
+                continue;
+            };
+            let name = format!("{}-{}-{}", set.step, set.round, attached.file);
+            std::fs::create_dir_all(&folder)?;
+            std::fs::copy(set.folder(task).join(&attached.file), folder.join(&name))
+                .with_context(|| format!("copying the user's image for {}", item.id))?;
+            examples.push(serde_json::json!({
+                "for": format!("{}/{}/{}", set.step, set.round, item.id),
+                "file": format!("{SCRATCH_MOUNT}/references/{name}"),
+                "on_this_machine": folder.join(&name),
+                "their_comment": item.comment,
+            }));
+        }
+    }
     Ok(serde_json::json!({
         "user_images": given,
+        "user_examples": examples,
         "step": step,
         "rounds": rounds,
         "next": step.as_deref().and_then(|step| plan_refusal(&state, agent, step))
@@ -894,6 +1050,7 @@ mod tests {
                     Answer {
                         verdict: *verdict,
                         comment: Some(format!("about {id}")),
+                        example: None,
                     },
                 )
             })
@@ -1144,6 +1301,7 @@ mod tests {
                 Answer {
                     verdict,
                     comment: comment.map(str::to_string),
+                    example: None,
                 },
             );
         }
@@ -1159,6 +1317,27 @@ mod tests {
         assert_eq!(told.len(), 1, "the leader hears it once: {told:?}");
         assert!(told[0].contains("more room for the chart"), "{}", told[0]);
         assert!(told[0].contains("agent who builds ORG"), "{}", told[0]);
+    }
+
+    #[test]
+    fn the_gallery_starts_with_the_chosen_step_then_what_waits() {
+        let (_dir, task) = task_with_designer();
+        with_step(&task, "ORG");
+        with_step(&task, "NAV");
+        let image = task.dir().join("a.png");
+        std::fs::write(&image, PNG).unwrap();
+        show(&task, "NAV", &[(image.clone(), "menu".into())]).unwrap();
+        show(&task, "ORG", &[(image.clone(), "chart".into())]).unwrap();
+        give(&task, &image, "calm").unwrap();
+        let state = task.state().unwrap();
+        let ids: Vec<String> = gallery(&task, &state, Some("ORG"))
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(ids, ["ORG/1/r1", "NAV/1/r1", "u1"]);
+        let first = &gallery(&task, &state, None)[0];
+        assert!(first.label.contains("waiting · "), "{}", first.label);
+        assert!(first.file.is_file() && first.is_image);
     }
 
     #[test]

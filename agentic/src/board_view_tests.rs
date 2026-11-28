@@ -1921,7 +1921,7 @@ fn the_overview_always_says_where_to_give_images() {
         .unwrap();
     assert_eq!(
         row.label,
-        "◆ http://127.0.0.1:13100 · 2 images of yours · Enter: its address"
+        "◆ http://127.0.0.1:13100 · 2 images of yours · y: copy address · i: images"
     );
     assert!(
         row.detail.contains("http://127.0.0.1:13100/r/abc/"),

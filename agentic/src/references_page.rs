@@ -16,7 +16,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 /// The most a request may carry: an upload of the largest image, and its form.
-const MAX_BODY: usize = 11 * 1024 * 1024;
+/// An answer may carry an image of the user's for each of a round's eight
+/// references, each at most 10 MB.
+const MAX_BODY: usize = 90 * 1024 * 1024;
 const MAX_HEAD: usize = 16 * 1024;
 
 const PAGE_POLICY: &str = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'";
@@ -42,6 +44,26 @@ zone.addEventListener("drop", (event) => { event.preventDefault(); zone.classLis
 zone.addEventListener("click", (event) => { if (event.target === zone) input.click(); });
 document.addEventListener("paste", (event) => { if (event.clipboardData.files.length) { event.preventDefault(); take(event.clipboardData.files); } });
 input.addEventListener("change", () => show(input.files));
+// Each reference's card takes one image of the user's: dropped on the card,
+// pasted while writing its comment, or chosen.
+for (const card of document.querySelectorAll("[data-example]")) {
+  const field = card.querySelector("input[type=file]");
+  const named = card.querySelector(".chosen");
+  const fill = (files) => {
+    const image = [...files].find((file) => file.type.startsWith("image/"));
+    if (!image) return false;
+    const list = new DataTransfer();
+    list.items.add(image);
+    field.files = list.files;
+    named.textContent = image.name || "pasted image";
+    return true;
+  };
+  card.addEventListener("dragover", (event) => { event.preventDefault(); card.classList.add("over"); });
+  card.addEventListener("dragleave", () => card.classList.remove("over"));
+  card.addEventListener("drop", (event) => { event.preventDefault(); card.classList.remove("over"); fill(event.dataTransfer.files); });
+  card.addEventListener("paste", (event) => { if (fill(event.clipboardData.files)) { event.preventDefault(); event.stopPropagation(); } });
+  field.addEventListener("change", () => { named.textContent = field.files.length ? field.files[0].name : ""; });
+}
 "#;
 /// A mockup or SVG: no scripts, no network, its own sandbox even when opened
 /// on its own.
@@ -258,7 +280,7 @@ pub fn respond(task: &Task, key: &str, request: &Request) -> Response {
         ("GET", ["file", step, round, name]) => Ok(round_file(task, step, round, name)),
         ("GET", ["user", name]) => Ok(user_file(task, name)),
         ("POST", ["answer", step]) => {
-            answer(task, step, &request.body).map(|()| Response::back_to(prefix.clone()))
+            answer(task, step, request).map(|()| Response::back_to(prefix.clone()))
         }
         ("GET", ["page.js"]) => Ok(Response {
             status: 200,
@@ -299,8 +321,19 @@ fn round_file(task: &Task, step: &str, round: &str, name: &str) -> Response {
         return Response::not_found();
     };
     let found = state.references.iter().find_map(|set| {
-        let item = set.items.iter().find(|item| item.file == name)?;
-        (set.step == step && set.round.to_string() == round).then(|| (set.folder(task), item.kind))
+        if set.step != step || set.round.to_string() != round {
+            return None;
+        }
+        set.items.iter().find_map(|item| {
+            if item.file == name {
+                return Some((set.folder(task), item.kind));
+            }
+            let example = item
+                .example
+                .as_ref()
+                .filter(|example| example.file == name)?;
+            Some((set.folder(task), example.kind))
+        })
     });
     match found {
         Some((folder, kind)) => file_response(folder.join(name), kind),
@@ -318,9 +351,27 @@ fn user_file(task: &Task, name: &str) -> Response {
     }
 }
 
-/// `v_r1=approved&c_r1=…&comment=…` into each reference's answer.
-fn answer(task: &Task, step: &str, body: &[u8]) -> Result<()> {
-    let form = form_fields(body);
+/// `v_r1=approved&c_r1=…&comment=…` into each reference's answer, with
+/// `f_r1`, the image the user attached to r1, when the form is multipart.
+fn answer(task: &Task, step: &str, request: &Request) -> Result<()> {
+    let (form, mut files) = match boundary(request) {
+        Some(boundary) => {
+            let mut form = BTreeMap::new();
+            let mut files = BTreeMap::new();
+            for part in multipart(&request.body, &boundary) {
+                match part.name.strip_prefix("f_") {
+                    Some(id) => {
+                        files.insert(id.to_string(), part.body);
+                    }
+                    None => {
+                        form.insert(part.name, String::from_utf8_lossy(&part.body).to_string());
+                    }
+                }
+            }
+            (form, files)
+        }
+        None => (form_fields(&request.body), BTreeMap::new()),
+    };
     let mut answers = BTreeMap::new();
     for (name, value) in &form {
         let Some(id) = name.strip_prefix("v_") else {
@@ -336,6 +387,7 @@ fn answer(task: &Task, step: &str, body: &[u8]) -> Result<()> {
             Answer {
                 verdict,
                 comment: form.get(&format!("c_{id}")).cloned(),
+                example: files.remove(id).filter(|bytes| !bytes.is_empty()),
             },
         );
     }
@@ -348,13 +400,16 @@ fn answer(task: &Task, step: &str, body: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn upload(task: &Task, request: &Request) -> Result<()> {
-    let boundary = request
+fn boundary(request: &Request) -> Option<String> {
+    request
         .content_type
         .split(';')
         .find_map(|part| part.trim().strip_prefix("boundary="))
         .map(|boundary| boundary.trim_matches('"').to_string())
-        .context("the upload is not a multipart form")?;
+}
+
+fn upload(task: &Task, request: &Request) -> Result<()> {
+    let boundary = boundary(request).context("the upload is not a multipart form")?;
     let parts = multipart(&request.body, &boundary);
     let images: Vec<&Part> = parts
         .iter()
@@ -477,7 +532,7 @@ fn escape(text: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-const STYLE: &str = "body{font:15px/1.5 system-ui,sans-serif;margin:0 auto;max-width:1200px;padding:24px;color:#1d1d1f;background:#f6f6f4}h1{font-size:22px}h2{font-size:18px;margin-top:32px}.card{background:#fff;border:1px solid #ddd;border-radius:8px;padding:16px;margin:16px 0}.card img{max-width:100%;border:1px solid #eee}.card iframe{width:100%;height:720px;border:1px solid #eee;background:#fff}.note{color:#444;margin:8px 0}.choice label{margin-right:16px}textarea{width:100%;min-height:48px;font:inherit}button{font:inherit;padding:8px 20px;border-radius:6px;border:1px solid #333;background:#1d1d1f;color:#fff;cursor:pointer}.error{background:#fde8e8;border:1px solid #e0a0a0;padding:12px;border-radius:6px}.muted{color:#777}.given{display:flex;flex-wrap:wrap;gap:12px}.given figure{margin:0;width:220px}.given img{width:220px;border:1px solid #ddd}.drop{border:2px dashed #bbb;border-radius:8px;padding:28px;text-align:center;color:#555;cursor:pointer}.drop.over{border-color:#1d1d1f;background:#eee}.pick{text-decoration:underline;cursor:pointer}.quiet{background:none;color:#a33;border:none;padding:2px 0}";
+const STYLE: &str = "body{font:15px/1.5 system-ui,sans-serif;margin:0 auto;max-width:1200px;padding:24px;color:#1d1d1f;background:#f6f6f4}h1{font-size:22px}h2{font-size:18px;margin-top:32px}.card{background:#fff;border:1px solid #ddd;border-radius:8px;padding:16px;margin:16px 0}.card img{max-width:100%;border:1px solid #eee}.card iframe{width:100%;height:720px;border:1px solid #eee;background:#fff}.note{color:#444;margin:8px 0}.choice label{margin-right:16px}textarea{width:100%;min-height:48px;font:inherit}button{font:inherit;padding:8px 20px;border-radius:6px;border:1px solid #333;background:#1d1d1f;color:#fff;cursor:pointer}.error{background:#fde8e8;border:1px solid #e0a0a0;padding:12px;border-radius:6px}.muted{color:#777}.given{display:flex;flex-wrap:wrap;gap:12px}.given figure{margin:0;width:220px}.given img{width:220px;border:1px solid #ddd}.drop{border:2px dashed #bbb;border-radius:8px;padding:28px;text-align:center;color:#555;cursor:pointer}.drop.over{border-color:#1d1d1f;background:#eee}.pick{text-decoration:underline;cursor:pointer}.quiet{background:none;color:#a33;border:none;padding:2px 0}.card.over{outline:2px dashed #1d1d1f}.chosen{color:#1d1d1f;font-weight:600}.examples a{margin-right:12px}";
 
 fn reference_card(set: &ReferenceSet, item: &references::Reference) -> String {
     let source = format!(
@@ -498,7 +553,7 @@ fn reference_card(set: &ReferenceSet, item: &references::Reference) -> String {
         )
     };
     format!(
-        "<div class=\"card\"><p class=\"note\"><strong>{id}</strong> · {note}</p>{shown}<div class=\"choice\"><label><input type=\"radio\" name=\"v_{id}\" value=\"approved\" required> Approve</label><label><input type=\"radio\" name=\"v_{id}\" value=\"rejected\"> Reject</label></div><textarea name=\"c_{id}\" placeholder=\"Comment (optional): what to keep, what to change\"></textarea></div>",
+        "<div class=\"card\" data-example><p class=\"note\"><strong>{id}</strong> · {note}</p>{shown}<div class=\"choice\"><label><input type=\"radio\" name=\"v_{id}\" value=\"approved\" required> Approve</label><label><input type=\"radio\" name=\"v_{id}\" value=\"rejected\"> Reject</label></div><textarea name=\"c_{id}\" placeholder=\"Comment (optional): what to keep, what to change\"></textarea><p class=\"muted\">An image of yours for this one (optional): drop it on this card, paste it while writing the comment, or <label class=\"pick\">choose it<input type=\"file\" name=\"f_{id}\" accept=\"image/png,image/jpeg,image/webp,image/svg+xml\" hidden></label> <span class=\"chosen\"></span></p></div>",
         id = escape(&item.id),
         note = escape(&item.note),
     )
@@ -511,7 +566,7 @@ fn waiting_set(set: &ReferenceSet) -> String {
         .map(|item| reference_card(set, item))
         .collect();
     format!(
-        "<h2>{step} · {agent} · round {round}</h2><form method=\"post\" action=\"answer/{step}\">{cards}<p>A comment on the whole round (optional):</p><textarea name=\"comment\"></textarea><p><button type=\"submit\">Send my answer</button> <span class=\"muted\">Approve at least one and the designer plans from it; reject all and it shows a new round.</span></p></form>",
+        "<h2>{step} · {agent} · round {round}</h2><form method=\"post\" action=\"answer/{step}\" enctype=\"multipart/form-data\">{cards}<p>A comment on the whole round (optional):</p><textarea name=\"comment\"></textarea><p><button type=\"submit\">Send my answer</button> <span class=\"muted\">Approve at least one and the designer plans from it; reject all and it shows a new round.</span></p></form>",
         step = escape(&set.step),
         agent = escape(&set.agent),
         round = set.round,
@@ -536,8 +591,27 @@ fn answered_line(set: &ReferenceSet) -> String {
     } else {
         format!(": {}", approved.join(", "))
     };
+    let examples: String = set
+        .items
+        .iter()
+        .filter_map(|item| {
+            let example = item.example.as_ref()?;
+            Some(format!(
+                "<a href=\"file/{}/{}/{}\" target=\"_blank\" rel=\"noreferrer\">your image for {}</a>",
+                escape(&set.step),
+                set.round,
+                escape(&example.file),
+                escape(&item.id)
+            ))
+        })
+        .collect();
+    let examples = if examples.is_empty() {
+        String::new()
+    } else {
+        format!(" <span class=\"examples\">{examples}</span>")
+    };
     format!(
-        "<li>{} round {} ({}) — {word}{}</li>",
+        "<li>{} round {} ({}) — {word}{}{examples}</li>",
         escape(&set.step),
         set.round,
         escape(&set.agent),
@@ -748,6 +822,92 @@ mod tests {
 
         let again = respond(&task, &key, &request);
         assert_eq!(again.status, 400, "a round is answered once");
+    }
+
+    fn multipart_answer(key: &str, fields: &[(&str, &[u8])]) -> Request {
+        let mut body = Vec::new();
+        for (name, value) in fields {
+            body.extend_from_slice(
+                format!("--XyZ\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"a.png\"\r\n\r\n")
+                    .as_bytes(),
+            );
+            body.extend_from_slice(value);
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(b"--XyZ--\r\n");
+        Request {
+            method: "POST".into(),
+            path: format!("/r/{key}/answer/G9"),
+            content_type: "multipart/form-data; boundary=XyZ".into(),
+            body,
+        }
+    }
+
+    #[test]
+    fn the_user_attaches_an_image_of_theirs_to_one_reference() {
+        let (_dir, task, key) = waiting_task();
+        let page =
+            String::from_utf8(respond(&task, &key, &get(&format!("/r/{key}/"))).body).unwrap();
+        assert!(page.contains("enctype=\"multipart/form-data\""), "{page}");
+        assert!(page.contains("name=\"f_r1\""), "{page}");
+
+        let wrong = multipart_answer(
+            &key,
+            &[
+                ("v_r1", b"approved"),
+                ("v_r2", b"rejected"),
+                ("f_r1", b"#!/bin/sh"),
+            ],
+        );
+        assert_eq!(respond(&task, &key, &wrong).status, 400, "only an image");
+        assert!(references::approved_for(&task.state().unwrap(), "G9").is_none());
+
+        let request = multipart_answer(
+            &key,
+            &[
+                ("v_r1", b"approved"),
+                ("c_r1", b"like this, calmer"),
+                ("f_r1", PNG),
+                ("v_r2", b"rejected"),
+                ("f_r2", b""),
+            ],
+        );
+        assert_eq!(respond(&task, &key, &request).status, 303);
+        let state = task.state().unwrap();
+        let set = references::approved_for(&state, "G9").unwrap();
+        let example = set.items[0]
+            .example
+            .as_ref()
+            .expect("r1 has the user's image");
+        assert_eq!(example.file, "r1-example.png");
+        assert!(
+            set.items[1].example.is_none(),
+            "an empty file field is no image"
+        );
+        assert_eq!(
+            respond(
+                &task,
+                &key,
+                &get(&format!("/r/{key}/file/G9/1/r1-example.png"))
+            )
+            .status,
+            200
+        );
+        assert!(
+            state
+                .queue
+                .iter()
+                .any(|message| message.to == "designer-1"
+                    && message.text.contains("G9/1/r1-example"))
+        );
+        let page =
+            String::from_utf8(respond(&task, &key, &get(&format!("/r/{key}/"))).body).unwrap();
+        assert!(page.contains("your image for r1"), "{page}");
+        assert!(matches!(
+            references::view(&task, "G9/1/r1-example").unwrap(),
+            references::View::Image { .. }
+        ));
+        assert!(references::view(&task, "G9/1/r2-example").is_err());
     }
 
     #[test]

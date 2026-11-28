@@ -10,7 +10,7 @@ use crate::leader;
 use crate::roles::{Group, Roles};
 use crate::task::Task;
 use crate::watch::{self, Dispatcher};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use ratatui::crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
     Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind,
@@ -218,6 +218,102 @@ enum Action {
     ViewImage(std::path::PathBuf),
     /// The user's answer to a step's references, every one of them.
     SendReferences(String, BTreeMap<String, crate::references::Verdict>),
+    /// Copy the references page's address to the user's clipboard.
+    CopyPageAddress,
+    /// Open the list of every reference to draw in the terminal, a step's
+    /// first.
+    BrowseImages(Option<String>),
+}
+
+/// Every reference in a list, each drawn in the terminal on Enter: for a
+/// user who cannot open the page (no browser, over SSH).
+#[derive(Debug, PartialEq)]
+struct ImagesMenu {
+    items: Vec<crate::references::GalleryItem>,
+    index: usize,
+    note: Option<String>,
+}
+
+/// The lines above the images in their menu.
+const IMAGES_HEADER: u16 = 2;
+
+impl ImagesMenu {
+    fn key(&mut self, code: KeyCode) -> Option<Action> {
+        let last = self.items.len().saturating_sub(1);
+        match code {
+            KeyCode::Char('k') | KeyCode::Up => self.index = self.index.saturating_sub(1),
+            KeyCode::Char('j') | KeyCode::Down => self.index = (self.index + 1).min(last),
+            KeyCode::Char('v') | KeyCode::Enter => {
+                let item = self.items.get(self.index)?;
+                if item.is_image {
+                    return Some(Action::ViewImage(item.file.clone()));
+                }
+                self.note = Some(format!(
+                    "{} is an HTML mockup: open it on the page (y copies its address)",
+                    item.id
+                ));
+            }
+            KeyCode::Char('y') => return Some(Action::CopyPageAddress),
+            KeyCode::Esc | KeyCode::Char('q') => return Some(Action::None),
+            _ => {}
+        }
+        None
+    }
+
+    fn content(&self) -> String {
+        let mut text =
+            "j/k: move · Enter: draw it here · y: copy the page's address · Esc: close".to_string();
+        text.push('\n');
+        text.push_str(self.note.as_deref().unwrap_or(""));
+        for (index, item) in self.items.iter().enumerate() {
+            let mark = if index == self.index { "▸" } else { " " };
+            text.push_str(&format!("\n{mark} {}", item.label));
+        }
+        text
+    }
+}
+
+/// Puts text on the user's clipboard the way the workspace copies: its
+/// yank script (pbcopy, xclip, or OSC 52 through tmux, which reaches the
+/// user's own computer over SSH), else tmux's buffer.
+fn copy_text(text: &str) -> Result<()> {
+    use std::io::Write;
+    let yank = std::env::var_os("HOME")
+        .map(|home| std::path::PathBuf::from(home).join(".tmux/yank.sh"))
+        .filter(|path| path.is_file());
+    let mut command = match yank {
+        Some(script) => Command::new(script),
+        None => {
+            let program = std::env::var("DEVAGENTICS_TMUX").unwrap_or_else(|_| "tmux".to_string());
+            let mut command = Command::new(program);
+            command.args(["load-buffer", "-w", "-"]);
+            command
+        }
+    };
+    let mut child = command
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .context("copying to the clipboard")?;
+    child
+        .stdin
+        .take()
+        .context("copying to the clipboard")?
+        .write_all(text.as_bytes())?;
+    anyhow::ensure!(child.wait()?.success(), "the clipboard refused the copy");
+    Ok(())
+}
+
+/// The step of a references row, or None for the page's own row; nothing
+/// for any other row.
+fn references_row(selected: Option<&str>) -> Option<Option<String>> {
+    match selected? {
+        "references-page" => Some(None),
+        id => id
+            .strip_prefix("references:")
+            .map(|step| Some(step.to_string())),
+    }
 }
 
 /// The menu where a step's references are answered without the page: each
@@ -465,11 +561,13 @@ struct Interaction {
     picker: Option<ModelPicker>,
     /// The open references menu, over everything else.
     references: Option<ReferencesPicker>,
+    /// The open list of images to draw in the terminal.
+    images: Option<ImagesMenu>,
     /// What the last drawn screen had where, for clicks.
     map: ScreenMap,
 }
 
-const HELP: &str = "Board navigation\n\nTab / Shift-Tab: next / previous view\nj/k or arrows: select row; scroll details\nPgUp/PgDn: move a page\ng/G or Home/End: first / last\nEnter: full details (JSON laid out, lists one item per line); a NEEDS YOU row you opened turns grey, one you answered shows ✉\nIn the details of a NEEDS YOU row, a step or the leader: Enter, m, a click in its box or a paste starts a message to the leader (Enter sends it, nothing when empty; Esc cancels)\nSpace on an account: turn it on/off for this task (ACCOUNTS) or for a group (SENIOR/FLOOR ACCOUNTS)\nEnter on an account under SENIOR/FLOOR ACCOUNTS (opencode too): choose the model the group runs on it for this task, or type one\nClick: select a row; click it again for details\nClick a view's name: show that view\nClick outside details: close them\nEsc: close details or cancel peek\no: go to selected agent\nv: peek selected agent\n1–9: go to numbered agent\np then 1–9: peek numbered agent\nL: return to leader\nl: toggle Activity\nc: toggle completed steps or inactive role catalog\nr: refresh\nz: zoom\n?: help\nq: close details, or quit board (dispatcher stops)";
+const HELP: &str = "Board navigation\n\nTab / Shift-Tab: next / previous view\nj/k or arrows: select row; scroll details\nPgUp/PgDn: move a page\ng/G or Home/End: first / last\nOn a references line (DESIGN REFERENCES, or one in NEEDS YOU): y copies the page's address to your clipboard (over SSH too); i lists every image, Enter draws one in this terminal\nEnter: full details (JSON laid out, lists one item per line); a NEEDS YOU row you opened turns grey, one you answered shows ✉\nIn the details of a NEEDS YOU row, a step or the leader: Enter, m, a click in its box or a paste starts a message to the leader (Enter sends it, nothing when empty; Esc cancels)\nSpace on an account: turn it on/off for this task (ACCOUNTS) or for a group (SENIOR/FLOOR ACCOUNTS)\nEnter on an account under SENIOR/FLOOR ACCOUNTS (opencode too): choose the model the group runs on it for this task, or type one\nClick: select a row; click it again for details\nClick a view's name: show that view\nClick outside details: close them\nEsc: close details or cancel peek\no: go to selected agent\nv: peek selected agent\n1–9: go to numbered agent\np then 1–9: peek numbered agent\nL: return to leader\nl: toggle Activity\nc: toggle completed steps or inactive role catalog\nr: refresh\nz: zoom\n?: help\nq: close details, or quit board (dispatcher stops)";
 
 impl Interaction {
     /// One event from the terminal: a key, or the wheel, which moves `WHEEL`
@@ -648,6 +746,20 @@ impl Interaction {
             );
             map.dialog = Some(area);
         }
+        if let Some(menu) = &self.images {
+            let content = menu.content();
+            let body = board_view::dialog_body(&content, width, height, false).height;
+            // Scrolled so the chosen image stays in sight.
+            let scroll = (IMAGES_HEADER + menu.index as u16 + 1).saturating_sub(body.max(1));
+            map.dialog = Some(board_view::draw_dialog(
+                &mut screen,
+                &format!("Images · {}", menu.items.len()),
+                &content,
+                scroll,
+                None,
+                board_view::Message::None,
+            ));
+        }
         if let Some(picker) = &self.picker {
             let content = picker.content();
             let typing = picker.typing.is_some();
@@ -687,6 +799,7 @@ impl Interaction {
             help: false,
             picker: None,
             references: None,
+            images: None,
             map: ScreenMap::default(),
         }
     }
@@ -705,6 +818,15 @@ impl Interaction {
             };
             if !matches!(action, Action::ViewImage(_)) {
                 self.references = None;
+            }
+            return action;
+        }
+        if let Some(menu) = self.images.as_mut() {
+            let Some(action) = menu.key(code) else {
+                return Action::None;
+            };
+            if matches!(action, Action::None) {
+                self.images = None;
             }
             return action;
         }
@@ -772,6 +894,17 @@ impl Interaction {
             KeyCode::Char('c') if matches!(self.nav.view, View::Steps | View::Agents) => {
                 self.nav.expanded = !self.nav.expanded;
                 self.nav.detail = false;
+            }
+            KeyCode::Char('y')
+                if !self.help && references_row(self.nav.selected.as_deref()).is_some() =>
+            {
+                return Action::CopyPageAddress;
+            }
+            KeyCode::Char('i') if !self.help => {
+                if let Some(step) = references_row(self.nav.selected.as_deref()) {
+                    self.nav.detail = false;
+                    return Action::BrowseImages(step);
+                }
             }
             KeyCode::Enter
                 if !self.help
@@ -1185,6 +1318,27 @@ fn screen_loop(
                         terminal.clear()?;
                         shown
                     }
+                    Action::CopyPageAddress => crate::references_page::url(task)
+                        .and_then(|url| copy_text(&url))
+                        .map(|()| {
+                            local_problem = Some(
+                                "The references page's address is on your clipboard: paste it in your browser."
+                                    .to_string(),
+                            );
+                        }),
+                    Action::BrowseImages(step) => task.state().and_then(|state| {
+                        let items = crate::references::gallery(task, &state, step.as_deref());
+                        anyhow::ensure!(
+                            !items.is_empty(),
+                            "no images yet: give some on the references page"
+                        );
+                        ui.images = Some(ImagesMenu {
+                            items,
+                            index: 0,
+                            note: None,
+                        });
+                        Ok(())
+                    }),
                     Action::SendReferences(step, verdicts) => {
                         let answers = verdicts
                             .into_iter()
@@ -1194,6 +1348,7 @@ fn screen_loop(
                                     crate::references::Answer {
                                         verdict,
                                         comment: None,
+                                        example: None,
                                     },
                                 )
                             })
@@ -2080,6 +2235,40 @@ mod tests {
             View::Agents,
             "a click on a view's name shows it"
         );
+    }
+
+    #[test]
+    fn a_references_line_copies_the_address_and_lists_the_images() {
+        assert_eq!(references_row(Some("references-page")), Some(None));
+        assert_eq!(
+            references_row(Some("references:G9")),
+            Some(Some("G9".to_string()))
+        );
+        assert_eq!(references_row(Some("leader")), None);
+        assert_eq!(references_row(None), None);
+
+        let item = |id: &str, is_image| crate::references::GalleryItem {
+            id: id.into(),
+            label: format!("{id} · waiting · x"),
+            file: format!("/x/{id}").into(),
+            is_image,
+        };
+        let mut menu = ImagesMenu {
+            items: vec![item("u1", true), item("G9/1/r2", false)],
+            index: 0,
+            note: None,
+        };
+        assert_eq!(
+            menu.key(KeyCode::Enter),
+            Some(Action::ViewImage("/x/u1".into()))
+        );
+        assert_eq!(menu.key(KeyCode::Char('j')), None);
+        assert_eq!(menu.key(KeyCode::Char('j')), None, "it stops at the last");
+        assert_eq!(menu.key(KeyCode::Enter), None);
+        assert!(menu.content().contains("▸ G9/1/r2"), "{}", menu.content());
+        assert!(menu.content().contains("open it on the page"));
+        assert_eq!(menu.key(KeyCode::Char('y')), Some(Action::CopyPageAddress));
+        assert_eq!(menu.key(KeyCode::Esc), Some(Action::None));
     }
 
     #[test]

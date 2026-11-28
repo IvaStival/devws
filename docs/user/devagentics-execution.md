@@ -436,6 +436,12 @@ until you approve one:
   no scripts, no network), approve or reject each, and comment. On the board,
   Enter on the line opens a menu: `a`/`r` per reference, `v` draws an image
   with chafa (rough: to recognise it, not to judge it), `s` sends;
+- with each one you may attach an image of yours showing what you mean:
+  drop it on that card, paste it while writing its comment, or choose it.
+  The designer and the leader get it with your comment;
+- on the board, `y` on a references line copies the page's address to your
+  clipboard (over SSH too, through tmux), and `i` lists every image (the
+  designers', yours, the ones you attached) and draws the one you pick;
 - one approved: the designer plans from it, and its plan gets a References
   section with your answers, which the floor and the reviewers read. None
   approved: it shows a new round built from your comments.

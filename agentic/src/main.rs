@@ -1373,7 +1373,14 @@ fn references_command(home: &Home, action: ReferencesAction) -> Result<()> {
                         bail!("{id} is both approved and rejected");
                     }
                     let comment = comments.get(&id).cloned();
-                    answers.insert(id, references::Answer { verdict, comment });
+                    answers.insert(
+                        id,
+                        references::Answer {
+                            verdict,
+                            comment,
+                            example: None,
+                        },
+                    );
                 }
             }
             let status = references::answer(
