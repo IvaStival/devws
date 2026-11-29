@@ -52,6 +52,7 @@ mod status;
 mod task;
 mod team;
 mod telemetry;
+mod terminal_image;
 mod watch;
 mod worker;
 mod worker_tools;
@@ -94,6 +95,9 @@ enum Command {
         #[arg(long)]
         model: Option<String>,
     },
+    /// Draws one image in this pane at full resolution, until Enter
+    #[command(hide = true)]
+    ImageWindow { file: PathBuf },
     /// A task's preview forwarder: 127.0.0.1 ports to the preview's sockets
     #[command(hide = true)]
     PreviewForward { task: String },
@@ -632,6 +636,7 @@ fn run() -> Result<()> {
             agent,
             identity,
         } => worker_tools::mcp(&open(&task)?, &agent, &identity)?,
+        Command::ImageWindow { file } => terminal_image::draw_here(&file)?,
         Command::PreviewForward { task } => preview::forward(&open(&task)?)?,
         Command::OpencodeLeader {
             task,
@@ -1340,7 +1345,7 @@ fn references_command(home: &Home, action: ReferencesAction) -> Result<()> {
             let (path, note) = references::file_of(&task, &id)?;
             println!("{id}: {note}");
             if std::env::var_os("TMUX").is_some() {
-                return board_tui::show_image_over_everything(&path);
+                return terminal_image::show(&path);
             }
             let (columns, rows) = ratatui::crossterm::terminal::size().unwrap_or((100, 40));
             let status = std::process::Command::new("chafa")

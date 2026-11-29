@@ -1118,37 +1118,6 @@ fn show(
 
 /// The screen: draws the latest reading and answers keys and the wheel; it
 /// never reads the team itself (Loader does).
-/// The tmux popup that draws an image over the whole window, above every
-/// panel, as large as the terminal allows, until Enter.
-fn image_popup(file: &std::path::Path) -> Vec<String> {
-    let path = file.display().to_string();
-    let quoted = format!("'{}'", path.replace('\'', "'\\''"));
-    let name = file
-        .file_name()
-        .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_default();
-    vec![
-        "display-popup".into(),
-        "-E".into(),
-        "-w".into(),
-        "100%".into(),
-        "-h".into(),
-        "100%".into(),
-        "-T".into(),
-        format!(" {name} · Enter: close "),
-        format!(
-            "chafa --animate off --work 9 --size \"$(tput cols)x$(( $(tput lines) - 1 ))\" {quoted} || printf 'chafa could not draw it: open it on the references page\\n'; read line"
-        ),
-    ]
-}
-
-/// Draws an image over the whole tmux window; Enter closes it.
-pub fn show_image_over_everything(file: &std::path::Path) -> Result<()> {
-    let arguments = image_popup(file);
-    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    tmux(&arguments).map(|_| ())
-}
-
 /// Draws an image with chafa over the whole pane, until Enter. Text
 /// characters only: enough to recognise a direction, not to judge it.
 fn view_image(file: &std::path::Path) -> Result<()> {
@@ -1342,7 +1311,7 @@ fn screen_loop(
                         }
                     }
                     Action::ViewImage(file) if std::env::var_os("TMUX").is_some() => {
-                        show_image_over_everything(&file)
+                        crate::terminal_image::show(&file)
                     }
                     Action::ViewImage(file) => {
                         ratatui::restore();
@@ -2269,20 +2238,6 @@ mod tests {
             View::Agents,
             "a click on a view's name shows it"
         );
-    }
-
-    #[test]
-    fn an_image_opens_over_the_whole_window() {
-        let arguments = image_popup(std::path::Path::new("/x/it's r1.png"));
-        assert_eq!(
-            arguments[..6],
-            ["display-popup", "-E", "-w", "100%", "-h", "100%"]
-        );
-        let script = arguments.last().unwrap();
-        assert!(script.starts_with("chafa "), "{script}");
-        assert!(script.contains("'/x/it'\\''s r1.png'"), "quoted: {script}");
-        assert!(script.contains("tput cols"), "{script}");
-        assert!(script.ends_with("read line"), "{script}");
     }
 
     #[test]
