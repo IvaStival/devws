@@ -1339,6 +1339,9 @@ fn references_command(home: &Home, action: ReferencesAction) -> Result<()> {
             let task = Task::open(home, &task)?;
             let (path, note) = references::file_of(&task, &id)?;
             println!("{id}: {note}");
+            if std::env::var_os("TMUX").is_some() {
+                return board_tui::show_image_over_everything(&path);
+            }
             let (columns, rows) = ratatui::crossterm::terminal::size().unwrap_or((100, 40));
             let status = std::process::Command::new("chafa")
                 .arg(format!("--size={}x{}", columns, rows.saturating_sub(3)))
