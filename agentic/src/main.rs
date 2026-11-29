@@ -95,9 +95,9 @@ enum Command {
         #[arg(long)]
         model: Option<String>,
     },
-    /// Draws one image in this pane at full resolution, until Enter
+    /// Inside an image's dialog: the placeholders the terminal draws it in
     #[command(hide = true)]
-    ImageWindow { file: PathBuf },
+    ImagePlaceholders { columns: u16, rows: u16 },
     /// A task's preview forwarder: 127.0.0.1 ports to the preview's sockets
     #[command(hide = true)]
     PreviewForward { task: String },
@@ -636,7 +636,9 @@ fn run() -> Result<()> {
             agent,
             identity,
         } => worker_tools::mcp(&open(&task)?, &agent, &identity)?,
-        Command::ImageWindow { file } => terminal_image::draw_here(&file)?,
+        Command::ImagePlaceholders { columns, rows } => {
+            terminal_image::draw_placeholders(columns, rows)?
+        }
         Command::PreviewForward { task } => preview::forward(&open(&task)?)?,
         Command::OpencodeLeader {
             task,
