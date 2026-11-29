@@ -217,7 +217,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "design_references",
-            "The design references: the images the user gave the designers, and each round shown to the user with their answers. With view (u1, or G9/1/r2 from the listing) you see one: an image as itself, an HTML mockup or SVG as its source. With show you put images the team made (mockups in a lane, a worker's scratch) on the references page, each with a note on what to look at; the user sees them there, comments on each and approves or rejects it, and you are told the answer. Only the user answers a round; you never do.",
+            "The design references: the images the user gave the designers, and each round shown to the user with their answers. With view (u1, or G9/1/r2 from the listing) you see one: an image as itself, an HTML mockup or SVG as its source. With show you put images the team made (mockups in a lane, a worker's scratch) on the references page, each with a note on what to look at; the user sees them there, comments on each and approves or rejects it, and you are told the answer. Only the user answers a round; you never do. The listing's page is the address where the user gives and answers images: give it to the user when they ask.",
             json!({
                 "view": text("A reference's id to look at; without it, the listing"),
                 "show": {
@@ -1026,9 +1026,16 @@ impl Server<'_> {
                     images.len()
                 ))
             }
-            "design_references" => Ok(serde_json::to_string_pretty(&crate::references::listing(
-                &self.task.state()?,
-            ))?),
+            "design_references" => {
+                let mut listing = crate::references::listing(&self.task.state()?);
+                // The user asks the leader where to give images: it gives the
+                // address, which only this machine's accounts can reach.
+                listing["page"] = match crate::references_page::unavailable(self.task) {
+                    Some(reason) => json!(format!("unavailable: {reason}")),
+                    None => json!(crate::references_page::url(self.task)?),
+                };
+                Ok(serde_json::to_string_pretty(&listing)?)
+            }
             "graph" => {
                 let config = self.task.config()?;
                 let repo = match arguments["repo"].as_str() {
@@ -2372,6 +2379,10 @@ mod tests {
         let (failed, listing) = f.call("design_references", json!({}));
         assert!(!failed, "{listing}");
         assert!(listing.contains("\"u1\""), "{listing}");
+        assert!(
+            listing.contains("\"page\": \"http://127.0.0.1:13100/r/"),
+            "the leader can give the user the page's address: {listing}"
+        );
         let response = f
             .server()
             .handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "design_references", "arguments": { "view": "u1" } } }))

@@ -847,7 +847,7 @@ pub fn listing(state: &State) -> serde_json::Value {
                 "note": item.note, "kind": item.kind, "verdict": item.verdict, "comment": item.comment,
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
-        "how": "design_references view=<id> shows one; show={step, images:[{file, note}]} puts the team's images on the references page for the user; the user answers rounds there, never you",
+        "how": "page is where the user gives images and answers rounds (give them that address); design_references view=<id> shows one; show={step, images:[{file, note}]} puts the team's images on the references page for the user; the user answers rounds there, never you",
     })
 }
 

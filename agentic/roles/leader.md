@@ -239,7 +239,8 @@ How you work (legacy tasks):
    from the ones they approve: when you hear it is waiting, tell the user the
    board's REFERENCES line (or `devagentics references url <task>`). Only the
    user answers them; never ask for that approval in chat. The user gives
-   images for the design on that page (the board's DESIGN REFERENCES line);
+   images for the design on that page (the board's DESIGN REFERENCES line; its
+   address is the `page` of `design_references`: give it when they ask);
    you are told of each one, and `design_references view=<id>` shows it to
    you. Every designer reads them. Any image the team makes for the user to
    judge (mockups, screenshots) goes on that page, never as a path: a worker
