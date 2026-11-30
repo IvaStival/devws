@@ -446,6 +446,13 @@ until you approve one:
   section with your answers, which the floor and the reviewers read. None
   approved: it shows a new round built from your comments.
 
+The agents see images themselves: the leader with `design_references view`
+and with `read_file` on a committed PNG, JPEG or WebP (it comes back as the
+image), a worker with its `image_view` action (a /scratch file, a reference
+id, or a committed image). An agent started before an update keeps its old
+tools: `devagentics leader restart <task>` starts the leader again with its
+handoff.
+
 Any image the team wants you to judge goes on the same page, not only a
 designer's: any worker can show what it made (`references_add`, then
 `references_submit`), and the leader can show images already made

@@ -102,6 +102,9 @@ pub struct State {
     /// A move of the leader to its other program that was asked for, with
     /// why: the board makes it once the leader's turn is over (leader.rs).
     pub leader_switch: Option<String>,
+    /// The asked move is a restart on the account the leader runs on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub leader_restart: bool,
     /// The devws agent the user picked to lead when the team was opened; the
     /// leader's role then runs on it (leader.rs `led_by`). None: the role's.
     pub leader_pick: Option<String>,

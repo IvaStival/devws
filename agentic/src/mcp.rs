@@ -300,7 +300,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "read_file",
-            "Read a file of the project with numbered lines, or list a folder (path . for the root). Committed code only, never secrets, data or protected paths. Read the project's CLAUDE.md, docs and the code around a failure yourself before deciding.",
+            "Read a file of the project with numbered lines, or list a folder (path . for the root). A PNG, JPEG or WebP image comes back as the image itself, for you to look at. Committed code only, never secrets, data or protected paths. Read the project's CLAUDE.md, docs and the code around a failure yourself before deciding.",
             json!({
                 "path": text("The path from the repo's root"),
                 "at": text("Where: task (the task branch, default), lane:<name>, an order (o123: its own changes) or a commit"),
@@ -578,6 +578,31 @@ impl Server<'_> {
                     }
                 }
                 success(id, json!({ "tools": catalog }))
+            }
+            "tools/call"
+                if request["params"]["name"] == "read_file"
+                    && is_picture_path(request["params"]["arguments"]["path"].as_str()) =>
+            {
+                let arguments = &request["params"]["arguments"];
+                let path = arguments["path"].as_str().unwrap_or_default();
+                let image = crate::code_access::read_image(
+                    self.task,
+                    path,
+                    arguments["at"].as_str(),
+                    arguments["repo"].as_str(),
+                );
+                success(
+                    id,
+                    match image {
+                        Ok(Some((bytes, mime))) => image_content(path, mime, &bytes),
+                        Ok(None) => {
+                            json!({ "content": [{ "type": "text", "text": format!("{path} is not a PNG, JPEG or WebP image") }], "isError": true })
+                        }
+                        Err(error) => {
+                            json!({ "content": [{ "type": "text", "text": format!("{error:#}") }], "isError": true })
+                        }
+                    },
+                )
             }
             "tools/call"
                 if request["params"]["name"] == "design_references"
@@ -1324,15 +1349,31 @@ pub(crate) fn fitting(name: &str, text: String) -> Result<String> {
 
 /// A reference as the leader sees it: an image as an MCP image, so its
 /// model looks at it; a mockup or an SVG as its source.
+/// A file name an agent's model may look at as a picture.
+pub(crate) fn is_picture_path(path: Option<&str>) -> bool {
+    path.map(str::to_lowercase).is_some_and(|path| {
+        [".png", ".jpg", ".jpeg", ".webp"]
+            .iter()
+            .any(|extension| path.ends_with(extension))
+    })
+}
+
+/// An MCP result that carries an image for the model to look at.
+pub(crate) fn image_content(title: &str, mime: &str, bytes: &[u8]) -> Value {
+    json!({
+        "content": [
+            { "type": "text", "text": title },
+            { "type": "image", "data": base64(bytes), "mimeType": mime },
+        ],
+        "isError": false,
+    })
+}
+
 fn reference_content(task: &Task, view: &str) -> Value {
     match crate::references::view(task, view) {
-        Ok(crate::references::View::Image { note, mime, bytes }) => json!({
-            "content": [
-                { "type": "text", "text": format!("{view}: {note}") },
-                { "type": "image", "data": base64(&bytes), "mimeType": mime },
-            ],
-            "isError": false,
-        }),
+        Ok(crate::references::View::Image { note, mime, bytes }) => {
+            image_content(&format!("{view}: {note}"), mime, &bytes)
+        }
         Ok(crate::references::View::Source { note, text }) => json!({
             "content": [{ "type": "text", "text": format!("{view}: {note}\n\n{text}") }],
             "isError": false,
@@ -1869,6 +1910,37 @@ mod tests {
         );
         let (failed, text) = f.call("snapshot_path", json!({ "path": "backend/.env.example" }));
         assert!(!failed && text.contains("dotenv"), "{text}");
+    }
+
+    #[test]
+    fn the_leader_looks_at_a_committed_image_with_read_file() {
+        let f = fixture();
+        let worktree = f.task.config().unwrap().repos[0].worktree.clone();
+        std::fs::create_dir_all(worktree.join("docs/references")).unwrap();
+        std::fs::write(
+            worktree.join("docs/references/team.png"),
+            b"\x89PNG\r\n\x1a\nMan",
+        )
+        .unwrap();
+        std::fs::write(worktree.join("docs/references/fake.png"), b"plain text").unwrap();
+        crate::checks::tests::run(&worktree, &["add", "-A"]);
+        crate::checks::tests::run(&worktree, &["commit", "-q", "-m", "references"]);
+        let response = f
+            .server()
+            .handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "read_file", "arguments": { "path": "docs/references/team.png" } } }))
+            .unwrap();
+        let content = &response["result"]["content"];
+        assert_eq!(response["result"]["isError"], false, "{response}");
+        assert_eq!(content[1]["type"], "image");
+        assert_eq!(content[1]["mimeType"], "image/png");
+        assert_eq!(content[1]["data"], base64(b"\x89PNG\r\n\x1a\nMan"));
+        let response = f
+            .server()
+            .handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "read_file", "arguments": { "path": "docs/references/fake.png" } } }))
+            .unwrap();
+        assert_eq!(response["result"]["isError"], true, "{response}");
+        assert!(is_picture_path(Some("A/B.JPEG")));
+        assert!(!is_picture_path(Some("src/lib.rs")));
     }
 
     // The leader reads the code through its tools and sees why a step

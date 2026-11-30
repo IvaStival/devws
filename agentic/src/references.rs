@@ -72,6 +72,11 @@ impl FileKind {
         }
     }
 
+    /// A picture an agent's model can look at: PNG, JPEG or WebP.
+    pub fn is_picture(self) -> bool {
+        matches!(self, FileKind::Png | FileKind::Jpeg | FileKind::Webp)
+    }
+
     pub fn is_image(self) -> bool {
         self != FileKind::Html
     }

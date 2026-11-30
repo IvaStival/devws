@@ -473,6 +473,14 @@ enum LeaderAction {
         #[arg(long)]
         reason: Option<String>,
     },
+    /// Start the leader again on its account once its turn is over, with its
+    /// handoff: it loads its tools and role as installed now
+    Restart {
+        task: String,
+        /// Why, for the log and the new session
+        #[arg(long)]
+        reason: Option<String>,
+    },
     /// The accounts that can lead: name, program and how each stands, tab-separated
     Choices { task: String },
 }
@@ -1014,6 +1022,12 @@ fn run() -> Result<()> {
         } => println!(
             "{}",
             leader::request_lead(&home, &open(&task)?, &devws, &agent, reason.as_deref())?
+        ),
+        Command::Leader {
+            action: LeaderAction::Restart { task, reason },
+        } => println!(
+            "{}",
+            leader::request_restart(&open(&task)?, reason.as_deref())?
         ),
         Command::Leader {
             action: LeaderAction::Choices { task },

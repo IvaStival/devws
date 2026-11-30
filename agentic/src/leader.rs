@@ -410,6 +410,35 @@ pub fn request_lead(
     ))
 }
 
+/// Starts the leader again on the account it runs on, once its turn is
+/// over, with its handoff: a new session loads its tools and its role as
+/// they are now (after devAgentics was updated).
+pub fn request_restart(task: &Task, reason: Option<&str>) -> Result<String> {
+    let reason = reason
+        .map(str::trim)
+        .filter(|reason| !reason.is_empty())
+        .unwrap_or("the user asked for a restart, to load the leader's tools as they are now")
+        .to_string();
+    task.transaction(|tx| {
+        let running = tx
+            .state
+            .leader_agent
+            .clone()
+            .context("no leader runs yet")?;
+        tx.log(
+            Kind::Leader,
+            None,
+            None,
+            &format!("the leader will start again on {running}: {reason}"),
+        );
+        tx.state.leader_restart = true;
+        tx.state.leader_switch = Some(reason.clone());
+        Ok(format!(
+            "The leader starts again on {running} once its turn is over."
+        ))
+    })
+}
+
 /// Every account that can lead, as "name<TAB>program<TAB>how it stands":
 /// leading now, turned off, run out, or nothing when it may take over.
 pub fn choices(task: &Task, devws: &dyn Devws) -> Result<Vec<String>> {
@@ -606,6 +635,7 @@ pub fn hand_over(
     task.transaction(|tx| {
         tx.state.leader_agent = Some(other.agent.clone());
         tx.state.leader_switch = None;
+        tx.state.leader_restart = false;
         tx.state.leader_handoff = None;
         tx.log(Kind::Leader, None, None, &format!("{what} ({handoff})"));
         Ok(())
@@ -645,6 +675,28 @@ fn next_leader(
                     )),
         )
     };
+    // A restart: the picked account is the one that runs.
+    let running = state.leader_agent.as_deref();
+    if state.leader_switch.is_some() && state.leader_restart && running.is_some() {
+        let again = if running == Some(role.agent.as_str()) {
+            role.clone()
+        } else {
+            Role {
+                agent: running.unwrap_or_default().to_string(),
+                model: None,
+                ..role.clone()
+            }
+        };
+        let why = state.leader_switch.clone().unwrap_or_default();
+        return Ok(Some((
+            again.clone(),
+            Role {
+                fallback: None,
+                ..again
+            },
+            why,
+        )));
+    }
     let moving_to_pick = state.leader_switch.is_some()
         && state.leader_pick.as_deref() == Some(role.agent.as_str())
         && state.leader_agent.as_deref() != Some(role.agent.as_str());
@@ -1402,6 +1454,35 @@ mod tests {
             request_lead(&home, &task, &devws, "claude_work", None)
                 .unwrap()
                 .contains("already leads")
+        );
+    }
+
+    #[test]
+    fn the_leader_starts_again_on_its_account_after_its_turn() {
+        let dir = TempDir::new().unwrap();
+        let (home, devws, task, _repo) = team(&dir, 40, 14);
+        idle_leader(&devws, &task);
+        devws.set_state("%1", PaneState::Working);
+        assert_eq!(
+            request_restart(&task, None).unwrap(),
+            "The leader starts again on claude once its turn is over."
+        );
+        assert_eq!(
+            hand_over(&home, &task, &devws, "d").unwrap(),
+            None,
+            "not while it works"
+        );
+        devws.set_state("%1", PaneState::Done);
+        let what = hand_over(&home, &task, &devws, "d")
+            .unwrap()
+            .expect("restarted");
+        assert!(what.starts_with("the leader moved to claude"), "{what}");
+        assert_eq!(leader_agent(&task).as_deref(), Some("claude"));
+        assert_eq!(task.state().unwrap().leader_switch, None);
+        assert_eq!(
+            hand_over(&home, &task, &devws, "d").unwrap(),
+            None,
+            "only once"
         );
     }
 

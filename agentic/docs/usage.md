@@ -329,6 +329,7 @@ waiting for you takes it as your answer.
 | `devagentics task list` | The tasks |
 | `devagentics leader switch <task> [--reason "<why>"]` | Move the leader to its other program once its turn is over |
 | `devagentics leader use <task> <account> [--reason "<why>"]` | Move the leader to that account once its turn is over (the devws menu's Change leader) |
+| `devagentics leader restart <task> [--reason "<why>"]` | Start the leader again on its account once its turn is over, with its handoff: after an update, it loads its new tools and role |
 | `devagentics leader choices <task>` | The accounts that can lead, and how each stands |
 | `devagentics role list [--repo <path>]` | The roles and where each comes from |
 | `devagentics role set <role> [--model M] [--effort E] [--approvals A] [--repo <path>]` | Changes those settings in the role's file; an empty value removes one |
