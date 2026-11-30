@@ -122,7 +122,10 @@ fn overview_prioritizes_attention_and_keeps_it_visible_in_short_panes() {
         12,
         Some("cannot deliver"),
     ));
-    assert!(text.contains("● 3 need you"), "{text}");
+    assert!(
+        text.contains("● 2 need you"),
+        "the leader's and the dispatcher's, not an agent's question: {text}"
+    );
     assert!(text.contains("cannot deliver"), "{text}");
     assert!(!text.contains("cache 2.5M"), "{text}");
     let taller = plain(&screen(
@@ -276,8 +279,9 @@ fn the_overview_groups_the_team_with_what_each_agent_costs() {
     assert_eq!(
         headings,
         [
-            "NEEDS YOU · 2",
+            "NEEDS YOU · 1",
             "CTO",
+            "QUESTIONS FOR THE LEADER · 1",
             "LEADER BACKLOG · 1",
             "FLOOR · 2",
             "QUEUE · 1",
@@ -298,7 +302,11 @@ fn the_overview_groups_the_team_with_what_each_agent_costs() {
             "a blank line before {section}"
         );
     }
-    assert!(place("question:q9") < place("heading:CTO"));
+    assert!(
+        place("heading:QUESTIONS FOR THE LEADER") < place("question:q9"),
+        "an agent's question is the leader's, under the leader"
+    );
+    assert!(place("heading:CTO") < place("heading:QUESTIONS FOR THE LEADER"));
     assert_eq!(ids[place("heading:CTO") + 1], "leader");
     assert!(place("heading:FLOOR") < place("agent:executor-1"));
     assert!(place("agent:executor-2") < place("queue:o2"));
@@ -354,8 +362,9 @@ fn the_overview_groups_the_team_with_what_each_agent_costs() {
     };
     // Every section is a card, its count in the top edge.
     for top in [
-        "╭─ NEEDS YOU · 2 ─",
+        "╭─ NEEDS YOU · 1 ─",
         "╭─ CTO ─",
+        "╭─ QUESTIONS FOR THE LEADER · 1 ─",
         "╭─ FLOOR · 2 ─",
         "╭─ USAGE ─",
     ] {
@@ -432,11 +441,11 @@ fn the_done_card_scrolls_with_a_bar_and_too_short_a_pane_scrolls_its_cards() {
     // Not enough room for the fixed cards and a few done steps: the cards
     // stay whole, on a page scrolled to the selection.
     let short = plain(&screen(&board, &nav, &rows, 70, 16, None));
-    assert!(short.contains("╭─ NEEDS YOU · 2"), "{short}");
+    assert!(short.contains("╭─ NEEDS YOU · 1"), "{short}");
     assert!(!short.contains("▌NEEDS YOU"), "{short}");
     assert_eq!(
         list_rows(&rows),
-        rows.iter().filter(|row| row.kind != Kind::Gap).count() + 7 - (99 - DONE_ROWS),
+        rows.iter().filter(|row| row.kind != Kind::Gap).count() + 8 - (99 - DONE_ROWS),
         "DONE counts its fixed height"
     );
 }
@@ -491,7 +500,7 @@ fn the_header_has_the_count_the_tabs_the_progress_and_limit_bars() {
         "{:?}",
         lines[0]
     );
-    assert!(lines[0].ends_with("● 2 need you ─╮"), "{:?}", lines[0]);
+    assert!(lines[0].ends_with("● 1 need you ─╮"), "{:?}", lines[0]);
     let inside = lines
         .iter()
         .skip(1)
@@ -563,13 +572,13 @@ fn the_header_has_the_count_the_tabs_the_progress_and_limit_bars() {
         assert!(line.chars().count() <= 40, "{line:?}");
     }
     assert!(
-        narrow.lines().next().unwrap().contains("2 need you"),
+        narrow.lines().next().unwrap().contains("1 need you"),
         "{narrow}"
     );
     // Too short for the frame: the task and what needs you still show.
     let short = plain(&screen(&board, &nav, &rows, 84, 4, None));
     assert!(
-        short.lines().next().unwrap().contains("2 need you"),
+        short.lines().next().unwrap().contains("1 need you"),
         "{short}"
     );
     assert!(!narrow.contains("wk "), "the week bar goes first: {narrow}");
@@ -912,7 +921,7 @@ fn the_shortest_layout_prioritizes_attention_counts() {
     let entries = entries(&board, nav.view, false, &[], None);
     for height in [1, 2, 3, 4, 7] {
         let text = plain(&screen(&board, &nav, &entries, 38, height, None));
-        assert!(text.contains("2 need you"), "height {height}: {text}");
+        assert!(text.contains("1 need you"), "height {height}: {text}");
     }
 }
 
@@ -1999,5 +2008,18 @@ fn cards_too_many_for_the_pane_keep_their_frames_and_follow_the_selection() {
     assert!(
         map.rows.iter().any(|(_, index)| *index == last),
         "the selected row is in sight:\n{text}"
+    );
+}
+
+#[test]
+fn a_long_question_reads_point_by_point() {
+    let text = "the code contradicts four points. (A) coverage: inside data? (B) Team without run: 422? My proposal if you say ok: A data.";
+    assert_eq!(
+        paragraphs(text),
+        "the code contradicts four points.\n\n(A) coverage: inside data?\n\n(B) Team without run: 422?\n\nMy proposal if you say ok: A data."
+    );
+    assert_eq!(
+        paragraphs("a plain (sentence) stays"),
+        "a plain (sentence) stays"
     );
 }

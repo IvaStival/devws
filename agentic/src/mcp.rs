@@ -366,9 +366,14 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "escalate",
-            "Put a decision to the user that you cannot make yourself. Logs it and marks you as needing them; then ask the question in your reply and stop.",
-            json!({ "question": text("What you need decided, with the options") }),
-            &["question"],
+            "Put a decision to the user that you cannot make yourself. Logs it and marks you as needing them; then ask the question in your reply and stop. The user has not read the code, the order or the agents' messages: write plainly, in short sentences, naming things by what they do (the KPI tiles, the team page), never by a step, order, item or question id alone.",
+            json!({
+                "question": text("The decision, in one plain sentence"),
+                "context": text("What it is about and why it matters now, in two or three plain sentences: enough to decide without reading anything else"),
+                "options": { "type": "array", "items": { "type": "string" }, "description": "The choices, each with what it would do" },
+                "recommendation": text("The option you recommend, and why, in a sentence"),
+            }),
+            &["question", "context"],
         ),
         tool(
             "switch_leader",
@@ -1213,7 +1218,12 @@ impl Server<'_> {
                     &runner.for_lane(lane.as_deref()),
                 )
             }
-            "escalate" => self.escalate(&string(arguments, "question")?),
+            "escalate" => self.escalate(&Escalation {
+                question: string(arguments, "question")?,
+                context: string(arguments, "context")?,
+                options: strings(arguments, "options")?,
+                recommendation: optional_string(arguments, "recommendation"),
+            }),
             "switch_leader" => {
                 let said = leader::request_switch(
                     self.home,
@@ -1268,9 +1278,10 @@ impl Server<'_> {
     }
 
     /// A decision for the user. Their agent marks it, and the reply is theirs.
-    fn escalate(&self, question: &str) -> Result<String> {
+    fn escalate(&self, escalation: &Escalation) -> Result<String> {
+        let question = escalation.text()?;
         self.task.transaction(|tx| {
-            tx.log(Kind::Escalate, Some(LEADER), None, question);
+            tx.log(Kind::Escalate, Some(LEADER), None, &question);
             tx.state.leader_wait = crate::state::LeaderWait::Asked;
             Ok(())
         })?;
@@ -1281,6 +1292,52 @@ impl Server<'_> {
             self.devws.mark(&pane, "waiting")?;
         }
         Ok("The user will see you need them. Put the question to them in your reply, with the options, and stop.".to_string())
+    }
+}
+
+/// What the leader asks the user, laid out the way the board shows it: the
+/// question first, then what it is about, the options, the leader's choice.
+pub struct Escalation {
+    pub question: String,
+    pub context: String,
+    pub options: Vec<String>,
+    pub recommendation: Option<String>,
+}
+
+impl Escalation {
+    pub fn text(&self) -> Result<String> {
+        let question = self.question.trim();
+        let context = self.context.trim();
+        ensure!(
+            !question.is_empty(),
+            "say the decision in one plain sentence"
+        );
+        ensure!(
+            !context.is_empty(),
+            "say what it is about and why it matters, in plain words"
+        );
+        let mut text = format!("{question}\n\nWhat it is about: {context}");
+        let options: Vec<&str> = self
+            .options
+            .iter()
+            .map(|option| option.trim())
+            .filter(|option| !option.is_empty())
+            .collect();
+        if !options.is_empty() {
+            text.push_str("\n\nOptions:");
+            for (number, option) in options.iter().enumerate() {
+                text.push_str(&format!("\n{}. {option}", number + 1));
+            }
+        }
+        if let Some(choice) = self
+            .recommendation
+            .as_deref()
+            .map(str::trim)
+            .filter(|choice| !choice.is_empty())
+        {
+            text.push_str(&format!("\n\nThe leader recommends: {choice}"));
+        }
+        Ok(text)
     }
 }
 
@@ -2417,7 +2474,10 @@ mod tests {
         f.devws
             .set_role(&f.task.config().unwrap().workspace, "agent", "%1");
         f.devws.set_state("%1", crate::devws::PaneState::Working);
-        let (failed, text) = f.call("escalate", json!({ "question": "Keep the old API?" }));
+        let (failed, text) = f.call(
+            "escalate",
+            json!({ "question": "Keep the old API?", "context": "Two apps still call it; removing it breaks them." , "options": ["Keep it a month", "Remove it now"], "recommendation": "Keep it a month: the apps move first." }),
+        );
         assert!(
             !failed && text.contains("Put the question to them"),
             "{text}"
@@ -2431,6 +2491,20 @@ mod tests {
         assert!(f.task.log_lines().unwrap().iter().any(
             |line| line.contains("\"kind\":\"escalate\"") && line.contains("Keep the old API?")
         ));
+        let (failed, text) = f.call("escalate", json!({ "question": "Keep it?" }));
+        assert!(failed, "the context is needed: {text}");
+        let laid_out = Escalation {
+            question: "Keep the old API?".into(),
+            context: "Two apps still call it.".into(),
+            options: vec!["Keep it".into(), " ".into(), "Remove it".into()],
+            recommendation: Some("Keep it.".into()),
+        }
+        .text()
+        .unwrap();
+        assert_eq!(
+            laid_out,
+            "Keep the old API?\n\nWhat it is about: Two apps still call it.\n\nOptions:\n1. Keep it\n2. Remove it\n\nThe leader recommends: Keep it."
+        );
     }
 
     #[test]

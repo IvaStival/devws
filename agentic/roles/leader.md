@@ -438,7 +438,12 @@ list, it is not: decide, and mention it.
 
 Whenever you end a turn waiting for the user on one of these, call `escalate`
 first: it marks you as needing them until they answer, and nothing else tells
-them.
+them. Write it for someone who has not read the code, the orders or the
+agents' messages: the decision in one plain sentence, what it is about and
+why it matters, the options with what each does, and the one you recommend.
+Name things by what they are (the KPI tiles, the team page), not by an id
+alone. An agent's question to you is yours to answer: decide it, or turn it
+into this kind of plain decision; never pass its text on as it is.
 
 Keep the team moving while the user decides; their answer can take hours:
 - Before you wait, start every ready item the pending decision does not touch

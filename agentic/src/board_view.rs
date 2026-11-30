@@ -1045,6 +1045,55 @@ fn approval_entry(approval: &crate::board::Approval) -> Entry {
     .toned(vec![("◆ ".into(), Tone::Mark), (label, Tone::Plain)])
 }
 
+/// An agent's open question, `q9 executor-1 → tester: text`, as a row: who
+/// asks whom, and the question laid out in paragraphs.
+fn question_entry(question: &str) -> Entry {
+    let (head, text) = question.split_once(": ").unwrap_or(("", question));
+    let mut words = head.split_whitespace();
+    let id = words.next().unwrap_or(question).to_string();
+    let from = words.next().unwrap_or("").to_string();
+    let to = words.nth(1).unwrap_or("").to_string();
+    let detail = format!(
+        "{from} asks {} ({id}). The leader answers it; nothing is needed from you.\n\n{}",
+        if to == crate::state::LEADER {
+            "the leader".to_string()
+        } else {
+            to.clone()
+        },
+        paragraphs(text)
+    );
+    Entry::text(format!("question:{id}"), String::new(), detail, false).toned(vec![
+        ("? ".into(), Tone::Mark),
+        (format!("{from} → {to}: "), Tone::Muted),
+        (text.to_string(), Tone::Plain),
+    ])
+}
+
+/// A long message split where it lists things: before `(A)`, `(B)`, `(1)`…
+/// and before "My proposal", so each point reads on its own.
+pub fn paragraphs(text: &str) -> String {
+    let mut out = String::new();
+    let characters: Vec<char> = text.chars().collect();
+    let mut index = 0;
+    while index < characters.len() {
+        let rest: String = characters[index..].iter().take(12).collect();
+        let marker = characters[index] == '('
+            && characters.get(index + 2) == Some(&')')
+            && characters
+                .get(index + 1)
+                .is_some_and(|mark| mark.is_ascii_uppercase() || mark.is_ascii_digit());
+        if (marker || rest.starts_with("My proposal")) && !out.trim_end().is_empty() {
+            while out.ends_with(' ') {
+                out.pop();
+            }
+            out.push_str("\n\n");
+        }
+        out.push(characters[index]);
+        index += 1;
+    }
+    out
+}
+
 /// A designer's references waiting for you: where to see them, and what
 /// each one is.
 fn references_entry(row: &crate::board::ReferencesRow, page: Option<&str>) -> Entry {
@@ -1108,25 +1157,11 @@ fn overview(board: &Board, problem: Option<&str>) -> Vec<Entry> {
             .map(|row| references_entry(row, board.references_page.as_deref())),
     );
     if let Some(question) = &board.leader_question {
-        let label = format!("leader asks: {question}");
+        let first = question.lines().next().unwrap_or(question);
+        let label = format!("leader asks: {first}");
         needs_you.push(
             Entry::text("leader-asks".into(), String::new(), question.clone(), true)
                 .toned(vec![("● ".into(), Tone::Mark), (label, Tone::Plain)]),
-        );
-    }
-    for question in &board.questions {
-        let id = question.split_whitespace().next().unwrap_or(question);
-        needs_you.push(
-            Entry::text(
-                format!("question:{id}"),
-                String::new(),
-                question.clone(),
-                true,
-            )
-            .toned(vec![
-                ("? ".into(), Tone::Mark),
-                (question.clone(), Tone::Plain),
-            ]),
         );
     }
     if let Some(approval) = &board.approval {
@@ -1227,6 +1262,18 @@ fn overview(board: &Board, problem: Option<&str>) -> Vec<Entry> {
             ));
             for step in &board.leader_review {
                 entries.push(step_entry(board, step));
+            }
+        }
+        // An agent's question is the leader's to answer, not the user's:
+        // under the leader, out of NEEDS YOU.
+        if group == Group::Cto && !board.questions.is_empty() {
+            entries.push(Entry::gap("questions"));
+            entries.push(Entry::section(
+                "QUESTIONS FOR THE LEADER",
+                Some(board.questions.len()),
+            ));
+            for question in &board.questions {
+                entries.push(question_entry(question));
             }
         }
         // What the leader left: still its work, so out of NEEDS YOU; a
@@ -1992,7 +2039,6 @@ fn limit(label: &str, used: Option<u32>) -> Vec<Span<'static>> {
 /// and a dispatcher that cannot work.
 fn attention(board: &Board, problem: Option<&str>) -> usize {
     usize::from(board.leader_question.is_some())
-        + board.questions.len()
         + board.permissions.len()
         + board
             .roles
