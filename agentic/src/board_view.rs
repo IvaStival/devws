@@ -1887,14 +1887,66 @@ fn draw_cards(
     let Some(cards) = cards(entries) else {
         return false;
     };
-    let Some(heights) = card_heights(&cards, body as usize) else {
-        return false;
-    };
-    let mut y = y;
-    for (card, inside) in cards.iter().zip(heights) {
-        y = draw_card(card, entries, nav, inside, y, width, buffer, drawn);
+    if let Some(heights) = card_heights(&cards, body as usize) {
+        let mut y = y;
+        for (card, inside) in cards.iter().zip(heights) {
+            y = draw_card(card, entries, nav, inside, y, width, buffer, drawn);
+        }
+        return true;
     }
+    draw_card_page(&cards, entries, nav, y, body, width, buffer, drawn);
     true
+}
+
+/// Cards that do not fit the pane even scrolling: each whole (the done card
+/// up to `DONE_ROWS`), on a page the pane is a window onto, which follows
+/// the selection. The frames stay, however many cards there are.
+#[allow(clippy::too_many_arguments)]
+fn draw_card_page(
+    cards: &[Card],
+    entries: &[Entry],
+    nav: &Navigation,
+    y: u16,
+    body: u16,
+    width: u16,
+    buffer: &mut Buffer,
+    drawn: &mut Vec<(u16, usize)>,
+) {
+    let heights: Vec<usize> = cards
+        .iter()
+        .map(|card| {
+            if card.scrolls() {
+                card.rows.len().min(DONE_ROWS)
+            } else {
+                card.rows.len()
+            }
+        })
+        .collect();
+    let total = heights.iter().map(|height| height + 2).sum::<usize>() as u16;
+    let mut page = Buffer::empty(Rect::new(0, 0, width, total));
+    let mut rows = Vec::new();
+    let mut top = 0;
+    for (card, inside) in cards.iter().zip(heights) {
+        top = draw_card(card, entries, nav, inside, top, width, &mut page, &mut rows);
+    }
+    // The selected row stays in sight, with its card's edge under it.
+    let selected = rows
+        .iter()
+        .find(|(_, index)| *index == nav.index)
+        .map_or(0, |(row, _)| *row);
+    let offset = (selected + 2)
+        .saturating_sub(body)
+        .min(total.saturating_sub(body));
+    for line in 0..body.min(total) {
+        for x in 0..width {
+            buffer[(x, y + line)] = page[(x, offset + line)].clone();
+        }
+    }
+    drawn.extend(
+        rows.into_iter()
+            .filter(|(row, _)| *row >= offset && *row < offset + body)
+            .map(|(row, index)| (y + row - offset, index)),
+    );
 }
 
 /// Cells of a limit bar, as in the devws header.

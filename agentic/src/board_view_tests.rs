@@ -405,7 +405,7 @@ fn the_overview_groups_the_team_with_what_each_agent_costs() {
 }
 
 #[test]
-fn the_done_card_scrolls_with_a_bar_and_too_short_a_pane_is_a_plain_list() {
+fn the_done_card_scrolls_with_a_bar_and_too_short_a_pane_scrolls_its_cards() {
     let board = board_with_history();
     let rows = entries(&board, View::Overview, false, &[], None);
     let mut nav = Navigation::new(View::Overview);
@@ -429,11 +429,11 @@ fn the_done_card_scrolls_with_a_bar_and_too_short_a_pane_is_a_plain_list() {
         "the thumb starts at the top: {text}"
     );
 
-    // Not enough room for the fixed cards and a few done steps: the board is
-    // the plain list, scrolled to the selection.
+    // Not enough room for the fixed cards and a few done steps: the cards
+    // stay whole, on a page scrolled to the selection.
     let short = plain(&screen(&board, &nav, &rows, 70, 16, None));
-    assert!(!short.contains("╭─ CTO"), "{short}");
-    assert!(short.contains("▌NEEDS YOU · 2"), "{short}");
+    assert!(short.contains("╭─ NEEDS YOU · 2"), "{short}");
+    assert!(!short.contains("▌NEEDS YOU"), "{short}");
     assert_eq!(
         list_rows(&rows),
         rows.iter().filter(|row| row.kind != Kind::Gap).count() + 7 - (99 - DONE_ROWS),
@@ -1973,4 +1973,31 @@ fn cards_keep_their_frames_when_one_is_too_tall_and_it_scrolls() {
         "all of it when it fits"
     );
     assert_eq!(card_heights(&cards, 8), None, "too short even to scroll");
+}
+
+#[test]
+fn cards_too_many_for_the_pane_keep_their_frames_and_follow_the_selection() {
+    let mut board = board();
+    for number in 0..40 {
+        board
+            .questions
+            .push(format!("q{number} what about {number}?"));
+    }
+    let rows = entries(&board, View::Overview, false, &[], None);
+    let mut nav = Navigation::new(View::Overview);
+    nav.reconcile(&rows);
+    let last = rows
+        .iter()
+        .rposition(|entry| entry.kind == Kind::Row)
+        .unwrap();
+    nav.index = last;
+    nav.selected = Some(rows[last].id.clone());
+    let (screen, map) = screen_map(&board, &nav, &rows, 84, 30, None);
+    let text = plain(&screen);
+    assert!(text.contains("╭─"), "the cards keep their frames:\n{text}");
+    assert!(!text.contains(" ▌"), "no plain list:\n{text}");
+    assert!(
+        map.rows.iter().any(|(_, index)| *index == last),
+        "the selected row is in sight:\n{text}"
+    );
 }
