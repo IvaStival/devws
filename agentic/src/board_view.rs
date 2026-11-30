@@ -427,11 +427,51 @@ fn building_entries(board: &Board) -> Vec<Entry> {
         .unwrap_or(0);
     // The progress before the title: a narrow board cuts the title's end.
     let title = format!("BUILDING · {} {done}/{total} · {}", part.id, part.title);
-    let mut entries = vec![Entry::section(&title, None)];
+    let mut entries = vec![
+        Entry::section(&title, None),
+        building_about(part, done, total),
+    ];
     for item in part.items.iter().filter(|item| !item.is_done()) {
         entries.extend(item_rows(part, item, width));
     }
     entries
+}
+
+/// The first row of BUILDING: what the milestone delivers, in the plan's
+/// words, or else what its steps build; Enter shows all of it.
+fn building_about(part: &crate::board_plan::PlanPart, done: usize, total: usize) -> Entry {
+    let steps: Vec<&str> = part.items.iter().map(|item| item.title.as_str()).collect();
+    let summary = match &part.description {
+        Some(description) => description.clone(),
+        None => format!("It builds: {}.", steps.join("; ")),
+    };
+    let mut detail = format!(
+        "{} · {}\n\n{summary}\n\n{done} of {total} steps done:\n",
+        part.id, part.title
+    );
+    for item in &part.items {
+        let mark = if item.is_done() { "✓" } else { "·" };
+        detail.push_str(&format!("\n{mark} {}: {}\n", item.id, item.title));
+        if let Some(what) = item.behavior.first() {
+            detail.push_str(&format!("  What: {what}\n"));
+        }
+        if !item.files.is_empty() {
+            let shown: Vec<&str> = item.files.iter().take(4).map(String::as_str).collect();
+            let more = item.files.len().saturating_sub(4);
+            let more = if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            };
+            detail.push_str(&format!("  Files: {}{more}\n", shown.join(", ")));
+        }
+        if let Some(agent) = &item.agent {
+            detail.push_str(&format!("  Now: {agent}\n"));
+        }
+    }
+    detail.push_str("\nEnter on a step below shows all of it: its files, the code it builds on, when it is done, and the latest from its agent.");
+    Entry::text(format!("about:{}", part.id), String::new(), detail, false)
+        .toned(vec![("ⓘ ".into(), Tone::Muted), (summary, Tone::Plain)])
 }
 
 /// The PLAN view: each part with its progress, each of its items in plain
@@ -508,8 +548,22 @@ fn plan_item_entry(
     } else {
         format!("\nNeeds first: {}", item.dependencies.join(", "))
     };
+    let who = match (&item.agent, item.lane.as_str()) {
+        (Some(agent), "") => format!("{agent} ({})", item.role),
+        (Some(agent), lane) => format!("{agent} ({}, {lane} lane)", item.role),
+        (None, "") => format!("a {} (not started)", item.role),
+        (None, lane) => format!("a {} in the {lane} lane (not started)", item.role),
+    };
+    let latest = item.latest.as_ref().map_or_else(String::new, |latest| {
+        format!(
+            "\n\nLatest from {} ({})\n{}",
+            latest.agent,
+            ago(latest.at),
+            paragraphs(&cut_text(&latest.text, 1200))
+        )
+    });
     let detail = format!(
-        "{} · {}\nPart {} · {} · {}\nState: {}{tests}{needs}{}{}{helpers}",
+        "{} · {}\nMilestone {} · {} · {}\nWho: {who} · State: {}{tests}{needs}{}{}{}{}{}{}{}{}{helpers}{latest}",
         item.id,
         item.title,
         part.id,
@@ -517,6 +571,12 @@ fn plan_item_entry(
         part.version,
         item_state(item.status, item.agent.as_deref()),
         list("What it does", &item.behavior),
+        list("Files it changes", &item.files),
+        list("Files it reads, without changing them", &item.reads),
+        list("Code it builds on", &item.reuse),
+        list("Interfaces it serves", &item.interfaces),
+        list("Errors it handles", &item.errors),
+        list("Not part of it", &item.non_goals),
         list("Done when", &item.acceptance),
     );
     Entry::text(format!("item:{}", item.id), String::new(), detail, false)
@@ -1067,6 +1127,25 @@ fn question_entry(question: &str) -> Entry {
         (format!("{from} → {to}: "), Tone::Muted),
         (text.to_string(), Tone::Plain),
     ])
+}
+
+/// How long ago `at` was, in words: "12 min ago".
+fn ago(at: u64) -> String {
+    let seconds = crate::log::now().saturating_sub(at);
+    match seconds {
+        0..60 => "just now".to_string(),
+        60..3600 => format!("{} min ago", seconds / 60),
+        3600..86400 => format!("{} h ago", seconds / 3600),
+        _ => format!("{} days ago", seconds / 86400),
+    }
+}
+
+/// At most `most` characters, with "…" when cut.
+fn cut_text(text: &str, most: usize) -> String {
+    match text.char_indices().nth(most) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    }
 }
 
 /// A long message split where it lists things: before `(A)`, `(B)`, `(1)`…

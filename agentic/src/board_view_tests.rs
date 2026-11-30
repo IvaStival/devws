@@ -1662,6 +1662,15 @@ fn the_plan_view_says_what_each_code_builds_and_what_serves_it_now() {
         behavior: vec![format!("{title}, as the plan says")],
         acceptance: vec!["Protected tests pass unchanged".into()],
         dependencies: vec![],
+        role: "hammer".into(),
+        lane: "front".into(),
+        files: vec!["web/src/components/**".into()],
+        reads: vec![],
+        reuse: vec!["the existing SystemFlowStage".into()],
+        interfaces: vec![],
+        errors: vec![],
+        non_goals: vec![],
+        latest: None,
         tests: None,
         helpers: vec![],
     };
@@ -1685,6 +1694,7 @@ fn the_plan_view_says_what_each_code_builds_and_what_serves_it_now() {
         id: "D".into(),
         version: "1.134.0".into(),
         title: "Ledger Live/History workspaces".into(),
+        description: None,
         items: vec![
             item(
                 "D3",
@@ -1712,7 +1722,7 @@ fn the_plan_view_says_what_each_code_builds_and_what_serves_it_now() {
     let detail = &rows[2].detail;
     for wanted in [
         "D4 · Move evidence inspectors, add system side panel",
-        "Part D · Ledger Live/History workspaces · 1.134.0",
+        "Milestone D · Ledger Live/History workspaces · 1.134.0",
         "What it does\n- Move evidence inspectors, add system side panel, as the plan says",
         "Done when\n- Protected tests pass unchanged",
         "Tests first: D4-AT (waiting)",
@@ -1738,6 +1748,15 @@ fn the_overview_says_what_is_being_built_now_in_plain_words() {
         behavior: vec![],
         acceptance: vec![],
         dependencies: vec![],
+        role: "hammer".into(),
+        lane: "front".into(),
+        files: vec!["web/src/components/**".into()],
+        reads: vec![],
+        reuse: vec!["the existing SystemFlowStage".into()],
+        interfaces: vec![],
+        errors: vec![],
+        non_goals: vec![],
+        latest: None,
         tests: None,
         helpers: vec![],
     };
@@ -1752,12 +1771,16 @@ fn the_overview_says_what_is_being_built_now_in_plain_words() {
             id: "D".into(),
             version: "1.134.0".into(),
             title: "Ledger workspaces".into(),
+            description: None,
             items: vec![item("D6", "Ledger runbook", Some(StepStatus::Accepted))],
         },
         PlanPart {
             id: "E".into(),
             version: "1.135.0".into(),
             title: "Retire observations UI".into(),
+            description: Some(
+                "The old observations screens go; their reads move to the new pages.".into(),
+            ),
             items: vec![
                 item("E0", "Already done", Some(StepStatus::Accepted)),
                 e1,
@@ -1773,9 +1796,10 @@ fn the_overview_says_what_is_being_built_now_in_plain_words() {
         .position(|label| label.starts_with("BUILDING"))
         .expect("a BUILDING card");
     assert_eq!(
-        &labels[card..card + 4],
+        &labels[card..card + 5],
         [
             "BUILDING · E 1/3 · Retire observations UI",
+            "ⓘ The old observations screens go; their reads move to the new pages.",
             "· E1  Remove legacy observations UI",
             "   now: E1-plan-refresh · planner-20",
             "· E2  Remove dead read APIs",
@@ -2022,4 +2046,74 @@ fn a_long_question_reads_point_by_point() {
         paragraphs("a plain (sentence) stays"),
         "a plain (sentence) stays"
     );
+}
+
+#[test]
+fn a_step_tells_what_it_does_which_files_and_the_latest_from_its_agent() {
+    use crate::board_plan::{Latest, PlanItem, PlanPart};
+    let mut board = board();
+    board.plan = vec![PlanPart {
+        id: "FR-M1".into(),
+        version: "1.2.0".into(),
+        title: "Refactor foundation".into(),
+        description: None,
+        items: vec![PlanItem {
+            id: "FR-METRICS".into(),
+            title: "Serve KPI tiles per system".into(),
+            status: Some(StepStatus::Ordered),
+            agent: Some("hammer-74".into()),
+            behavior: vec!["GET /systems/{key}/metrics returns the tiles".into()],
+            acceptance: vec!["The metrics tests pass".into()],
+            dependencies: vec!["FR-METRICS-AT".into()],
+            role: "hammer".into(),
+            lane: "back".into(),
+            files: vec!["backend/app/Metrics/**".into()],
+            reads: vec!["backend/app/Systems/Registry.php".into()],
+            reuse: vec!["the existing ObservationPageResource".into()],
+            interfaces: vec!["GET /systems/{key}/metrics".into()],
+            errors: vec!["404 for an unknown system".into()],
+            non_goals: vec!["No caching".into()],
+            latest: Some(Latest {
+                agent: "hammer-74".into(),
+                at: crate::log::now() - 600,
+                text: "Done: the route and the resource. (A) tiles (B) totals".into(),
+            }),
+            tests: None,
+            helpers: vec![],
+        }],
+    }];
+    let rows = entries(&board, View::Overview, false, &[], None);
+    let about = rows.iter().find(|row| row.id == "about:FR-M1").unwrap();
+    assert!(
+        about
+            .label
+            .contains("It builds: Serve KPI tiles per system."),
+        "without a description, what its steps build: {}",
+        about.label
+    );
+    assert!(
+        about.detail.contains("Files: backend/app/Metrics/**"),
+        "{}",
+        about.detail
+    );
+    let step = rows.iter().find(|row| row.id == "item:FR-METRICS").unwrap();
+    for part in [
+        "Who: hammer-74 (hammer, back lane)",
+        "What it does\n- GET /systems/{key}/metrics returns the tiles",
+        "Files it changes\n- backend/app/Metrics/**",
+        "Files it reads, without changing them\n- backend/app/Systems/Registry.php",
+        "Code it builds on\n- the existing ObservationPageResource",
+        "Interfaces it serves",
+        "Errors it handles\n- 404 for an unknown system",
+        "Not part of it\n- No caching",
+        "Done when\n- The metrics tests pass",
+        "Latest from hammer-74 (10 min ago)",
+        "\n\n(B) totals",
+    ] {
+        assert!(
+            step.detail.contains(part),
+            "no {part:?} in:\n{}",
+            step.detail
+        );
+    }
 }

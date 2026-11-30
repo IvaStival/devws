@@ -841,6 +841,7 @@ impl Board {
         };
         let (leader_review, stale_review) =
             split_reviews(&state.steps, leader_state, crate::log::now());
+        let log = task.log_lines()?;
         Ok(Self {
             phase: if state.paused {
                 "Paused"
@@ -863,7 +864,7 @@ impl Board {
             permissions,
             progress: Progress::of(&state),
             steps: state.steps.iter().map(step_row).collect(),
-            plan: crate::board_plan::parts(&state),
+            plan: crate::board_plan::parts_with_reports(&state, &log),
             preview: state.preview.as_ref().map(preview_line),
             approval: approval(&state),
             references: references_rows(task, &state),
@@ -880,7 +881,7 @@ impl Board {
             default_models,
             roles: rows,
             questions,
-            leader_question: leader_question(&task.log_lines()?, state.leader_wait),
+            leader_question: leader_question(&log, state.leader_wait),
             leader_review,
             stale_review,
             queue,

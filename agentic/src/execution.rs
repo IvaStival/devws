@@ -506,6 +506,10 @@ impl Contract {
 pub struct Milestone {
     pub version: String,
     pub title: String,
+    /// What it delivers and why, in two or three plain sentences: what the
+    /// board shows the user above its steps. Changing it is the leader's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub required: Vec<String>,
     pub dependencies: Vec<String>,
     /// A release is never inferred from numbering, acceptance or a draft PR.
@@ -848,6 +852,12 @@ impl Application {
                 text(&milestone.title, "milestone title")
                     .with_context(|| format!("milestone {id}")),
             );
+            if let Some(description) = &milestone.description {
+                errors.check(
+                    text(description, "milestone description")
+                        .with_context(|| format!("milestone {id}")),
+                );
+            }
             let parts = milestone.version.split('.').collect::<Vec<_>>();
             errors.require(
                 parts.len() == 3
@@ -1644,6 +1654,13 @@ pub fn changes(approved: &Application, proposal: &Application) -> Vec<String> {
         }
         if old.title != milestone.title || old.version != milestone.version {
             lines.push(format!("Changes the milestone {id} ({})", milestone.title));
+        }
+        if old.description != milestone.description {
+            lines.push(format!(
+                "Describes the milestone {id} ({}): {}",
+                milestone.title,
+                milestone.description.as_deref().unwrap_or("no description")
+            ));
         }
     }
     for (id, milestone) in &approved.milestones {

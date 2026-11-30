@@ -809,11 +809,18 @@ struct Interaction {
     map: ScreenMap,
 }
 
-const HELP: &str = "Board navigation\n\nTab / Shift-Tab: next / previous view\nj/k or arrows: select row; scroll details\nPgUp/PgDn: move a page\ng/G or Home/End: first / last\nOn a references line (DESIGN REFERENCES, or one in NEEDS YOU): y copies the page's address to your clipboard (over SSH too); i lists every image, Enter draws one in this terminal\ny in a dialog (details, help): copy all its text to your clipboard\nEnter: full details (JSON laid out, lists one item per line); a NEEDS YOU row you opened turns grey, one you answered shows ✉\nIn the details of a NEEDS YOU row, a step or the leader: Enter, m, a click in its box or a paste starts a message to the leader (Enter sends it, nothing when empty; Esc cancels)\nSpace on an account: turn it on/off for this task (ACCOUNTS) or for a group (SENIOR/FLOOR ACCOUNTS)\nEnter on an account under SENIOR/FLOOR ACCOUNTS (opencode too): choose the model the group runs on it for this task, or type one\nClick: select a row; click it again for details\nClick a view's name: show that view\nClick outside details: close them\nEsc: close details or cancel peek\no: go to selected agent\nv: peek selected agent\n1–9: go to numbered agent\np then 1–9: peek numbered agent\nL: return to leader\nl: toggle Activity\nc: toggle completed steps or inactive role catalog\nr: refresh\nz: zoom\n?: help\nq: close details, or quit board (dispatcher stops)";
+const HELP: &str = "Board navigation\n\nTab / Shift-Tab: next / previous view\nj/k or arrows: select row; scroll details\nPgUp/PgDn: move a page\ng/G or Home/End: first / last\nOn a references line (DESIGN REFERENCES, or one in NEEDS YOU): y copies the page's address to your clipboard (over SSH too); i lists every image, Enter draws one in this terminal\nIn a dialog (details, help) the mouse selects text, as anywhere in tmux, and copies it; y copies all of it\nEnter: full details (JSON laid out, lists one item per line); a NEEDS YOU row you opened turns grey, one you answered shows ✉\nIn the details of a NEEDS YOU row, a step or the leader: Enter, m, a click in its box or a paste starts a message to the leader (Enter sends it, nothing when empty; Esc cancels)\nSpace on an account: turn it on/off for this task (ACCOUNTS) or for a group (SENIOR/FLOOR ACCOUNTS)\nEnter on an account under SENIOR/FLOOR ACCOUNTS (opencode too): choose the model the group runs on it for this task, or type one\nClick: select a row; click it again for details\nClick a view's name: show that view\nEsc or q: close details\nEsc: close details or cancel peek\no: go to selected agent\nv: peek selected agent\n1–9: go to numbered agent\np then 1–9: peek numbered agent\nL: return to leader\nl: toggle Activity\nc: toggle completed steps or inactive role catalog\nr: refresh\nz: zoom\n?: help\nq: close details, or quit board (dispatcher stops)";
 
 impl Interaction {
     /// One event from the terminal: a key, or the wheel, which moves `WHEEL`
     /// rows a turn.
+    /// The board takes the mouse for its clicks and wheel, except while a
+    /// dialog of text is open: then the terminal (tmux) has it, so the text
+    /// can be selected and copied as anywhere else.
+    fn wants_mouse(&self) -> bool {
+        !(self.nav.detail || self.help)
+    }
+
     fn apply(
         &mut self,
         event: Event,
@@ -1413,11 +1420,20 @@ fn screen_loop(
     let mut terminal = ratatui::init();
     let result = (|| -> Result<()> {
         execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
+        let mut mouse_taken = true;
         // A pane left on the alternate screen (a board that was killed) keeps
         // its old text there; the first frame would draw only over its own
         // cells and leave the rest showing through.
         terminal.clear()?;
         loop {
+            if ui.wants_mouse() != mouse_taken {
+                mouse_taken = ui.wants_mouse();
+                if mouse_taken {
+                    execute!(std::io::stdout(), EnableMouseCapture)?;
+                } else {
+                    execute!(std::io::stdout(), DisableMouseCapture)?;
+                }
+            }
             match loader.take() {
                 Some(Ok(fresh)) => {
                     if board != fresh && ui.nav.view != View::Activity {
@@ -1571,6 +1587,7 @@ fn screen_loop(
                         let shown = view_image(&file);
                         terminal = ratatui::init();
                         execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
+                        mouse_taken = true;
                         terminal.clear()?;
                         shown
                     }
@@ -2588,6 +2605,17 @@ mod tests {
             Some(Action::CopyPageAddress(None))
         );
         assert_eq!(menu.key(KeyCode::Esc), Some(Action::None));
+    }
+
+    #[test]
+    fn a_dialog_of_text_leaves_the_mouse_to_the_terminal_to_select_it() {
+        let mut ui = Interaction::new(View::Overview);
+        assert!(ui.wants_mouse(), "the board's clicks and wheel");
+        ui.nav.detail = true;
+        assert!(!ui.wants_mouse(), "details: select their text");
+        ui.nav.detail = false;
+        ui.help = true;
+        assert!(!ui.wants_mouse(), "help: select its text");
     }
 
     #[test]
