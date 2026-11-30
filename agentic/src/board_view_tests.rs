@@ -1943,3 +1943,34 @@ fn the_overview_always_says_where_to_give_images() {
         row.detail
     );
 }
+
+#[test]
+fn cards_keep_their_frames_when_one_is_too_tall_and_it_scrolls() {
+    let mut entries = vec![Entry::section("NEEDS YOU", None)];
+    entries.push(Entry::text("a".into(), "a".into(), String::new(), false));
+    entries.push(Entry::section("BUILDING", None));
+    for row in 0..30 {
+        entries.push(Entry::text(
+            format!("b{row}"),
+            "b".into(),
+            String::new(),
+            false,
+        ));
+    }
+    entries.push(Entry::section("CTO", None));
+    entries.push(Entry::text(
+        "leader".into(),
+        "leader".into(),
+        String::new(),
+        false,
+    ));
+    let cards = cards(&entries).unwrap();
+    // 3 + 32 + 3 rows do not fit in 20: BUILDING scrolls in what is left.
+    assert_eq!(card_heights(&cards, 20), Some(vec![1, 12, 1]));
+    assert_eq!(
+        card_heights(&cards, 40),
+        Some(vec![1, 30, 1]),
+        "all of it when it fits"
+    );
+    assert_eq!(card_heights(&cards, 8), None, "too short even to scroll");
+}

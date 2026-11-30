@@ -1685,26 +1685,51 @@ const MIN_SCROLL_ROWS: usize = 3;
 
 /// How many rows each card shows inside its frame in `body` rows: every card
 /// all of its rows, but the scrolling one, which takes what is left up to
-/// `DONE_ROWS`. None when they do not fit.
+/// `DONE_ROWS`. When they do not fit, the tallest card scrolls too, so the
+/// frames stay. None only when even that does not fit.
 fn card_heights(cards: &[Card], body: usize) -> Option<Vec<usize>> {
-    let fixed: usize = cards
-        .iter()
-        .filter(|card| !card.scrolls())
-        .map(|card| card.rows.len() + 2)
-        .sum();
-    let mut room = body.checked_sub(fixed)?;
+    fit_cards(cards, body, None).or_else(|| {
+        let tallest = cards
+            .iter()
+            .enumerate()
+            .filter(|(_, card)| !card.scrolls())
+            .max_by_key(|(_, card)| card.rows.len())
+            .map(|(index, _)| index)?;
+        fit_cards(cards, body, Some(tallest))
+    })
+}
+
+/// The heights when the scrolling card, and `shrinks` if any, take what is
+/// left: each first its smallest useful height, then `shrinks` all it can,
+/// then the scrolling one up to `DONE_ROWS`.
+fn fit_cards(cards: &[Card], body: usize, shrinks: Option<usize>) -> Option<Vec<usize>> {
+    let flexible = |index: usize, card: &Card| card.scrolls() || Some(index) == shrinks;
+    let least = |card: &Card| card.rows.len().min(MIN_SCROLL_ROWS);
+    let mut room = body;
     let mut heights = Vec::new();
-    for card in cards {
-        if !card.scrolls() {
-            heights.push(card.rows.len());
-            continue;
-        }
-        let inside = room.saturating_sub(2).min(card.rows.len()).min(DONE_ROWS);
-        if inside < card.rows.len().min(MIN_SCROLL_ROWS) {
-            return None;
-        }
-        room -= inside + 2;
-        heights.push(inside);
+    for (index, card) in cards.iter().enumerate() {
+        let height = if flexible(index, card) {
+            least(card)
+        } else {
+            card.rows.len()
+        };
+        room = room.checked_sub(height + 2)?;
+        heights.push(height);
+    }
+    let mut order: Vec<usize> = (0..cards.len())
+        .filter(|&index| flexible(index, &cards[index]))
+        .collect();
+    // The card that shrinks gets the room first: it is the one being read.
+    order.sort_by_key(|&index| cards[index].scrolls());
+    for index in order {
+        let most = if cards[index].scrolls() {
+            cards[index].rows.len().min(DONE_ROWS)
+        } else {
+            cards[index].rows.len()
+        };
+        let more = most.saturating_sub(heights[index]).min(room);
+        heights[index] += more;
+        room -= more;
     }
     Some(heights)
 }
