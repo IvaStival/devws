@@ -13,8 +13,6 @@ use anyhow::{Context, Result, ensure};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-pub const STYLE: &str = "*{box-sizing:border-box}[hidden]{display:none!important}body{font:15px/1.5 system-ui,sans-serif;margin:0;color:#1d1f24;background:#f5f5f2}main{max-width:1180px;margin:0 auto;padding:20px 20px 48px}header{display:flex;align-items:baseline;gap:16px;flex-wrap:wrap}h1{font-size:22px;margin:0}h2{font-size:15px;text-transform:uppercase;letter-spacing:.06em;color:#555;margin:32px 0 10px}a{color:#1f5fbf}.link{color:#1f5fbf;text-decoration:underline;font-weight:600}.muted{color:#6b6f76}.alert{color:#b3261e;font-weight:600}.teams li{margin:6px 0}.approve{background:#fff7e0;border:2px solid #e0a800;border-radius:10px;padding:14px 16px;margin:10px 0}.approve .what{font-size:17px;font-weight:600}.approve .thumbs{display:flex;gap:8px;margin:10px 0;overflow-x:auto}.approve .thumbs img{height:90px;border:1px solid #ddd;border-radius:4px;background:#fff}.button{display:inline-block;background:#1d1f24;color:#fff;border-radius:6px;padding:8px 18px;text-decoration:none;font-weight:600;border:0;font:inherit;cursor:pointer}.button:disabled{opacity:.4;cursor:default}table{border-collapse:collapse;width:100%;background:#fff;border:1px solid #e2e2de;border-radius:8px}td,th{text-align:left;padding:7px 10px;border-bottom:1px solid #eee;vertical-align:top}th{font-size:12px;color:#6b6f76;font-weight:600}.state{white-space:nowrap}.state.you{color:#b3261e;font-weight:600}.state.working{color:#1a7f37}.group{color:#6b6f76;font-size:12px;text-transform:uppercase}.given{display:flex;flex-wrap:wrap;gap:12px}.given figure{margin:0;width:200px;background:#fff;border:1px solid #e2e2de;border-radius:8px;padding:8px}.given img{width:100%;border-radius:4px}.given figcaption{font-size:13px}.quiet{background:none;color:#b3261e;border:none;padding:0;cursor:pointer;font:inherit;font-size:13px}.drop{border:2px dashed #b9b9b4;border-radius:10px;padding:22px;text-align:center;color:#555;background:#fff;cursor:pointer}.drop.over{border-color:#1d1f24;background:#eee}.pick{text-decoration:underline;cursor:pointer}.chosen{display:flex;flex-direction:column;gap:8px;margin:12px 0}.chosen div{display:flex;gap:10px;align-items:center}.chosen img{height:56px;border:1px solid #ddd;border-radius:4px}.chosen input{flex:1;font:inherit;padding:6px}.history li{margin:4px 0}.notice{background:#e6f4ea;border:1px solid #9fd3ad;border-radius:8px;padding:10px 14px}.error{background:#fde8e8;border:1px solid #e0a0a0;border-radius:8px;padding:10px 14px}.review{height:100vh;display:flex;flex-direction:column}.bar{display:flex;align-items:center;gap:14px;padding:10px 16px;background:#1d1f24;color:#fff;flex-wrap:wrap}.bar a{color:#cfe0ff}.dots{display:flex;gap:6px}.dots button{width:14px;height:14px;border-radius:50%;border:2px solid #fff;background:none;padding:0;cursor:pointer}.dots button.done{background:#7bd88f;border-color:#7bd88f}.dots button.here{outline:2px solid #ffd54a;outline-offset:2px}.arrow{background:#fff;color:#1d1f24;border:0;border-radius:6px;padding:4px 14px;font:inherit;font-weight:700;cursor:pointer}.explain{margin:0;padding:8px 16px;background:#fff7e0;border-bottom:1px solid #e9d9a6}form.slides{flex:1;display:flex;min-height:0}.slide{flex:1;display:flex;flex-direction:column;min-height:0;padding:12px 16px;gap:10px}.stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#fff;border:1px solid #e2e2de;border-radius:8px}.stage img{max-width:100%;max-height:100%;object-fit:contain;cursor:zoom-in}.stage iframe{width:100%;height:100%;border:0}.answer{display:grid;grid-template-columns:1fr 2fr;gap:12px;align-items:start}.answer .note{margin:0}.choice{display:flex;gap:10px;margin-top:6px}.choice label{border:2px solid #ccc;border-radius:6px;padding:5px 14px;cursor:pointer;background:#fff}.choice input{margin-right:6px}.choice label:has(input[value=approved]:checked){border-color:#1a7f37;background:#e6f4ea}.choice label:has(input[value=rejected]:checked){border-color:#b3261e;background:#fde8e8}textarea{width:100%;min-height:64px;font:inherit;padding:6px}.summary{overflow:auto}.summary ol li{margin:6px 0}.summary .missing{color:#b3261e;font-weight:600}#zoom{position:fixed;inset:0;background:rgba(0,0,0,.85);overflow:auto;cursor:zoom-out;z-index:10}#zoom img{display:block;margin:auto;max-width:none}.slide.over{outline:3px dashed #1d1f24}.attach{font-size:13px}.attach .chosen-one{font-weight:600}@media (max-width:700px){.answer{grid-template-columns:1fr}}";
-
 /// The team page's script: images to give (each with its own note, from a
 /// drop, a paste or a choice) and the refresh while nothing is being typed.
 pub const TEAM_SCRIPT: &str = r#"const zone = document.getElementById("drop");
@@ -86,13 +84,19 @@ function summarize() {
     link.textContent = slide.dataset.id;
     link.addEventListener("click", (event) => { event.preventDefault(); show(index); });
     const words = document.createElement("span");
+    const pill = document.createElement("span");
     if (verdict) {
-      words.textContent = " — " + (verdict.value === "approved" ? "approved" : "rejected") + (comment ? ": " + comment : "");
+      const approved = verdict.value === "approved";
+      pill.className = "pill " + (approved ? "good" : "bad");
+      pill.textContent = approved ? "approved" : "rejected";
+      words.textContent = comment;
+      words.className = "muted";
     } else {
-      words.textContent = " — not answered yet";
+      pill.className = "pill";
+      pill.textContent = "not answered yet";
       words.className = "missing";
     }
-    item.append(link, words);
+    item.append(link, pill, words);
     list.append(item);
   });
 }
@@ -103,7 +107,7 @@ function show(index) {
     dot.classList.toggle("here", number === at);
     dot.classList.toggle("done", number < images && answered(number));
   });
-  count.textContent = at === images ? "Your answer" : (at + 1) + " of " + images;
+  count.textContent = at === images ? "Your answer" : "Image " + (at + 1) + " of " + images;
   if (at === images) summarize();
 }
 document.getElementById("prev").addEventListener("click", () => show(at - 1));
@@ -489,6 +493,23 @@ fn source(base: &str, set: &ReferenceSet, file: &str) -> String {
     )
 }
 
+/// "1 agent", "9 agents".
+pub fn agents(count: usize) -> String {
+    if count == 1 {
+        "1 agent".to_string()
+    } else {
+        format!("{count} agents")
+    }
+}
+
+fn made_by(set: &ReferenceSet) -> String {
+    if set.agent == crate::state::LEADER {
+        "the team".to_string()
+    } else {
+        set.agent.clone()
+    }
+}
+
 fn waiting_card(base: &str, set: &ReferenceSet) -> String {
     let thumbs: String = set
         .items
@@ -502,16 +523,25 @@ fn waiting_card(base: &str, set: &ReferenceSet) -> String {
             )
         })
         .collect();
-    let by = if set.agent == crate::state::LEADER {
-        "the team".to_string()
-    } else {
-        set.agent.clone()
-    };
     format!(
-        "<div class=\"approve\"><div class=\"what\">🖼 {count} to approve · {step}</div><div class=\"muted\">Made by {by}. Nothing is planned until you approve them.</div><div class=\"thumbs\">{thumbs}</div><a class=\"button\" href=\"{base}review/{step}\">Review them, one by one →</a></div>",
+        "<div class=\"card attention\"><div class=\"attention-head\"><span class=\"attention-icon\">!</span><div><h3>{count} to approve · {step}</h3><p>Made by {by}. Nothing is planned until you approve them.</p></div><a class=\"button action\" href=\"{base}review/{step}\">Review them, one by one →</a></div><div class=\"thumbs\">{thumbs}</div></div>",
         count = references::images(set.items.len()),
         step = escape(&set.step),
-        by = escape(&by),
+        by = escape(&made_by(set)),
+    )
+}
+
+fn section(title: &str, count: Option<usize>, aside: &str, body: &str) -> String {
+    let count = count
+        .map(|count| format!("<span class=\"count\">{count}</span>"))
+        .unwrap_or_default();
+    let aside = if aside.is_empty() {
+        String::new()
+    } else {
+        format!("<p>{aside}</p>")
+    };
+    format!(
+        "<section class=\"section\"><div class=\"section-head\"><h2>{title}</h2>{count}{aside}</div>{body}</section>"
     )
 }
 
@@ -525,49 +555,53 @@ fn team_page(
     let id = task.config()?.id;
     let base = format!("/team/{id}/");
     let state = task.state()?;
+    let members = members(home, task, devws)?;
     let mut body = format!(
-        "<main><header><a href=\"/\">devws</a><h1>{}</h1><span class=\"muted\">team</span></header>",
-        escape(&id)
+        "<main class=\"page\"><div class=\"page-head\"><h1>{}</h1><p>{} · leader on {}</p></div>",
+        escape(&id),
+        agents(members.len()),
+        escape(state.leader_agent.as_deref().unwrap_or("nothing yet")),
     );
     if let Some(step) = sent {
         body.push_str(&format!(
-            "<p class=\"notice\">Your answer on {} went to the leader.</p>",
+            "<div class=\"banner good\">Your answer on {} went to the leader.</div>",
             escape(step)
         ));
     }
     if let Some(error) = error {
-        body.push_str(&format!("<p class=\"error\">{}</p>", escape(error)));
+        body.push_str(&format!(
+            "<div class=\"banner bad\">{}</div>",
+            escape(error)
+        ));
     }
     let waiting = references::waiting(&state);
     if !waiting.is_empty() {
-        body.push_str("<h2>Images to approve</h2>");
-        for set in waiting {
-            body.push_str(&waiting_card(&base, set));
-        }
+        let cards: String = waiting.iter().map(|set| waiting_card(&base, set)).collect();
+        body.push_str(&section("Images to approve", None, "", &cards));
     }
-    body.push_str("<h2>Team</h2><table><tr><th>Group</th><th>Agent</th><th>Program · model</th><th>State</th><th>Step</th></tr>");
-    for member in members(home, task, devws)? {
-        let class = match member.state.as_str() {
-            "waits for you" => "state you",
-            "working" => "state working",
-            _ => "state",
-        };
+    let mut rows = String::new();
+    for member in &members {
         let program = match &member.model {
             Some(model) => format!("{} · {model}", member.program),
             None => member.program.clone(),
         };
-        body.push_str(&format!(
-            "<tr><td class=\"group\">{group}</td><td><strong>{id}</strong> <span class=\"muted\">{role}</span></td><td>{program}</td><td class=\"{class}\">{state}</td><td>{step}</td></tr>",
+        rows.push_str(&format!(
+            "<tr><td><span class=\"tag\">{group}</span></td><td class=\"who\"><strong>{id}</strong> <span class=\"muted\">{role}</span></td><td class=\"mono muted\">{program}</td><td>{state}</td><td class=\"mono\">{step}</td></tr>",
             group = member.group.label(),
             id = escape(&member.id),
             role = escape(&member.role),
             program = escape(&program),
-            state = escape(&member.state),
-            step = escape(member.step.as_deref().unwrap_or("")),
+            state = crate::web_design::state_pill(&member.state),
+            step = escape(member.step.as_deref().unwrap_or("—")),
         ));
     }
-    body.push_str("</table>");
-    body.push_str("<h2>Your reference images</h2><p class=\"muted\">Examples of what you like. The leader and every designer see them, with your note.</p><div class=\"given\">");
+    body.push_str(&section(
+        "Team",
+        Some(members.len()),
+        "",
+        &format!("<div class=\"card\"><table class=\"table\"><tr><th>Group</th><th>Agent</th><th>Program · model</th><th>State</th><th>Step</th></tr>{rows}</table></div>"),
+    ));
+    let mut tiles = String::new();
     for item in &state.user_references {
         let image = format!("{base}user/{}", escape(&item.file));
         let note = if item.note.is_empty() {
@@ -575,44 +609,66 @@ fn team_page(
         } else {
             escape(&item.note)
         };
-        body.push_str(&format!(
-            "<figure><a href=\"{image}\" target=\"_blank\" rel=\"noreferrer\"><img src=\"{image}\" alt=\"{id}\"></a><figcaption><strong>{id}</strong> {note}</figcaption><form method=\"post\" action=\"{base}remove/{id}\"><button type=\"submit\" class=\"quiet\">Remove</button></form></figure>",
+        tiles.push_str(&format!(
+            "<figure class=\"card tile\"><a class=\"shot\" href=\"{image}\" target=\"_blank\" rel=\"noreferrer\"><img src=\"{image}\" alt=\"{id}\"></a><figcaption><div class=\"row\"><span class=\"mono\">{id}</span><form method=\"post\" action=\"{base}remove/{id}\"><button type=\"submit\" class=\"link-button\">Remove</button></form></div><div>{note}</div></figcaption></figure>",
             id = escape(&item.id),
         ));
     }
-    body.push_str(&format!("</div><form method=\"post\" action=\"{base}upload\" enctype=\"multipart/form-data\"><p id=\"drop\" class=\"drop\">Drop images here, paste a screenshot (Ctrl+V), or <label class=\"pick\">choose files<input id=\"image\" type=\"file\" name=\"image\" multiple accept=\"image/png,image/jpeg,image/webp,image/svg+xml\" hidden></label></p><div id=\"chosen\" class=\"chosen\"></div><button id=\"give\" class=\"button\" type=\"submit\" disabled>Give these images to the team</button></form>"));
+    let grid = if tiles.is_empty() {
+        String::new()
+    } else {
+        format!("<div class=\"grid\">{tiles}</div>")
+    };
+    body.push_str(&section(
+        "Your reference images",
+        Some(state.user_references.len()),
+        "Examples of what you like. The leader and every designer see them, with your note.",
+        &format!("{grid}<form method=\"post\" action=\"{base}upload\" enctype=\"multipart/form-data\"><div id=\"drop\" class=\"drop\"><strong>Drop images here, or paste a screenshot</strong>Ctrl+V anywhere on the page, or <label class=\"pick\">choose files<input id=\"image\" type=\"file\" name=\"image\" multiple accept=\"image/png,image/jpeg,image/webp,image/svg+xml\" hidden></label></div><div id=\"chosen\" class=\"chosen\"></div><div class=\"upload-actions\"><button id=\"give\" class=\"button\" type=\"submit\" disabled>Give these images to the team</button></div></form>"),
+    ));
     let answered: Vec<&ReferenceSet> = state
         .references
         .iter()
         .filter(|set| matches!(set.status, SetStatus::Approved | SetStatus::Rejected))
         .rev()
         .collect();
-    if !answered.is_empty() {
-        body.push_str("<h2>History</h2><ul class=\"history\">");
-        for set in answered {
-            let approved: Vec<&str> = set
-                .items
-                .iter()
-                .filter(|item| item.verdict == Some(Verdict::Approved))
-                .map(|item| item.id.as_str())
-                .collect();
-            let result = if approved.is_empty() {
-                "all rejected".to_string()
-            } else {
-                format!("approved {}", approved.join(", "))
-            };
-            body.push_str(&format!(
-                "<li><a class=\"link\" href=\"{base}history/{step}/{round}\">{step}</a> <span class=\"muted\">· {when} · round {round} · {result}</span></li>",
-                step = escape(&set.step),
-                round = set.round,
-                when = when(set.answered_at),
-                result = escape(&result),
-            ));
-        }
-        body.push_str("</ul>");
+    let mut history = String::new();
+    for set in &answered {
+        let approved: Vec<&str> = set
+            .items
+            .iter()
+            .filter(|item| item.verdict == Some(Verdict::Approved))
+            .map(|item| item.id.as_str())
+            .collect();
+        let (result, tone) = if approved.is_empty() {
+            ("all rejected".to_string(), "bad")
+        } else {
+            (format!("approved {}", approved.join(", ")), "good")
+        };
+        history.push_str(&format!(
+            "<li><a href=\"{base}history/{step}/{round}\">{step}</a><span class=\"meta\">{when} · round {round} · {result}</span><span class=\"pill {tone}\">{verdict}</span></li>",
+            step = escape(&set.step),
+            round = set.round,
+            when = when(set.answered_at),
+            result = escape(&result),
+            verdict = if tone == "good" { "approved" } else { "rejected" },
+        ));
     }
+    if history.is_empty() {
+        history = "<li class=\"empty\">Nothing answered yet.</li>".to_string();
+    }
+    body.push_str(&section(
+        "History",
+        Some(answered.len()),
+        "",
+        &format!("<div class=\"card\"><ul class=\"history\">{history}</ul></div>"),
+    ));
     body.push_str("</main>");
-    let page = crate::web::frame(&format!("{id} · devws"), &body, Some("team.js"));
+    let page = crate::web_design::page(
+        &format!("{id} · devws"),
+        &[("Teams", Some("/")), (&id, None)],
+        &body,
+        Some("team.js"),
+    );
     Ok(page.replacen(
         "<body>",
         &format!("<body data-stamp=\"{}\">", stamp(home, devws, task)?),
@@ -674,7 +730,7 @@ fn review_page(
             }
         };
         slides.push_str(&format!(
-            "<section class=\"slide\" data-id=\"{id}\" hidden><div class=\"stage\">{shown}</div><div class=\"answer\"><div><p class=\"note\"><strong>{id}</strong> · {note}</p><div class=\"choice\"><label><input type=\"radio\" name=\"v_{id}\" value=\"approved\"{approve}>Approve</label><label><input type=\"radio\" name=\"v_{id}\" value=\"rejected\"{reject}>Reject</label></div></div><div><textarea name=\"c_{id}\" placeholder=\"Your comment on this image (optional): what to keep, what to change\">{comment}</textarea><div class=\"attach muted\">An image of yours for this one (optional): drop or paste it here, or <label class=\"pick\">choose it<input type=\"file\" name=\"f_{id}\" accept=\"image/png,image/jpeg,image/webp,image/svg+xml\" hidden></label> <span class=\"chosen-one\"></span></div></div></div></section>",
+            "<section class=\"slide\" data-id=\"{id}\" hidden><div class=\"stage\">{shown}</div><div class=\"answer\"><p class=\"note\"><span class=\"mono\">{id}</span>{note}</p><div class=\"choice\"><label><input type=\"radio\" name=\"v_{id}\" value=\"approved\"{approve}>Approve</label><label><input type=\"radio\" name=\"v_{id}\" value=\"rejected\"{reject}>Reject</label></div><div><textarea name=\"c_{id}\" placeholder=\"Your comment on this image (optional): what to keep, what to change\">{comment}</textarea><div class=\"attach\">An image of yours for this one (optional): drop or paste it here, or <label class=\"pick\">choose it<input type=\"file\" name=\"f_{id}\" accept=\"image/png,image/jpeg,image/webp,image/svg+xml\" hidden></label> <span class=\"chosen-one\"></span></div></div></div></section>",
             id = escape(&item.id),
             note = escape(&item.note),
             approve = checked("approved"),
@@ -683,21 +739,21 @@ fn review_page(
         ));
     }
     let error_line = error
-        .map(|error| format!("<p class=\"error\">{}</p>", escape(error)))
+        .map(|error| format!("<div class=\"banner bad\">{}</div>", escape(error)))
         .unwrap_or_default();
     slides.push_str(&format!(
-        "<section class=\"slide summary\" hidden><h2>Your answer</h2>{error_line}<ol id=\"summary\"></ol><p>A note on the whole round (optional):</p><textarea name=\"comment\" placeholder=\"What all of them should keep or change\">{comment}</textarea><p><button class=\"button\" type=\"submit\">Send to the leader</button> <span class=\"muted\">Approve at least one and the designer plans from it; reject all and it makes new ones from your comments.</span></p></section>",
+        "<section class=\"slide summary\" hidden><div class=\"card\"><h2>Your answer</h2><p class=\"muted\">Check each image's answer, add a note on all of them if you want, then send.</p>{error_line}<ol id=\"summary\"></ol><label for=\"round-note\">A note on the whole round (optional)</label><textarea id=\"round-note\" name=\"comment\" placeholder=\"What all of them should keep or change\">{comment}</textarea><div class=\"send\"><button class=\"button\" type=\"submit\">Send to the leader</button><span class=\"muted\">Approve at least one and the designer plans from it; reject all and it makes new ones from your comments.</span></div></div></section>",
         comment = escape(typed.get("comment").map(String::as_str).unwrap_or("")),
     ));
     let body = format!(
-        "<div class=\"review\"><div class=\"bar\"><a href=\"{base}\">← {team}</a><strong>{step}</strong><span id=\"count\"></span><nav class=\"dots\">{dots}</nav><button type=\"button\" id=\"prev\" class=\"arrow\" aria-label=\"previous\">←</button><button type=\"button\" id=\"next\" class=\"arrow\" aria-label=\"next\">→</button></div><p class=\"explain\">{by} made {images} for {step}. Nothing is planned until you approve them. Approve or reject each one (← → to move, click an image to zoom), then send.</p><form class=\"slides\" method=\"post\" action=\"{base}answer/{step}\" enctype=\"multipart/form-data\">{slides}</form></div><div id=\"zoom\" hidden><img alt=\"zoomed image\"></div>",
+        "<div class=\"review\"><div class=\"toolbar\"><a href=\"{base}\">← {team}</a><span class=\"title\">{step}</span><span id=\"count\" class=\"where\"></span><nav class=\"dots\">{dots}</nav><div class=\"nav\"><span class=\"where\">arrow keys to move · click an image to zoom</span><button type=\"button\" id=\"prev\" class=\"arrow\" aria-label=\"previous\">←</button><button type=\"button\" id=\"next\" class=\"arrow\" aria-label=\"next\">→</button></div></div><p class=\"explain\">{by} made {images} for {step}. Nothing is planned until you approve them.</p><form class=\"slides\" method=\"post\" action=\"{base}answer/{step}\" enctype=\"multipart/form-data\">{slides}</form></div><div id=\"zoom\" hidden><img alt=\"zoomed image\"></div>",
         team = escape(&id),
         step = escape(step),
         by = escape(&by),
         images = references::images(count),
     );
     let start = if error.is_some() { count } else { 0 };
-    let page = crate::web::frame(
+    let page = crate::web_design::document(
         &format!("{step} · images to approve"),
         &body,
         Some("review.js"),
@@ -722,57 +778,65 @@ fn history_page(task: &Task, step: &str, round: &str) -> Result<String> {
     let mut items: Vec<&references::Reference> = set.items.iter().collect();
     items.sort_by_key(|item| item.verdict != Some(Verdict::Approved));
     let mut body = format!(
-        "<main><header><a href=\"{base}\">← {team}</a><h1>{step} · round {round}</h1><span class=\"muted\">{when}</span></header>",
-        team = escape(&id),
+        "<main class=\"page\"><div class=\"page-head\"><h1>{step} · round {round}</h1><p>Answered {when} · made by {by}</p></div>",
         step = escape(step),
         round = set.round,
         when = when(set.answered_at),
+        by = escape(&made_by(set)),
     );
     if let Some(comment) = &set.comment {
-        body.push_str(&format!("<p>Your note: {}</p>", escape(comment)));
+        body.push_str(&format!(
+            "<div class=\"banner good\">Your note: {}</div>",
+            escape(comment)
+        ));
     }
-    body.push_str("<div class=\"given\">");
+    let mut tiles = String::new();
     for item in items {
         let verdict = match item.verdict {
-            Some(Verdict::Approved) => "<span class=\"state working\">approved</span>",
-            Some(Verdict::Rejected) => "<span class=\"alert\">rejected</span>",
+            Some(Verdict::Approved) => "<span class=\"pill good\">approved</span>",
+            Some(Verdict::Rejected) => "<span class=\"pill bad\">rejected</span>",
             None => "",
         };
         let file = source(&base, set, &item.file);
         let shown = if item.kind.is_image() {
             format!(
-                "<a href=\"{file}\" target=\"_blank\" rel=\"noreferrer\"><img src=\"{file}\" alt=\"{}\"></a>",
+                "<a class=\"shot\" href=\"{file}\" target=\"_blank\" rel=\"noreferrer\"><img src=\"{file}\" alt=\"{}\"></a>",
                 escape(&item.id)
             )
         } else {
-            format!(
-                "<a class=\"link\" href=\"{file}\" target=\"_blank\" rel=\"noreferrer\">open the mockup</a>"
-            )
+            format!("<a class=\"shot\" href=\"{file}\" target=\"_blank\" rel=\"noreferrer\"></a>")
         };
         let comment = item
             .comment
             .as_ref()
-            .map(|comment| format!("<br>“{}”", escape(comment)))
+            .map(|comment| format!("<div class=\"comment\">“{}”</div>", escape(comment)))
             .unwrap_or_default();
         let example = item
             .example
             .as_ref()
             .map(|example| {
                 format!(
-                    "<br><a class=\"link\" href=\"{}\" target=\"_blank\" rel=\"noreferrer\">your image for it</a>",
+                    "<a href=\"{}\" target=\"_blank\" rel=\"noreferrer\">Your image for it</a>",
                     source(&base, set, &example.file)
                 )
             })
             .unwrap_or_default();
-        body.push_str(&format!(
-            "<figure>{shown}<figcaption><strong>{id}</strong> {verdict} · {note}{comment}{example}</figcaption></figure>",
+        tiles.push_str(&format!(
+            "<figure class=\"card tile\">{shown}<figcaption><div class=\"row\"><span class=\"mono\">{id}</span>{verdict}</div><div>{note}</div>{comment}{example}</figcaption></figure>",
             id = escape(&item.id),
             note = escape(&item.note),
         ));
     }
-    body.push_str("</div></main>");
-    Ok(crate::web::frame(
+    body.push_str(&format!(
+        "<div class=\"section\"><div class=\"grid\">{tiles}</div></div></main>"
+    ));
+    Ok(crate::web_design::page(
         &format!("{step} · round {round}"),
+        &[
+            ("Teams", Some("/")),
+            (&id, Some(&base)),
+            (&format!("{step} · round {round}"), None),
+        ],
         &body,
         None,
     ))

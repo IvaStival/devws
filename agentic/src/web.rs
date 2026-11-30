@@ -159,20 +159,8 @@ fn team(home: &Home, id: &str) -> Result<Task> {
     Task::open(home, id)
 }
 
-/// The page's frame: its style and the script it loads.
-pub fn frame(title: &str, body: &str, script: Option<&str>) -> String {
-    let script = script
-        .map(|name| format!("<script src=\"/{name}\"></script>"))
-        .unwrap_or_default();
-    format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{}</title><style>{}</style></head><body>{body}{script}</body></html>",
-        escape(title),
-        crate::web_team::STYLE
-    )
-}
-
 fn teams_page(home: &Home) -> Result<String> {
-    let mut rows = String::new();
+    let mut cards = String::new();
     for id in home.task_ids()? {
         let Ok(task) = Task::open(home, &id) else {
             continue;
@@ -184,27 +172,30 @@ fn teams_page(home: &Home) -> Result<String> {
             .iter()
             .map(|set| set.items.len())
             .sum();
-        let alert = if waiting > 0 {
-            format!("<span class=\"alert\">● {waiting} images to approve</span>")
+        let pill = if waiting > 0 {
+            format!(
+                "<span class=\"pill warn\">{} to approve</span>",
+                crate::references::images(waiting)
+            )
         } else {
-            String::new()
+            "<span class=\"pill good\">nothing waits for you</span>".to_string()
         };
-        let live = state.agents.iter().filter(|agent| agent.live).count();
-        rows.push_str(&format!(
-            "<li><a class=\"link\" href=\"/team/{id}/\">{name}</a> {alert} <span class=\"muted\">leader: {leader} · {live} agents</span></li>",
+        let live = crate::web_team::agents(state.agents.iter().filter(|agent| agent.live).count());
+        cards.push_str(&format!(
+            "<a class=\"card team-card\" href=\"/team/{id}/\"><h3>{name}</h3><p>leader on {leader} · {live}</p>{pill}</a>",
             id = escape(&id),
             name = escape(&id),
-            leader = escape(state.leader_agent.as_deref().unwrap_or("none yet")),
+            leader = escape(state.leader_agent.as_deref().unwrap_or("nothing yet")),
         ));
     }
-    if rows.is_empty() {
-        rows = "<li class=\"muted\">No team yet.</li>".to_string();
+    if cards.is_empty() {
+        cards = "<div class=\"card empty\">No team yet.</div>".to_string();
     }
-    Ok(frame(
+    Ok(crate::web_design::page(
         "devws",
+        &[("Teams", None)],
         &format!(
-            "<header><h1>devws</h1><span class=\"muted\">{}</span></header><h2>Teams</h2><ul class=\"teams\">{rows}</ul>",
-            escape(&address())
+            "<main class=\"page\"><div class=\"page-head\"><h1>Teams</h1><p>Every devAgentics team on this machine.</p></div><div class=\"section teams\">{cards}</div></main>"
         ),
         None,
     ))

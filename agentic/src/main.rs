@@ -55,6 +55,7 @@ mod telemetry;
 mod terminal_image;
 mod watch;
 mod web;
+mod web_design;
 mod web_team;
 mod worker;
 mod worker_tools;
