@@ -43,6 +43,7 @@ pub fn run(home: &Home) -> Result<()> {
     let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
         .with_context(|| format!("127.0.0.1:{port} is taken: the devws page already runs, or another program uses the port"))?;
     eprintln!("devws page: {}", address());
+    hand_over_when_reinstalled();
     for stream in listener.incoming().flatten() {
         let home = home.clone();
         std::thread::spawn(move || {
@@ -52,6 +53,26 @@ pub fn run(home: &Home) -> Result<()> {
         });
     }
     Ok(())
+}
+
+/// The page runs for days: once a reinstall replaces this binary, it starts
+/// the new one in its place (same process, so the port is free for it), and
+/// never serves a page that cannot read what newer agents wrote.
+fn hand_over_when_reinstalled() {
+    std::thread::spawn(|| {
+        loop {
+            std::thread::sleep(Duration::from_secs(3));
+            let Some(binary) = std::env::current_exe()
+                .ok()
+                .and_then(|running| crate::executable::replacement(&running))
+            else {
+                continue;
+            };
+            use std::os::unix::process::CommandExt;
+            let error = std::process::Command::new(&binary).arg("web").exec();
+            eprintln!("devws page: could not start {}: {error}", binary.display());
+        }
+    });
 }
 
 /// Starts the page on its own, outside this process, unless something
@@ -136,7 +157,7 @@ pub fn respond(home: &Home, devws: &dyn crate::devws::Devws, request: &Request) 
     let route = request.route().to_string();
     let parts: Vec<&str> = route.trim_start_matches('/').split('/').collect();
     match (request.method.as_str(), parts.as_slice()) {
-        ("GET", [""]) => match teams_page(home) {
+        ("GET", [""]) => match teams_page(home, devws) {
             Ok(page) => Response::page(200, page),
             Err(error) => Response::page(400, escape(&format!("{error:#}"))),
         },
@@ -159,43 +180,78 @@ fn team(home: &Home, id: &str) -> Result<Task> {
     Task::open(home, id)
 }
 
-fn teams_page(home: &Home) -> Result<String> {
-    let mut cards = String::new();
+/// One team's card on the teams page; a team whose state cannot be read is
+/// shown with why, never left out.
+fn team_card(home: &Home, id: &str) -> String {
+    let link = format!("/team/{}/", escape(id));
+    let state = Task::open(home, id).and_then(|task| task.state());
+    let state = match state {
+        Ok(state) => state,
+        Err(error) => {
+            return format!(
+                "<a class=\"card team-card\" href=\"{link}\"><h3>{}</h3><p>Its state could not be read: {}</p><span class=\"pill bad\">unreadable</span></a>",
+                escape(id),
+                escape(&format!("{error:#}"))
+            );
+        }
+    };
+    let waiting: usize = crate::references::waiting(&state)
+        .iter()
+        .map(|set| set.items.len())
+        .sum();
+    let pill = if waiting > 0 {
+        format!(
+            "<span class=\"pill warn\">{} to approve</span>",
+            crate::references::images(waiting)
+        )
+    } else {
+        "<span class=\"pill good\">nothing waits for you</span>".to_string()
+    };
+    let live = crate::web_team::agents(state.agents.iter().filter(|agent| agent.live).count());
+    format!(
+        "<a class=\"card team-card\" href=\"{link}\"><h3>{name}</h3><p>leader on {leader} · {live}</p>{pill}</a>",
+        name = escape(id),
+        leader = escape(state.leader_agent.as_deref().unwrap_or("nothing yet")),
+    )
+}
+
+/// The teams: the ones whose workspace runs first, then the others (old
+/// tasks, benchmarks), quieter.
+fn teams_page(home: &Home, devws: &dyn crate::devws::Devws) -> Result<String> {
+    let (mut running, mut stopped) = (String::new(), String::new());
     for id in home.task_ids()? {
-        let Ok(task) = Task::open(home, &id) else {
-            continue;
-        };
-        let Ok(state) = task.state() else {
-            continue;
-        };
-        let waiting: usize = crate::references::waiting(&state)
-            .iter()
-            .map(|set| set.items.len())
-            .sum();
-        let pill = if waiting > 0 {
-            format!(
-                "<span class=\"pill warn\">{} to approve</span>",
-                crate::references::images(waiting)
-            )
+        let runs = Task::open(home, &id)
+            .and_then(|task| task.config())
+            .ok()
+            .and_then(|config| {
+                devws
+                    .pane_with_role(&config.workspace, "agent")
+                    .ok()
+                    .flatten()
+            })
+            .is_some();
+        let card = team_card(home, &id);
+        if runs {
+            running.push_str(&card);
         } else {
-            "<span class=\"pill good\">nothing waits for you</span>".to_string()
-        };
-        let live = crate::web_team::agents(state.agents.iter().filter(|agent| agent.live).count());
-        cards.push_str(&format!(
-            "<a class=\"card team-card\" href=\"/team/{id}/\"><h3>{name}</h3><p>leader on {leader} · {live}</p>{pill}</a>",
-            id = escape(&id),
-            name = escape(&id),
-            leader = escape(state.leader_agent.as_deref().unwrap_or("nothing yet")),
-        ));
+            stopped.push_str(&card);
+        }
     }
-    if cards.is_empty() {
-        cards = "<div class=\"card empty\">No team yet.</div>".to_string();
+    if running.is_empty() {
+        running = "<div class=\"card empty\">No team is running.</div>".to_string();
     }
+    let others = if stopped.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<section class=\"section quiet\"><div class=\"section-head\"><h2>Not running</h2><p>Teams whose workspace is closed: old tasks and benchmarks.</p></div><div class=\"teams\">{stopped}</div></section>"
+        )
+    };
     Ok(crate::web_design::page(
         "devws",
         &[("Teams", None)],
         &format!(
-            "<main class=\"page\"><div class=\"page-head\"><h1>Teams</h1><p>Every devAgentics team on this machine.</p></div><div class=\"section teams\">{cards}</div></main>"
+            "<main class=\"page\"><div class=\"page-head\"><h1>Teams</h1><p>Every devAgentics team on this machine.</p></div><section class=\"section\"><div class=\"section-head\"><h2>Running</h2></div><div class=\"teams\">{running}</div></section>{others}</main>"
         ),
         None,
     ))
@@ -247,10 +303,23 @@ mod tests {
         let devws = crate::devws::fake::FakeDevws::new(dir.path());
         let page = String::from_utf8(respond(&home, &devws, &get("/")).body).unwrap();
         assert!(page.contains("href=\"/team/t/\""), "{page}");
+        assert!(
+            page.find("Not running").unwrap() < page.find("href=\"/team/t/\"").unwrap(),
+            "a team without its workspace is under Not running"
+        );
+        devws.set_role("dev-a", "agent", "%1");
+        let page = String::from_utf8(respond(&home, &devws, &get("/")).body).unwrap();
+        assert!(!page.contains("Not running"), "its workspace runs: {page}");
         assert_eq!(respond(&home, &devws, &get("/team/nope/")).status, 404);
         assert_eq!(respond(&home, &devws, &get("/team/../etc/")).status, 404);
         assert_eq!(respond(&home, &devws, &get("/team/t")).status, 303);
         assert_eq!(respond(&home, &devws, &get("/team/t/")).status, 200);
+        std::fs::write(home.task_dir("t").join("state.json"), "{ broken").unwrap();
+        let page = String::from_utf8(respond(&home, &devws, &get("/")).body).unwrap();
+        assert!(
+            page.contains("could not be read"),
+            "an unreadable team is shown: {page}"
+        );
         assert_eq!(
             review_url("t", "G9"),
             format!("{}/team/t/review/G9", address())

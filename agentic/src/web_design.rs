@@ -130,6 +130,8 @@ input:focus, textarea:focus { outline: none; border-color: var(--accent); box-sh
 .team-card:hover { text-decoration: none; border-color: var(--accent); }
 .team-card h3 { margin: 0 0 4px; font-size: 15px; font-weight: 650; }
 .team-card p { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+.quiet .team-card { opacity: .6; }
+.quiet .team-card:hover { opacity: 1; }
 
 /* Review: a full-height stage, a toolbar above, the answer below */
 .review { height: 100vh; display: grid; grid-template-rows: auto auto 1fr; background: var(--stage); }
