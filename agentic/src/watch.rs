@@ -152,6 +152,10 @@ impl<'a> Dispatcher<'a> {
             }
         }
         self.keep_the_leader_waiting()?;
+        // Images of a step that is finished no longer wait for the user.
+        for step in crate::references::of_finished_steps(&state) {
+            crate::references::withdraw(self.task, &step, "its step is finished")?;
+        }
         if !state.paused {
             self.retry_spent_steps(crate::log::now())?;
             self.remind_left_reviews(crate::log::now())?;
@@ -1900,6 +1904,7 @@ mod tests {
                     items: Vec::new(),
                     comment: None,
                     answered_at: None,
+                    withdrawn: None,
                 });
                 Ok(())
             })

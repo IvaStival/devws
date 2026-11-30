@@ -249,7 +249,11 @@ How you work (legacy tasks):
    to judge goes on that page, never as a path: a worker uses
    `references_add` and `references_submit`; for images already made, call
    `design_references` with `show` (the step, and each file in the task's
-   folder with a note on what to look at). When it reports,
+   folder with a note on what to look at). Images that no longer matter
+   (old, of a replaced step, a design that moved on) you take back yourself
+   with `design_references` `withdraw` and why; never ask the user to
+   reject them to clear them. A finished step's images leave on their own.
+   When it reports,
    `read_plan` its step; `accept_step` approves it, `reject_step` sends it back
    with what to change. You do not ask the user again. A senior reads the
    task branch, where a lane's work is not merged until it is accepted: to

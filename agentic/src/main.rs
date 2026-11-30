@@ -539,6 +539,14 @@ enum ReferencesAction {
         #[arg(required = true)]
         images: Vec<String>,
     },
+    /// Take back a step's images waiting for you, when they no longer matter
+    Withdraw {
+        task: String,
+        step: String,
+        /// Why, for the designer and the history
+        #[arg(long)]
+        reason: String,
+    },
     /// Draw one image in this terminal (u1, or G9/1/r2 from `list`)
     View { task: String, id: String },
     /// Answer a step's waiting references: each one approved or rejected
@@ -1371,6 +1379,10 @@ fn references_command(home: &Home, action: ReferencesAction) -> Result<()> {
                 images.len(),
                 web::review_url(&task.config()?.id, &step)
             );
+        }
+        ReferencesAction::Withdraw { task, step, reason } => {
+            let round = references::withdraw(&Task::open(home, &task)?, &step, &reason)?;
+            println!("The images of {step} (round {round}) no longer wait for you.");
         }
         ReferencesAction::View { task, id } => {
             let task = Task::open(home, &task)?;

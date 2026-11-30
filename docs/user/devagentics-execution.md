@@ -442,6 +442,11 @@ one in a dialog over the panels (at full resolution in Ghostty, kitty and
 WezTerm), `a`/`r` approve or reject, `s` sends, `y` copies the browser link.
 `i` on the DEVWS PAGE line lists every image.
 
+Images that no longer matter do not stay on you: a step accepted or closed
+takes its waiting images away by itself, and the leader withdraws old ones
+(`design_references withdraw`, with why; `devagentics references withdraw`
+from the terminal). The history shows them as withdrawn.
+
 **The team page** (`/team/<task>/`) shows, from the top: the images waiting
 for you, the team (each agent's group, role, program and model, state and
 step), your reference images and the history of your answers (step, date,

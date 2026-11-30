@@ -628,7 +628,12 @@ fn team_page(
     let answered: Vec<&ReferenceSet> = state
         .references
         .iter()
-        .filter(|set| matches!(set.status, SetStatus::Approved | SetStatus::Rejected))
+        .filter(|set| {
+            matches!(
+                set.status,
+                SetStatus::Approved | SetStatus::Rejected | SetStatus::Withdrawn
+            )
+        })
         .rev()
         .collect();
     let mut history = String::new();
@@ -639,10 +644,16 @@ fn team_page(
             .filter(|item| item.verdict == Some(Verdict::Approved))
             .map(|item| item.id.as_str())
             .collect();
-        let (result, tone) = if approved.is_empty() {
-            ("all rejected".to_string(), "bad")
+        let (result, tone, verdict) = if let Some(why) = &set.withdrawn {
+            (format!("withdrawn: {why}"), "", "withdrawn")
+        } else if approved.is_empty() {
+            ("all rejected".to_string(), "bad", "rejected")
         } else {
-            (format!("approved {}", approved.join(", ")), "good")
+            (
+                format!("approved {}", approved.join(", ")),
+                "good",
+                "approved",
+            )
         };
         history.push_str(&format!(
             "<li><a href=\"{base}history/{step}/{round}\">{step}</a><span class=\"meta\">{when} · round {round} · {result}</span><span class=\"pill {tone}\">{verdict}</span></li>",
@@ -650,7 +661,7 @@ fn team_page(
             round = set.round,
             when = when(set.answered_at),
             result = escape(&result),
-            verdict = if tone == "good" { "approved" } else { "rejected" },
+
         ));
     }
     if history.is_empty() {

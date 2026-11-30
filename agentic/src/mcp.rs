@@ -217,9 +217,18 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "design_references",
-            "The design references: the images the user gave the designers, and each round shown to the user with their answers. With view (u1, or G9/1/r2 from the listing) you see one: an image as itself, an HTML mockup or SVG as its source. With show you put images the team made (mockups in a lane, a worker's scratch) on the references page, each with a note on what to look at; the user sees them there, comments on each and approves or rejects it, and you are told the answer. Only the user answers a round; you never do. The listing's page is the address where the user gives and answers images: give it to the user when they ask.",
+            "The design references: the images the user gave the designers, and each round shown to the user with their answers. With view (u1, or G9/1/r2 from the listing) you see one: an image as itself, an HTML mockup or SVG as its source. With show you put images the team made (mockups in a lane, a worker's scratch) on the references page, each with a note on what to look at; the user sees them there, comments on each and approves or rejects it, and you are told the answer. Only the user answers a round; you never do. With withdraw you take back a round that no longer matters (old images, a replaced step, a design that moved on), with why: it leaves the user's NEEDS YOU; never ask the user to reject images just to clear them. The listing's page is the address where the user gives and answers images: give it to the user when they ask.",
             json!({
                 "view": text("A reference's id to look at; without it, the listing"),
+                "withdraw": {
+                    "type": "object",
+                    "description": "Take back a step's images waiting for the user, when they no longer matter (the design moved on, the step was replaced)",
+                    "properties": {
+                        "step": text("The step whose images to take back"),
+                        "reason": text("Why they no longer matter; the designer is told"),
+                    },
+                    "required": ["step", "reason"],
+                },
                 "show": {
                     "type": "object",
                     "description": "Images to put on the references page for the user",
@@ -1032,6 +1041,17 @@ impl Server<'_> {
                 ))
             }
             "read_plan" => crate::plans::read(self.task, &string(arguments, "step")?),
+            "design_references" if arguments["withdraw"].is_object() => {
+                let withdraw = &arguments["withdraw"];
+                let step = withdraw["step"]
+                    .as_str()
+                    .context("withdraw.step is missing")?;
+                let reason = withdraw["reason"].as_str().unwrap_or_default();
+                let round = crate::references::withdraw(self.task, step, reason)?;
+                Ok(format!(
+                    "The images of {step} (round {round}) no longer wait for the user: they left the board's NEEDS YOU and the page."
+                ))
+            }
             "design_references" if arguments["show"].is_object() => {
                 let show = &arguments["show"];
                 let step = show["step"].as_str().context("show.step is missing")?;

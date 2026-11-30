@@ -340,6 +340,7 @@ waiting for you takes it as your answer.
 | `devagentics references url\|list <task>` | The team's page on the devws page; what waits for you and what you answered |
 | `devagentics references give <task> <image> [--note "…"]` | Give the designers an image of your own |
 | `devagentics references show <task> <step> <file>="note" …` | Put images the team made (files in the task's folder) on the page for you to answer, a note each |
+| `devagentics references withdraw <task> <step> --reason "…"` | Take back a step's images that no longer matter; a finished step's leave on their own |
 | `devagentics references view <task> <id>` | Draw one image in this terminal with chafa (`u1`, or `G9/1/r2` from `list`) |
 | `devagentics references answer <task> <step> --approve r1 --reject r2,r3 [--comment-on r1="…"] [--comment "…"]` | Answer a step's waiting references without the page: each one approved or rejected |
 | `devagentics ask "<question>"` | A hammer asks about its order; the senior who planned it is told |

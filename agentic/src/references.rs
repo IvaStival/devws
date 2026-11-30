@@ -100,6 +100,9 @@ pub enum SetStatus {
     Approved,
     /// The user rejected them all: the designer shows a new round.
     Rejected,
+    /// No longer asked of the user: its step was finished, or the leader
+    /// took it back because the work moved on.
+    Withdrawn,
 }
 
 /// One direction shown to the user, or one image the user gave.
@@ -140,6 +143,9 @@ pub struct ReferenceSet {
     /// When the user answered it (seconds since 1970), for the history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered_at: Option<u64>,
+    /// Why it was withdrawn, when it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdrawn: Option<String>,
 }
 
 impl ReferenceSet {
@@ -288,7 +294,7 @@ pub fn add(task: &Task, agent: &str, file: &Path, note: &str) -> Result<String> 
             Some((SetStatus::Approved, _)) => {
                 bail!("the user approved references for {step}: write your plan")
             }
-            Some((SetStatus::Rejected, round)) => {
+            Some((SetStatus::Rejected | SetStatus::Withdrawn, round)) => {
                 tx.state.references.push(ReferenceSet {
                     step: step.clone(),
                     agent: agent.to_string(),
@@ -297,6 +303,7 @@ pub fn add(task: &Task, agent: &str, file: &Path, note: &str) -> Result<String> 
                     items: Vec::new(),
                     comment: None,
                     answered_at: None,
+                    withdrawn: None,
                 });
                 round + 1
             }
@@ -309,6 +316,7 @@ pub fn add(task: &Task, agent: &str, file: &Path, note: &str) -> Result<String> 
                     items: Vec::new(),
                     comment: None,
                     answered_at: None,
+                    withdrawn: None,
                 });
                 1
             }
@@ -459,6 +467,7 @@ pub fn show(task: &Task, step: &str, images: &[(PathBuf, String)]) -> Result<u32
             items,
             comment: None,
             answered_at: None,
+            withdrawn: None,
         });
         tx.log(
             LogKind::Plan,
@@ -468,6 +477,67 @@ pub fn show(task: &Task, step: &str, images: &[(PathBuf, String)]) -> Result<u32
         );
         Ok(round)
     })
+}
+
+/// Takes a round back from the user: the open one of `step` (waiting, or
+/// being drafted) is withdrawn, with why. The agent that made it is told,
+/// when it still works on the step. The leader does it when the images no
+/// longer matter for the work.
+pub fn withdraw(task: &Task, step: &str, reason: &str) -> Result<u32> {
+    let reason = reason.trim();
+    ensure!(!reason.is_empty(), "say why the images no longer matter");
+    task.transaction(|tx| {
+        let set = tx
+            .state
+            .references
+            .iter_mut()
+            .filter(|set| set.step == step)
+            .max_by_key(|set| set.round)
+            .filter(|set| matches!(set.status, SetStatus::Waiting | SetStatus::Drafting))
+            .with_context(|| format!("no images of {step} wait for the user"))?;
+        set.status = SetStatus::Withdrawn;
+        set.withdrawn = Some(reason.to_string());
+        let (agent, round) = (set.agent.clone(), set.round);
+        let still_working = tx
+            .state
+            .open_order_of(&agent)
+            .is_some_and(|order| order.step == step);
+        if agent != LEADER && still_working {
+            tx.state.say(
+                &agent,
+                format!(
+                    "The leader withdrew your images for step {step} (round {round}): {reason}. The user will not answer them."
+                ),
+            );
+        }
+        tx.log(
+            LogKind::Plan,
+            Some(LEADER),
+            Some(step),
+            &format!("images withdrawn (round {round}): {reason}"),
+        );
+        Ok(round)
+    })
+}
+
+/// Rounds still open for the user whose step is already accepted or
+/// closed: nothing waits on them any more.
+pub fn of_finished_steps(state: &State) -> Vec<String> {
+    state
+        .references
+        .iter()
+        .filter(|set| matches!(set.status, SetStatus::Waiting | SetStatus::Drafting))
+        .filter(|set| {
+            state.steps.iter().any(|step| {
+                step.id == set.step
+                    && matches!(
+                        step.status,
+                        crate::state::StepStatus::Accepted | crate::state::StepStatus::Closed
+                    )
+            })
+        })
+        .map(|set| set.step.clone())
+        .collect()
 }
 
 /// The user's answer to one reference.
@@ -922,6 +992,7 @@ pub fn gallery(task: &Task, state: &State, first: Option<&str>) -> Vec<GalleryIt
                     id: format!("{}/{}/{}", set.step, set.round, item.id),
                     status: match set.status {
                         SetStatus::Waiting | SetStatus::Drafting => "waiting",
+                        SetStatus::Withdrawn => "withdrawn",
                         _ => verdict_word(item.verdict),
                     }
                     .to_string(),
@@ -1343,6 +1414,59 @@ mod tests {
         assert_eq!(told.len(), 1, "the leader hears it once: {told:?}");
         assert!(told[0].contains("more room for the chart"), "{}", told[0]);
         assert!(told[0].contains("agent who builds ORG"), "{}", told[0]);
+    }
+
+    #[test]
+    fn the_leader_withdraws_images_that_no_longer_matter() {
+        let (_dir, task) = task_with_designer();
+        add(&task, "designer-1", &scratch_png(&task, "a.png"), "dense").unwrap();
+        submit(&task, "designer-1").unwrap();
+        assert!(withdraw(&task, "G9", " ").is_err(), "a reason is needed");
+        assert_eq!(withdraw(&task, "G9", "the design moved on").unwrap(), 1);
+        let state = task.state().unwrap();
+        assert!(
+            waiting(&state).is_empty(),
+            "it leaves NEEDS YOU and the page"
+        );
+        let set = latest(&state, "G9").unwrap();
+        assert_eq!(set.status, SetStatus::Withdrawn);
+        assert_eq!(set.withdrawn.as_deref(), Some("the design moved on"));
+        assert!(state.queue.iter().any(|message| message.to == "designer-1"
+            && message.text.contains("withdrew your images for step G9")));
+        assert!(
+            withdraw(&task, "G9", "again").is_err(),
+            "nothing waits any more"
+        );
+        add(&task, "designer-1", &scratch_png(&task, "b.png"), "calmer").unwrap();
+        assert_eq!(
+            latest(&task.state().unwrap(), "G9").unwrap().round,
+            2,
+            "a new round may follow"
+        );
+    }
+
+    #[test]
+    fn images_of_a_finished_step_are_found_for_withdrawing() {
+        let (_dir, task) = task_with_designer();
+        with_step(&task, "ORG");
+        let image = task.dir().join("a.png");
+        std::fs::write(&image, PNG).unwrap();
+        show(&task, "ORG", &[(image, "chart".into())]).unwrap();
+        task.transaction(|tx| {
+            tx.state.step_mut("ORG").unwrap().status = crate::state::StepStatus::Ordered;
+            Ok(())
+        })
+        .unwrap();
+        assert!(
+            of_finished_steps(&task.state().unwrap()).is_empty(),
+            "still worked on"
+        );
+        task.transaction(|tx| {
+            tx.state.step_mut("ORG").unwrap().status = crate::state::StepStatus::Closed;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(of_finished_steps(&task.state().unwrap()), ["ORG"]);
     }
 
     #[test]
