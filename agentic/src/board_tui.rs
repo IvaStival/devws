@@ -218,7 +218,9 @@ enum Action {
     /// Draw an image full screen with chafa, until a key.
     ViewImage(std::path::PathBuf, String),
     /// The user's answer to a step's references, every one of them.
-    SendReferences(String, BTreeMap<String, crate::references::Verdict>),
+    /// A step's answer: each image's verdict and comment, and the note on
+    /// all of them.
+    SendReferences(String, BTreeMap<String, ImageAnswer>, Option<String>),
     /// Copy the references page's address to the user's clipboard.
     /// The team's page, or a step's images to approve on it.
     CopyPageAddress(Option<String>),
@@ -238,8 +240,7 @@ struct ImagesMenu {
 
 /// The keys of the menus of images.
 const IMAGES_KEYS: &str = "↑↓ move · Enter: open it · y: copy the browser link · Esc: close";
-const ANSWER_KEYS: &str =
-    "↑↓ move · Enter: open it · a: approve · r: reject · s: send · y: browser link · Esc";
+const ANSWER_KEYS: &str = "↑↓ · Enter: open · a/r · c: comment · n: note · s: send · y: link · Esc";
 
 /// One image's row in a menu: the mark of the chosen one, its id, its note
 /// cut to a phrase, and how it stands.
@@ -382,42 +383,91 @@ fn references_row(selected: Option<&str>) -> Option<Option<String>> {
     }
 }
 
-/// The menu where a step's references are answered without the page: each
-/// one approved or rejected, an image drawn with chafa to recognise it.
+/// The menu where a step's images are answered without the browser: each
+/// one approved or rejected, with a comment if the user wants, a note on
+/// all of them, then sent. An image opens over the panels.
 #[derive(Debug, PartialEq)]
 struct ReferencesPicker {
     row: crate::board::ReferencesRow,
     verdicts: BTreeMap<String, crate::references::Verdict>,
+    comments: BTreeMap<String, String>,
+    /// The note on the whole round.
+    round_note: String,
     index: usize,
+    /// What is being typed: a comment on an image (its id), or the round's
+    /// note (None).
+    typing: Option<(Option<String>, String)>,
     note: Option<String>,
 }
+
+/// An image's answer as the menu sends it: its verdict and comment.
+pub type ImageAnswer = (crate::references::Verdict, Option<String>);
 
 impl ReferencesPicker {
     fn new(row: crate::board::ReferencesRow) -> Self {
         Self {
             row,
             verdicts: BTreeMap::new(),
+            comments: BTreeMap::new(),
+            round_note: String::new(),
             index: 0,
+            typing: None,
             note: None,
+        }
+    }
+
+    /// While a comment is typed every key is text, but Enter (keep it) and
+    /// Esc (drop it).
+    fn type_key(&mut self, code: KeyCode) {
+        let Some((target, text)) = self.typing.as_mut() else {
+            return;
+        };
+        match code {
+            KeyCode::Char(character) => text.push(character),
+            KeyCode::Backspace => {
+                text.pop();
+            }
+            KeyCode::Enter => {
+                let text = text.trim().to_string();
+                match target.take() {
+                    Some(id) if text.is_empty() => {
+                        self.comments.remove(&id);
+                    }
+                    Some(id) => {
+                        self.comments.insert(id, text);
+                    }
+                    None => self.round_note = text,
+                }
+                self.typing = None;
+            }
+            KeyCode::Esc => self.typing = None,
+            _ => {}
         }
     }
 
     fn key(&mut self, code: KeyCode) -> Option<Action> {
         use crate::references::Verdict;
+        if self.typing.is_some() {
+            self.type_key(code);
+            return None;
+        }
         let count = self.row.items.len();
         let item = self.row.items.get(self.index)?.clone();
+        self.note = None;
         match code {
             KeyCode::Char('k') | KeyCode::Up => self.index = self.index.saturating_sub(1),
             KeyCode::Char('j') | KeyCode::Down => self.index = (self.index + 1).min(count - 1),
-            KeyCode::Char('a') | KeyCode::Char('r') => {
-                let verdict = if code == KeyCode::Char('a') {
-                    Verdict::Approved
-                } else {
-                    Verdict::Rejected
-                };
-                self.verdicts.insert(item.id, verdict);
-                self.index = (self.index + 1).min(count - 1);
+            KeyCode::Char('a') => {
+                self.verdicts.insert(item.id, Verdict::Approved);
             }
+            KeyCode::Char('r') => {
+                self.verdicts.insert(item.id, Verdict::Rejected);
+            }
+            KeyCode::Char('c') => {
+                let text = self.comments.get(&item.id).cloned().unwrap_or_default();
+                self.typing = Some((Some(item.id), text));
+            }
+            KeyCode::Char('n') => self.typing = Some((None, self.round_note.clone())),
             KeyCode::Char('v') | KeyCode::Enter if item.is_image => {
                 return Some(Action::ViewImage(
                     item.file,
@@ -426,18 +476,24 @@ impl ReferencesPicker {
             }
             KeyCode::Char('v') | KeyCode::Enter => {
                 self.note = Some(format!(
-                    "{} is an HTML mockup: open it on the page",
+                    "{} is an HTML mockup: open it in the browser (y copies the link)",
                     item.id
                 ));
             }
             KeyCode::Char('s') if self.verdicts.len() == count => {
-                return Some(Action::SendReferences(
-                    self.row.step.clone(),
-                    self.verdicts.clone(),
-                ));
+                let answers = self
+                    .verdicts
+                    .iter()
+                    .map(|(id, verdict)| (id.clone(), (*verdict, self.comments.get(id).cloned())))
+                    .collect();
+                let note = Some(self.round_note.clone()).filter(|note| !note.is_empty());
+                return Some(Action::SendReferences(self.row.step.clone(), answers, note));
             }
             KeyCode::Char('s') => {
-                self.note = Some("approve or reject every reference first".to_string());
+                self.note = Some(format!(
+                    "Approve or reject every image first: {} left.",
+                    count - self.verdicts.len()
+                ));
             }
             KeyCode::Char('y') => {
                 return Some(Action::CopyPageAddress(Some(self.row.step.clone())));
@@ -450,11 +506,15 @@ impl ReferencesPicker {
 
     /// Its lines, and which one is chosen.
     fn lines(&self) -> (Vec<Line<'static>>, usize) {
+        use crate::references::Verdict;
         let made_by = if self.row.agent == crate::state::LEADER {
             "The team"
         } else {
             self.row.agent.as_str()
         };
+        let bold = Style::new().add_modifier(Modifier::BOLD);
+        let label = Style::new().fg(Color::DarkGray);
+        let key = Style::new().fg(Color::Cyan);
         let mut lines = vec![
             Line::styled(
                 format!(
@@ -462,29 +522,114 @@ impl ReferencesPicker {
                     crate::references::images(self.row.items.len()),
                     self.row.step
                 ),
-                Style::new().add_modifier(Modifier::BOLD),
+                bold,
             ),
             Line::styled(
-                "Nothing is planned until you approve them. Open each to see it whole.",
+                "Nothing is planned until you approve them.",
                 Style::new().fg(Color::Yellow),
             ),
             Line::raw(""),
         ];
         let first = lines.len();
         for (index, item) in self.row.items.iter().enumerate() {
-            let status = match self.verdicts.get(&item.id) {
-                Some(crate::references::Verdict::Approved) => {
-                    Span::styled("✓ approve", Style::new().fg(Color::Green))
-                }
-                Some(crate::references::Verdict::Rejected) => {
-                    Span::styled("✕ reject", Style::new().fg(Color::Red))
-                }
-                None => Span::raw(""),
+            let mut status = match self.verdicts.get(&item.id) {
+                Some(Verdict::Approved) => "✓ approve".to_string(),
+                Some(Verdict::Rejected) => "✕ reject".to_string(),
+                None => String::new(),
             };
-            lines.push(image_row(index == self.index, &item.id, &item.note, status));
+            if self.comments.contains_key(&item.id) {
+                status.push_str(" ✎");
+            }
+            let color = match self.verdicts.get(&item.id) {
+                Some(Verdict::Approved) => Color::Green,
+                Some(Verdict::Rejected) => Color::Red,
+                None => Color::DarkGray,
+            };
+            lines.push(image_row(
+                index == self.index,
+                &item.id,
+                &item.note,
+                Span::styled(status, Style::new().fg(color)),
+            ));
         }
-        if let Some(note) = &self.note {
+        let typed = |target: Option<&str>| {
+            self.typing
+                .as_ref()
+                .filter(|(typing, _)| typing.as_deref() == target)
+                .map(|(_, text)| text.clone())
+        };
+        if let Some(item) = self.row.items.get(self.index) {
             lines.push(Line::raw(""));
+            lines.push(Line::from(vec![
+                Span::styled(format!("{} ", item.id), key.add_modifier(Modifier::BOLD)),
+                Span::styled(board_view::short_note(&item.note, 70), bold),
+            ]));
+            let answer = match self.verdicts.get(&item.id) {
+                Some(Verdict::Approved) => {
+                    Span::styled("✓ approved", Style::new().fg(Color::Green))
+                }
+                Some(Verdict::Rejected) => Span::styled("✕ rejected", Style::new().fg(Color::Red)),
+                None => Span::styled("not yet", Style::new().fg(Color::Yellow)),
+            };
+            lines.push(Line::from(vec![
+                Span::styled("  Your answer   ", label),
+                answer,
+                Span::styled("     a: approve  r: reject", key),
+            ]));
+            lines.push(match typed(Some(&item.id)) {
+                Some(text) => Line::from(vec![
+                    Span::styled("  Your comment  ", label),
+                    Span::styled(
+                        format!("{text}█"),
+                        Style::new().fg(Color::White).bg(Color::Indexed(238)),
+                    ),
+                    Span::styled("  Enter: keep  Esc: drop", key),
+                ]),
+                None => Line::from(vec![
+                    Span::styled("  Your comment  ", label),
+                    Span::raw(
+                        self.comments
+                            .get(&item.id)
+                            .cloned()
+                            .unwrap_or_else(|| "—".into()),
+                    ),
+                    Span::styled("     c: write", key),
+                ]),
+            });
+        }
+        lines.push(Line::raw(""));
+        lines.push(match typed(None) {
+            Some(text) => Line::from(vec![
+                Span::styled("Note on all of them  ", label),
+                Span::styled(
+                    format!("{text}█"),
+                    Style::new().fg(Color::White).bg(Color::Indexed(238)),
+                ),
+                Span::styled("  Enter: keep  Esc: drop", key),
+            ]),
+            None => Line::from(vec![
+                Span::styled("Note on all of them  ", label),
+                Span::raw(if self.round_note.is_empty() {
+                    "—".to_string()
+                } else {
+                    self.round_note.clone()
+                }),
+                Span::styled("     n: write", key),
+            ]),
+        });
+        let left = self.row.items.len() - self.verdicts.len();
+        lines.push(if left == 0 {
+            Line::styled(
+                "Ready: s sends your answer to the leader.",
+                Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
+            )
+        } else {
+            Line::styled(
+                format!("{left} still to approve or reject before you can send."),
+                label,
+            )
+        });
+        if let Some(note) = &self.note {
             lines.push(Line::styled(note.clone(), Style::new().fg(Color::Yellow)));
         }
         (lines, first + self.index)
@@ -914,7 +1059,7 @@ impl Interaction {
             let Some(action) = menu.key(code) else {
                 return Action::None;
             };
-            if !matches!(action, Action::ViewImage(..)) {
+            if !matches!(action, Action::ViewImage(..) | Action::CopyPageAddress(_)) {
                 self.references = None;
             }
             return action;
@@ -1443,25 +1588,29 @@ fn screen_loop(
                         });
                         Ok(())
                     }),
-                    Action::SendReferences(step, verdicts) => {
-                        let answers = verdicts
+                    Action::SendReferences(step, answers, round_note) => {
+                        let answers = answers
                             .into_iter()
-                            .map(|(id, verdict)| {
+                            .map(|(id, (verdict, comment))| {
                                 (
                                     id,
                                     crate::references::Answer {
                                         verdict,
-                                        comment: None,
+                                        comment,
                                         example: None,
                                     },
                                 )
                             })
                             .collect();
-                        crate::references::answer(task, &step, &answers, None).map(|_| {
-                            entries_dirty = true;
-                            loader.refresh();
-                            refreshed = Instant::now() - REFRESH;
-                        })
+                        crate::references::answer(task, &step, &answers, round_note.as_deref()).map(
+                            |_| {
+                                local_problem =
+                                    Some(format!("Your answer on {step} went to the leader."));
+                                entries_dirty = true;
+                                loader.refresh();
+                                refreshed = Instant::now() - REFRESH;
+                            },
+                        )
                     }
                     Action::ChooseModel(group, account) => devws.agent_kind(&account).map(|kind| {
                         ui.picker = Some(model_picker(&board, devws, group, &account, kind));
@@ -2426,7 +2575,7 @@ mod tests {
     }
 
     #[test]
-    fn the_references_menu_sends_an_answer_only_when_each_one_has_one() {
+    fn the_answer_menu_takes_a_verdict_and_a_comment_per_image_and_a_note() {
         use crate::references::Verdict;
         let row = crate::board::ReferencesRow {
             step: "G9".into(),
@@ -2448,53 +2597,99 @@ mod tests {
             ],
         };
         let mut menu = ReferencesPicker::new(row);
+        let content = menu.content();
+        assert!(
+            content.contains("Your answer   not yet     a: approve  r: reject"),
+            "{content}"
+        );
+        assert!(
+            content.contains("Your comment  —     c: write"),
+            "{content}"
+        );
+        assert!(
+            content.contains("Note on all of them  —     n: write"),
+            "{content}"
+        );
+        assert!(
+            content.contains("2 still to approve or reject"),
+            "{content}"
+        );
         assert_eq!(
             menu.key(KeyCode::Char('v')),
             Some(Action::ViewImage("/x/r1.png".into(), "r1 · dense".into()))
         );
+
         assert_eq!(menu.key(KeyCode::Char('a')), None);
+        assert_eq!(menu.key(KeyCode::Char('c')), None);
+        for character in "keep the grid, sorry".chars() {
+            assert_eq!(
+                menu.key(KeyCode::Char(character)),
+                None,
+                "every key is text"
+            );
+        }
+        for _ in 0..7 {
+            menu.key(KeyCode::Backspace);
+        }
+        assert!(
+            menu.content().contains("keep the grid█"),
+            "{}",
+            menu.content()
+        );
+        menu.key(KeyCode::Enter);
+        let content = menu.content();
+        assert!(content.contains("Your answer   ✓ approved"), "{content}");
+        assert!(content.contains("Your comment  keep the grid"), "{content}");
+        let row = content
+            .lines()
+            .find(|line| line.trim_start_matches(['▸', ' ']).starts_with("r1"))
+            .unwrap();
+        assert!(row.ends_with("✓ approve ✎"), "{row}");
+        assert!(
+            !content.contains('•') && !content.contains(" - "),
+            "no bullets: {content}"
+        );
+
+        assert_eq!(menu.key(KeyCode::Char('j')), None);
         assert_eq!(
             menu.key(KeyCode::Char('v')),
             None,
             "an HTML mockup is not drawn here"
         );
-        assert!(menu.content().contains("open it on the page"));
+        assert!(menu.content().contains("open it in the browser"));
         assert_eq!(menu.key(KeyCode::Char('s')), None, "r2 has no answer yet");
+        assert!(menu.content().contains("1 left"), "{}", menu.content());
+        menu.key(KeyCode::Char('r'));
+        menu.key(KeyCode::Char('n'));
+        for character in "calmer".chars() {
+            menu.key(KeyCode::Char(character));
+        }
+        menu.key(KeyCode::Enter);
         assert!(
+            menu.content().contains("Ready: s sends your answer"),
+            "{}",
             menu.content()
-                .contains("approve or reject every reference first")
-        );
-        assert_eq!(menu.key(KeyCode::Char('r')), None);
-        let content = menu.content();
-        let row = |id: &str| {
-            content
-                .lines()
-                .find(|line| line.trim_start_matches(['▸', ' ']).starts_with(id))
-                .unwrap_or_default()
-                .to_string()
-        };
-        assert!(
-            row("r1").contains("dense") && row("r1").ends_with("✓ approve"),
-            "{content}"
-        );
-        assert!(
-            row("r2").contains("cards") && row("r2").ends_with("✕ reject"),
-            "{content}"
-        );
-        assert!(
-            !content.contains('•') && !content.contains(" - "),
-            "no bullets: {content}"
         );
         assert_eq!(
             menu.key(KeyCode::Char('s')),
             Some(Action::SendReferences(
                 "G9".into(),
                 BTreeMap::from([
-                    ("r1".into(), Verdict::Approved),
-                    ("r2".into(), Verdict::Rejected)
-                ])
+                    (
+                        "r1".into(),
+                        (Verdict::Approved, Some("keep the grid".into()))
+                    ),
+                    ("r2".into(), (Verdict::Rejected, None))
+                ]),
+                Some("calmer".into())
             ))
         );
-        assert_eq!(menu.key(KeyCode::Esc), Some(Action::None));
+        menu.key(KeyCode::Char('c'));
+        assert_eq!(
+            menu.key(KeyCode::Esc),
+            None,
+            "Esc drops the comment being typed"
+        );
+        assert_eq!(menu.key(KeyCode::Esc), Some(Action::None), "then closes");
     }
 }
