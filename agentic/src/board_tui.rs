@@ -17,6 +17,8 @@ use ratatui::crossterm::event::{
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
 use std::collections::BTreeMap;
 use std::process::Command;
 use std::sync::Mutex;
@@ -214,7 +216,7 @@ enum Action {
     /// Open the answer menu of a step's waiting references.
     AnswerReferences(String),
     /// Draw an image full screen with chafa, until a key.
-    ViewImage(std::path::PathBuf),
+    ViewImage(std::path::PathBuf, String),
     /// The user's answer to a step's references, every one of them.
     SendReferences(String, BTreeMap<String, crate::references::Verdict>),
     /// Copy the references page's address to the user's clipboard.
@@ -234,8 +236,48 @@ struct ImagesMenu {
     note: Option<String>,
 }
 
-/// The lines above the images in their menu.
-const IMAGES_HEADER: u16 = 2;
+/// The keys of the menus of images.
+const IMAGES_KEYS: &str = "↑↓ move · Enter: open it · y: copy the browser link · Esc: close";
+const ANSWER_KEYS: &str =
+    "↑↓ move · Enter: open it · a: approve · r: reject · s: send · y: browser link · Esc";
+
+/// One image's row in a menu: the mark of the chosen one, its id, its note
+/// cut to a phrase, and how it stands.
+fn image_row(chosen: bool, id: &str, note: &str, status: Span<'static>) -> Line<'static> {
+    let base = if chosen {
+        Style::new().bg(Color::Indexed(238))
+    } else {
+        Style::new()
+    };
+    let mark = if chosen { "▸ " } else { "  " };
+    Line::from(vec![
+        Span::styled(mark, base.fg(Color::Yellow)),
+        Span::styled(
+            format!("{id:<6} "),
+            base.fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!("{:<44} ", board_view::short_note(note, 44)),
+            base.fg(Color::White),
+        ),
+        status.patch_style(base),
+    ])
+}
+
+/// The plain text of styled lines, for the tests.
+#[cfg(test)]
+fn plain_text(lines: &[Line]) -> String {
+    lines
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 
 impl ImagesMenu {
     fn key(&mut self, code: KeyCode) -> Option<Action> {
@@ -246,7 +288,10 @@ impl ImagesMenu {
             KeyCode::Char('v') | KeyCode::Enter => {
                 let item = self.items.get(self.index)?;
                 if item.is_image {
-                    return Some(Action::ViewImage(item.file.clone()));
+                    return Some(Action::ViewImage(
+                        item.file.clone(),
+                        format!("{} · {}", item.id, item.note),
+                    ));
                 }
                 self.note = Some(format!(
                     "{} is an HTML mockup: open it on the page (y copies its address)",
@@ -260,16 +305,37 @@ impl ImagesMenu {
         None
     }
 
-    fn content(&self) -> String {
-        let mut text =
-            "j/k: move · Enter: draw it here · y: copy the page's address · Esc: close".to_string();
-        text.push('\n');
-        text.push_str(self.note.as_deref().unwrap_or(""));
+    /// Its lines, and which one is chosen.
+    fn lines(&self) -> (Vec<Line<'static>>, usize) {
+        let mut lines = vec![Line::from(vec![Span::styled(
+            "Every image of this team: Enter opens one, with its whole note.",
+            Style::new().add_modifier(Modifier::BOLD),
+        )])];
+        lines.push(Line::styled(
+            self.note.clone().unwrap_or_default(),
+            Style::new().fg(Color::Yellow),
+        ));
+        let first = lines.len();
         for (index, item) in self.items.iter().enumerate() {
-            let mark = if index == self.index { "▸" } else { " " };
-            text.push_str(&format!("\n{mark} {}", item.label));
+            let color = match item.status.as_str() {
+                "waiting" => Color::Yellow,
+                "approved" => Color::Green,
+                "rejected" => Color::Red,
+                _ => Color::DarkGray,
+            };
+            lines.push(image_row(
+                index == self.index,
+                &item.id,
+                &item.note,
+                Span::styled(item.status.clone(), Style::new().fg(color)),
+            ));
         }
-        text
+        (lines, first + self.index)
+    }
+
+    #[cfg(test)]
+    fn content(&self) -> String {
+        plain_text(&self.lines().0)
     }
 }
 
@@ -353,7 +419,10 @@ impl ReferencesPicker {
                 self.index = (self.index + 1).min(count - 1);
             }
             KeyCode::Char('v') | KeyCode::Enter if item.is_image => {
-                return Some(Action::ViewImage(item.file));
+                return Some(Action::ViewImage(
+                    item.file,
+                    format!("{} · {}", item.id, item.note),
+                ));
             }
             KeyCode::Char('v') | KeyCode::Enter => {
                 self.note = Some(format!(
@@ -379,31 +448,51 @@ impl ReferencesPicker {
         None
     }
 
-    fn content(&self) -> String {
+    /// Its lines, and which one is chosen.
+    fn lines(&self) -> (Vec<Line<'static>>, usize) {
         let made_by = if self.row.agent == crate::state::LEADER {
             "The team"
         } else {
             self.row.agent.as_str()
         };
-        let mut text = format!(
-            "{made_by} made {} images for {}. Nothing is planned until you approve them.\nEnter: see one · a: approve · r: reject · s: send · y: copy the browser link (to comment on each) · Esc: close",
-            self.row.items.len(),
-            self.row.step,
-        );
-        if let Some(note) = &self.note {
-            text.push_str(&format!("\n{note}"));
-        }
-        text.push('\n');
+        let mut lines = vec![
+            Line::styled(
+                format!(
+                    "{made_by} made {} for {}.",
+                    crate::references::images(self.row.items.len()),
+                    self.row.step
+                ),
+                Style::new().add_modifier(Modifier::BOLD),
+            ),
+            Line::styled(
+                "Nothing is planned until you approve them. Open each to see it whole.",
+                Style::new().fg(Color::Yellow),
+            ),
+            Line::raw(""),
+        ];
+        let first = lines.len();
         for (index, item) in self.row.items.iter().enumerate() {
-            let mark = if index == self.index { "▸" } else { " " };
-            let verdict = match self.verdicts.get(&item.id) {
-                Some(crate::references::Verdict::Approved) => "✓ approve",
-                Some(crate::references::Verdict::Rejected) => "✕ reject ",
-                None => "·        ",
+            let status = match self.verdicts.get(&item.id) {
+                Some(crate::references::Verdict::Approved) => {
+                    Span::styled("✓ approve", Style::new().fg(Color::Green))
+                }
+                Some(crate::references::Verdict::Rejected) => {
+                    Span::styled("✕ reject", Style::new().fg(Color::Red))
+                }
+                None => Span::raw(""),
             };
-            text.push_str(&format!("\n{mark} {verdict} ▣ {}: {}", item.id, item.note));
+            lines.push(image_row(index == self.index, &item.id, &item.note, status));
         }
-        text
+        if let Some(note) = &self.note {
+            lines.push(Line::raw(""));
+            lines.push(Line::styled(note.clone(), Style::new().fg(Color::Yellow)));
+        }
+        (lines, first + self.index)
+    }
+
+    #[cfg(test)]
+    fn content(&self) -> String {
+        plain_text(&self.lines().0)
     }
 }
 
@@ -741,29 +830,32 @@ impl Interaction {
                 board_view::Message::None,
             ));
         }
+        // A menu drops down under the row it is for.
+        let anchor = map
+            .rows
+            .iter()
+            .find(|(_, index)| *index == self.nav.index)
+            .map(|(row, _)| *row);
         if let Some(menu) = &self.references {
-            let area = board_view::draw_dialog(
+            let (lines, focus) = menu.lines();
+            map.dialog = Some(board_view::draw_menu(
                 &mut screen,
-                &format!("References · {}", menu.row.step),
-                &menu.content(),
-                0,
-                None,
-                board_view::Message::None,
-            );
-            map.dialog = Some(area);
+                &format!("Images to approve · {}", menu.row.step),
+                lines,
+                focus,
+                ANSWER_KEYS,
+                anchor,
+            ));
         }
         if let Some(menu) = &self.images {
-            let content = menu.content();
-            let body = board_view::dialog_body(&content, width, height, false).height;
-            // Scrolled so the chosen image stays in sight.
-            let scroll = (IMAGES_HEADER + menu.index as u16 + 1).saturating_sub(body.max(1));
-            map.dialog = Some(board_view::draw_dialog(
+            let (lines, focus) = menu.lines();
+            map.dialog = Some(board_view::draw_menu(
                 &mut screen,
                 &format!("Images · {}", menu.items.len()),
-                &content,
-                scroll,
-                None,
-                board_view::Message::None,
+                lines,
+                focus,
+                IMAGES_KEYS,
+                anchor,
             ));
         }
         if let Some(picker) = &self.picker {
@@ -822,7 +914,7 @@ impl Interaction {
             let Some(action) = menu.key(code) else {
                 return Action::None;
             };
-            if !matches!(action, Action::ViewImage(_)) {
+            if !matches!(action, Action::ViewImage(..)) {
                 self.references = None;
             }
             return action;
@@ -1316,10 +1408,10 @@ fn screen_loop(
                             }
                         }
                     }
-                    Action::ViewImage(file) if std::env::var_os("TMUX").is_some() => {
-                        crate::terminal_image::show(&file)
+                    Action::ViewImage(file, caption) if std::env::var_os("TMUX").is_some() => {
+                        crate::terminal_image::show(&file, &caption)
                     }
-                    Action::ViewImage(file) => {
+                    Action::ViewImage(file, _) => {
                         ratatui::restore();
                         let shown = view_image(&file);
                         terminal = ratatui::init();
@@ -2174,6 +2266,52 @@ mod tests {
     }
 
     #[test]
+    fn the_images_menu_opens_right_under_its_needs_you_line() {
+        let mut board = board_view::tests::board();
+        let row = crate::board::ReferencesRow {
+            step: "G9".into(),
+            agent: "designer-1".into(),
+            round: 1,
+            items: vec![crate::board::ReferenceItem {
+                id: "r1".into(),
+                note: "Live view, current agents only (1200 wide). Look at: the chart column"
+                    .into(),
+                file: "/x/r1.png".into(),
+                is_image: true,
+            }],
+        };
+        board.references = vec![row.clone()];
+        let entries = board_view::entries(&board, View::Overview, false, &[], None);
+        let mut ui = Interaction::new(View::Overview);
+        ui.nav.reconcile(&entries);
+        ui.nav.index = entries
+            .iter()
+            .position(|entry| entry.id == "references:G9")
+            .unwrap();
+        ui.nav.selected = Some("references:G9".into());
+        ui.references = Some(ReferencesPicker::new(row));
+        let (screen, map) = ui.screen(&board, &entries, 100, 60, None);
+        let line = map
+            .rows
+            .iter()
+            .find(|(_, index)| entries[*index].id == "references:G9")
+            .map(|(y, _)| *y)
+            .unwrap();
+        let text = board_view::plain(&screen);
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(
+            lines[usize::from(line) + 1].contains("Images to approve · G9"),
+            "the menu's top is the next row:\n{text}"
+        );
+        let image = lines.iter().find(|row| row.contains("r1 ")).unwrap();
+        assert!(image.contains("Live view, current agents only"), "{image}");
+        assert!(
+            !image.contains("Look at"),
+            "the whole note waits for the image: {image}"
+        );
+    }
+
+    #[test]
     fn a_click_selects_a_row_opens_it_shows_a_view_and_closes_the_dialog() {
         use ratatui::crossterm::event::{KeyModifiers, MouseEvent};
         let board = board_view::tests::board();
@@ -2261,7 +2399,8 @@ mod tests {
 
         let item = |id: &str, is_image| crate::references::GalleryItem {
             id: id.into(),
-            label: format!("{id} · waiting · x"),
+            status: "waiting".into(),
+            note: "x".into(),
             file: format!("/x/{id}").into(),
             is_image,
         };
@@ -2272,7 +2411,7 @@ mod tests {
         };
         assert_eq!(
             menu.key(KeyCode::Enter),
-            Some(Action::ViewImage("/x/u1".into()))
+            Some(Action::ViewImage("/x/u1".into(), "u1 · x".into()))
         );
         assert_eq!(menu.key(KeyCode::Char('j')), None);
         assert_eq!(menu.key(KeyCode::Char('j')), None, "it stops at the last");
@@ -2311,7 +2450,7 @@ mod tests {
         let mut menu = ReferencesPicker::new(row);
         assert_eq!(
             menu.key(KeyCode::Char('v')),
-            Some(Action::ViewImage("/x/r1.png".into()))
+            Some(Action::ViewImage("/x/r1.png".into(), "r1 · dense".into()))
         );
         assert_eq!(menu.key(KeyCode::Char('a')), None);
         assert_eq!(
@@ -2326,15 +2465,25 @@ mod tests {
                 .contains("approve or reject every reference first")
         );
         assert_eq!(menu.key(KeyCode::Char('r')), None);
+        let content = menu.content();
+        let row = |id: &str| {
+            content
+                .lines()
+                .find(|line| line.trim_start_matches(['▸', ' ']).starts_with(id))
+                .unwrap_or_default()
+                .to_string()
+        };
         assert!(
-            menu.content().contains("✓ approve ▣ r1: dense"),
-            "{}",
-            menu.content()
+            row("r1").contains("dense") && row("r1").ends_with("✓ approve"),
+            "{content}"
         );
         assert!(
-            menu.content().contains("✕ reject  ▣ r2: cards"),
-            "{}",
-            menu.content()
+            row("r2").contains("cards") && row("r2").ends_with("✕ reject"),
+            "{content}"
+        );
+        assert!(
+            !content.contains('•') && !content.contains(" - "),
+            "no bullets: {content}"
         );
         assert_eq!(
             menu.key(KeyCode::Char('s')),

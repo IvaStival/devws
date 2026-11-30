@@ -508,8 +508,8 @@ fn waiting_card(base: &str, set: &ReferenceSet) -> String {
         set.agent.clone()
     };
     format!(
-        "<div class=\"approve\"><div class=\"what\">🖼 {count} images to approve · {step}</div><div class=\"muted\">Made by {by}. Nothing is planned until you approve them.</div><div class=\"thumbs\">{thumbs}</div><a class=\"button\" href=\"{base}review/{step}\">Review them, one by one →</a></div>",
-        count = set.items.len(),
+        "<div class=\"approve\"><div class=\"what\">🖼 {count} to approve · {step}</div><div class=\"muted\">Made by {by}. Nothing is planned until you approve them.</div><div class=\"thumbs\">{thumbs}</div><a class=\"button\" href=\"{base}review/{step}\">Review them, one by one →</a></div>",
+        count = references::images(set.items.len()),
         step = escape(&set.step),
         by = escape(&by),
     )
@@ -690,10 +690,11 @@ fn review_page(
         comment = escape(typed.get("comment").map(String::as_str).unwrap_or("")),
     ));
     let body = format!(
-        "<div class=\"review\"><div class=\"bar\"><a href=\"{base}\">← {team}</a><strong>{step}</strong><span id=\"count\"></span><nav class=\"dots\">{dots}</nav><button type=\"button\" id=\"prev\" class=\"arrow\" aria-label=\"previous\">←</button><button type=\"button\" id=\"next\" class=\"arrow\" aria-label=\"next\">→</button></div><p class=\"explain\">{by} made {count} images for {step}. Nothing is planned until you approve them. Approve or reject each one (← → to move, click an image to zoom), then send.</p><form class=\"slides\" method=\"post\" action=\"{base}answer/{step}\" enctype=\"multipart/form-data\">{slides}</form></div><div id=\"zoom\" hidden><img alt=\"zoomed image\"></div>",
+        "<div class=\"review\"><div class=\"bar\"><a href=\"{base}\">← {team}</a><strong>{step}</strong><span id=\"count\"></span><nav class=\"dots\">{dots}</nav><button type=\"button\" id=\"prev\" class=\"arrow\" aria-label=\"previous\">←</button><button type=\"button\" id=\"next\" class=\"arrow\" aria-label=\"next\">→</button></div><p class=\"explain\">{by} made {images} for {step}. Nothing is planned until you approve them. Approve or reject each one (← → to move, click an image to zoom), then send.</p><form class=\"slides\" method=\"post\" action=\"{base}answer/{step}\" enctype=\"multipart/form-data\">{slides}</form></div><div id=\"zoom\" hidden><img alt=\"zoomed image\"></div>",
         team = escape(&id),
         step = escape(step),
         by = escape(&by),
+        images = references::images(count),
     );
     let start = if error.is_some() { count } else { 0 };
     let page = crate::web::frame(

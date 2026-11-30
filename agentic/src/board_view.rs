@@ -10,7 +10,7 @@ use crate::state::StepStatus;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
+use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Widget, Wrap};
 
 const TITLE: Style = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
@@ -1048,15 +1048,19 @@ fn approval_entry(approval: &crate::board::Approval) -> Entry {
 /// A designer's references waiting for you: where to see them, and what
 /// each one is.
 fn references_entry(row: &crate::board::ReferencesRow, page: Option<&str>) -> Entry {
-    let label = format!("{} IMAGES TO APPROVE · {}", row.items.len(), row.step);
+    let label = format!(
+        "{} TO APPROVE · {}",
+        crate::references::images(row.items.len()).to_uppercase(),
+        row.step
+    );
     let made_by = if row.agent == crate::state::LEADER {
         "The team"
     } else {
         row.agent.as_str()
     };
     let mut detail = format!(
-        "{made_by} made {} images for {}. Nothing is planned until you approve them.\n\nEnter: see them here, one by one, and approve or reject each.\nIn the browser, with a comment on each: {}review/{}\n\n",
-        row.items.len(),
+        "{made_by} made {} for {}. Nothing is planned until you approve them.\n\nEnter: see them here, one by one, and approve or reject each.\nIn the browser, with a comment on each: {}review/{}\n\n",
+        crate::references::images(row.items.len()),
         row.step,
         page.unwrap_or(""),
         row.step,
@@ -2425,6 +2429,12 @@ fn dialog_area(content: &str, width: u16, height: u16, anchor: Option<u16>, inpu
     // Two borders and the hint row, and the input box when there is one.
     let input_rows = if input { usize::from(INPUT_ROWS) } else { 0 };
     let wanted = (lines + 3 + input_rows).min(bounds.height as usize) as u16;
+    placed(bounds, wanted, anchor)
+}
+
+/// A dialog `wanted` rows tall in `bounds`: just below the row at `anchor`,
+/// or above it when there is no room below; centered without a row.
+fn placed(bounds: Rect, wanted: u16, anchor: Option<u16>) -> Rect {
     let y = match anchor {
         Some(row) if row + 1 + wanted <= bounds.bottom() => row + 1,
         Some(row) if row >= bounds.y + wanted => row - wanted,
@@ -2434,6 +2444,59 @@ fn dialog_area(content: &str, width: u16, height: u16, anchor: Option<u16>, inpu
         None => bounds.y + (bounds.height - wanted) / 2,
     };
     Rect::new(bounds.x, y, bounds.width, wanted)
+}
+
+/// A menu drawn as given: its own coloured lines, one per row, never
+/// rewrapped, just below the row at `anchor`, scrolled so line `focus`
+/// shows, and its keys on the bottom row.
+pub fn draw_menu(
+    buffer: &mut Buffer,
+    title: &str,
+    lines: Vec<Line<'static>>,
+    focus: usize,
+    keys: &str,
+    anchor: Option<u16>,
+) -> Rect {
+    let bounds = dialog_bounds(buffer.area.width, buffer.area.height);
+    let wanted = (lines.len() + 3).min(bounds.height as usize) as u16;
+    let area = placed(bounds, wanted, anchor);
+    if area.is_empty() {
+        return area;
+    }
+    Clear.render(area, buffer);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(CARD)
+        .style(Style::new().bg(Color::Indexed(234)))
+        .title(Line::styled(format!(" {title} "), TITLE));
+    let inner = block.inner(area);
+    block.render(area, buffer);
+    let body = dialog_body_of(area, false);
+    let scroll = (focus + 1).saturating_sub(body.height as usize) as u16;
+    Paragraph::new(Text::from(lines))
+        .scroll((scroll, 0))
+        .render(body, buffer);
+    if inner.height >= 2 {
+        Line::styled(keys.to_string(), DIM)
+            .render(Rect::new(body.x, inner.bottom() - 1, body.width, 1), buffer);
+    }
+    area
+}
+
+/// A note shortened to its first phrase, for a menu row: the whole note is
+/// shown with the image.
+pub fn short_note(note: &str, most: usize) -> String {
+    let cut = [". ", ": ", " (", "; ", " — "]
+        .iter()
+        .filter_map(|mark| note.find(mark))
+        .min()
+        .unwrap_or(note.len());
+    let first = note[..cut].trim_end_matches('.').trim();
+    if first.chars().count() <= most {
+        first.to_string()
+    } else {
+        format!("{}…", first.chars().take(most - 1).collect::<String>())
+    }
 }
 
 /// The text area of a dialog at `area`, less the hint row when there is room

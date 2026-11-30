@@ -339,11 +339,21 @@ pub fn add(task: &Task, agent: &str, file: &Path, note: &str) -> Result<String> 
     })
 }
 
+/// "1 image", "6 images".
+pub fn images(count: usize) -> String {
+    if count == 1 {
+        "1 image".to_string()
+    } else {
+        format!("{count} images")
+    }
+}
+
 /// What the leader hears when images wait for the user: the one sentence
 /// to pass on, word for word, so the user always reads the same plain thing.
 pub fn tell_the_user(task_id: &str, made_by: &str, count: usize, step: &str) -> String {
     format!(
-        "Images wait for the user's approval (step {step}). Tell the user now, first in your reply and in these words:\n\n\"{made_by} made {count} images for {step}. Nothing is planned until you approve them: {}\"\n\nOnly the user answers, on that page or on the board's NEEDS YOU line; never approve or reject them in chat. Their answer comes to you.",
+        "Images wait for the user's approval (step {step}). Tell the user now, first in your reply and in these words:\n\n\"{made_by} made {} for {step}. Nothing is planned until you approve them: {}\"\n\nOnly the user answers, on that page or on the board's NEEDS YOU line; never approve or reject them in chat. Their answer comes to you.",
+        images(count),
         crate::web::review_url(task_id, step)
     )
 }
@@ -875,7 +885,9 @@ pub fn listing(state: &State) -> serde_json::Value {
 #[derive(Clone, Debug, PartialEq)]
 pub struct GalleryItem {
     pub id: String,
-    pub label: String,
+    /// waiting, approved, rejected, yours, or your image for one.
+    pub status: String,
+    pub note: String,
     pub file: PathBuf,
     pub is_image: bool,
 }
@@ -901,26 +913,19 @@ pub fn gallery(task: &Task, state: &State, first: Option<&str>) -> Vec<GalleryIt
             .flat_map(|item| {
                 let example = item.example.as_ref().map(|attached| GalleryItem {
                     id: format!("{}/{}/{}-example", set.step, set.round, item.id),
-                    label: format!(
-                        "{}/{}/{}-example · your image for {}",
-                        set.step, set.round, item.id, item.id
-                    ),
+                    status: format!("your image for {}", item.id),
+                    note: item.comment.clone().unwrap_or_default(),
                     file: set.folder(task).join(&attached.file),
                     is_image: attached.kind.is_image(),
                 });
                 std::iter::once(GalleryItem {
                     id: format!("{}/{}/{}", set.step, set.round, item.id),
-                    label: format!(
-                        "{}/{}/{} · {} · {}",
-                        set.step,
-                        set.round,
-                        item.id,
-                        match set.status {
-                            SetStatus::Waiting | SetStatus::Drafting => "waiting",
-                            _ => verdict_word(item.verdict),
-                        },
-                        item.note
-                    ),
+                    status: match set.status {
+                        SetStatus::Waiting | SetStatus::Drafting => "waiting",
+                        _ => verdict_word(item.verdict),
+                    }
+                    .to_string(),
+                    note: item.note.clone(),
                     file: set.folder(task).join(&item.file),
                     is_image: item.kind.is_image(),
                 })
@@ -931,7 +936,8 @@ pub fn gallery(task: &Task, state: &State, first: Option<&str>) -> Vec<GalleryIt
     let mut items: Vec<GalleryItem> = waiting.into_iter().flat_map(round_items).collect();
     items.extend(state.user_references.iter().map(|item| GalleryItem {
         id: item.id.clone(),
-        label: format!("{} · yours · {}", item.id, item.note),
+        status: "yours".to_string(),
+        note: item.note.clone(),
         file: user_folder(task).join(&item.file),
         is_image: item.kind.is_image(),
     }));
@@ -1356,7 +1362,7 @@ mod tests {
             .collect();
         assert_eq!(ids, ["ORG/1/r1", "NAV/1/r1", "u1"]);
         let first = &gallery(&task, &state, None)[0];
-        assert!(first.label.contains("waiting · "), "{}", first.label);
+        assert_eq!(first.status, "waiting");
         assert!(first.file.is_file() && first.is_image);
     }
 

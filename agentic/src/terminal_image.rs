@@ -413,10 +413,52 @@ pub fn placeholders(cells: (u16, u16)) -> String {
     text
 }
 
-/// Inside the dialog: the image's placeholders, then Enter closes it.
-pub fn draw_placeholders(columns: u16, rows: u16) -> Result<()> {
+/// The most rows the image's note takes above it.
+const CAPTION_ROWS: usize = 3;
+
+/// The note shown above an image, wrapped to `width`, in at most
+/// `CAPTION_ROWS` lines.
+pub fn caption_lines(caption: &str, width: usize) -> Vec<String> {
+    let width = width.max(10);
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in caption.split_whitespace() {
+        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > width {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    if lines.len() > CAPTION_ROWS {
+        lines.truncate(CAPTION_ROWS);
+        let last = &mut lines[CAPTION_ROWS - 1];
+        let kept: String = last.chars().take(width - 1).collect();
+        *last = format!("{kept}…");
+    }
+    lines
+        .into_iter()
+        .map(|line| line.chars().take(width).collect())
+        .collect()
+}
+
+/// Inside the dialog: the image's note, then its placeholders; Enter closes
+/// it.
+pub fn draw_placeholders(columns: u16, rows: u16, caption: &str) -> Result<()> {
     let mut out = std::io::stdout().lock();
-    write!(out, "\x1b[?25l\x1b[H{}", placeholders((columns, rows)))?;
+    write!(out, "\x1b[?25l\x1b[H")?;
+    let lines = caption_lines(caption, usize::from(columns));
+    for line in &lines {
+        write!(out, "\x1b[1m{line}\x1b[0m\r\n")?;
+    }
+    if !lines.is_empty() {
+        write!(out, "\r\n")?;
+    }
+    write!(out, "{}", placeholders((columns, rows)))?;
     out.flush()?;
     let mut line = String::new();
     std::io::stdin().read_line(&mut line)?;
@@ -427,30 +469,33 @@ fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
-/// The tmux popup that shows the image's placeholders: just its size, in the
-/// middle of the window, over the panels.
-pub fn image_popup(program: &Path, name: &str, cells: (u16, u16)) -> Vec<String> {
+/// The tmux popup that shows the image's note and placeholders: just their
+/// size, in the middle of the window, over the panels.
+pub fn image_popup(program: &Path, name: &str, cells: (u16, u16), caption: &str) -> Vec<String> {
+    let lines = caption_lines(caption, usize::from(cells.0)).len();
+    let above = if lines == 0 { 0 } else { lines + 1 };
     vec![
         "display-popup".into(),
         "-E".into(),
         "-w".into(),
         (cells.0 + 2).to_string(),
         "-h".into(),
-        (cells.1 + 2).to_string(),
+        (usize::from(cells.1) + 2 + above).to_string(),
         "-T".into(),
         format!(" {name} · Enter: close "),
         format!(
-            "{} image-placeholders {} {}",
+            "{} image-placeholders {} {} --caption {}",
             quoted(&program.to_string_lossy()),
             cells.0,
-            cells.1
+            cells.1,
+            quoted(caption)
         ),
     ]
 }
 
 /// Shows an image in a dialog over the panels: at full resolution when the
 /// user's terminal takes images, else with chafa.
-pub fn show(file: &Path) -> Result<()> {
+pub fn show(file: &Path, caption: &str) -> Result<()> {
     let client = tmux(&[
         "display-message",
         "-p",
@@ -463,10 +508,10 @@ pub fn show(file: &Path) -> Result<()> {
         .ok()
         .filter(|bytes| png_size(bytes).is_some());
     let (Some(png), Some(width), Some(height)) = (png, number(1), number(2)) else {
-        return chafa_dialog(file);
+        return chafa_dialog(file, caption);
     };
     if !shows_images(fields[0]) {
-        return chafa_dialog(file);
+        return chafa_dialog(file, caption);
     }
     let cell = match (number(3), number(4)) {
         (Some(cell_width), Some(cell_height)) if cell_width > 0 && cell_height > 0 => {
@@ -474,10 +519,10 @@ pub fn show(file: &Path) -> Result<()> {
         }
         _ => FALLBACK_CELL,
     };
-    // The dialog's room inside its border.
+    // The dialog's room inside its border, less the note above the image.
     let room = (
         (width * DIALOG_SHARE / 100).saturating_sub(2) as u16,
-        (height * DIALOG_SHARE / 100).saturating_sub(2) as u16,
+        (height * DIALOG_SHARE / 100).saturating_sub(3 + CAPTION_ROWS as u32) as u16,
     );
     let cells = fit(png_size(&png).unwrap_or((1, 1)), room, cell);
     if let Ok(pane) = std::env::var("TMUX_PANE") {
@@ -490,26 +535,30 @@ pub fn show(file: &Path) -> Result<()> {
     drop(out);
     let program = crate::executable::own()?;
     let name = file.file_name().unwrap_or_default().to_string_lossy();
-    let arguments = image_popup(&program, &name, cells);
+    let arguments = image_popup(&program, &name, cells, caption);
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     tmux(&arguments).map(|_| ())
 }
 
-fn chafa_dialog(file: &Path) -> Result<()> {
-    let arguments = chafa_popup(file);
+fn chafa_dialog(file: &Path, caption: &str) -> Result<()> {
+    let arguments = chafa_popup(file, caption);
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     tmux(&arguments).map(|_| ())
 }
 
 /// The tmux popup that draws an image with chafa's characters over the whole
 /// window, above every panel, until Enter.
-pub fn chafa_popup(file: &Path) -> Vec<String> {
+pub fn chafa_popup(file: &Path, caption: &str) -> Vec<String> {
     let path = file.display().to_string();
     let quoted = format!("'{}'", path.replace('\'', "'\\''"));
-    let name = file
-        .file_name()
-        .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_default();
+    let name = caption_lines(caption, 70)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| {
+            file.file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default()
+        });
     vec![
         "display-popup".into(),
         "-E".into(),
@@ -617,21 +666,39 @@ mod tests {
     }
 
     #[test]
-    fn the_dialog_is_the_image_size_over_the_panels() {
-        let arguments = image_popup(Path::new("/bin/devagentics"), "r1.png", (120, 60));
+    fn the_dialog_is_the_image_size_with_its_note_above() {
+        let arguments = image_popup(
+            Path::new("/bin/devagentics"),
+            "r1.png",
+            (120, 60),
+            "r1 · Live view, it's the current agents only",
+        );
+        // 60 rows of image, one of note and one between, and the frame.
         assert_eq!(
             arguments[..6],
-            ["display-popup", "-E", "-w", "122", "-h", "62"]
+            ["display-popup", "-E", "-w", "122", "-h", "64"]
         );
         assert_eq!(
             arguments.last().unwrap(),
-            "'/bin/devagentics' image-placeholders 120 60"
+            "'/bin/devagentics' image-placeholders 120 60 --caption 'r1 · Live view, it'\\''s the current agents only'"
         );
+        let none = image_popup(Path::new("/p"), "r1.png", (120, 60), "");
+        assert_eq!(none[5], "62", "no note, no room for one");
+    }
+
+    #[test]
+    fn a_long_note_wraps_in_at_most_three_lines() {
+        let note = "word ".repeat(40);
+        let lines = caption_lines(&note, 20);
+        assert_eq!(lines.len(), 3);
+        assert!(lines.iter().all(|line| line.chars().count() <= 20));
+        assert!(lines[2].ends_with('…'));
+        assert_eq!(caption_lines("short", 20), ["short"]);
     }
 
     #[test]
     fn the_popup_quotes_the_path() {
-        let arguments = chafa_popup(Path::new("/x/it's r1.png"));
+        let arguments = chafa_popup(Path::new("/x/it's r1.png"), "r1 · dense");
         assert_eq!(
             arguments[..6],
             ["display-popup", "-E", "-w", "85%", "-h", "85%"]

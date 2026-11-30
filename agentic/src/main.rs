@@ -99,7 +99,13 @@ enum Command {
     },
     /// Inside an image's dialog: the placeholders the terminal draws it in
     #[command(hide = true)]
-    ImagePlaceholders { columns: u16, rows: u16 },
+    ImagePlaceholders {
+        columns: u16,
+        rows: u16,
+        /// The image's note, shown above it
+        #[arg(long, default_value = "")]
+        caption: String,
+    },
     /// A task's preview forwarder: 127.0.0.1 ports to the preview's sockets
     #[command(hide = true)]
     PreviewForward { task: String },
@@ -650,9 +656,11 @@ fn run() -> Result<()> {
             agent,
             identity,
         } => worker_tools::mcp(&open(&task)?, &agent, &identity)?,
-        Command::ImagePlaceholders { columns, rows } => {
-            terminal_image::draw_placeholders(columns, rows)?
-        }
+        Command::ImagePlaceholders {
+            columns,
+            rows,
+            caption,
+        } => terminal_image::draw_placeholders(columns, rows, &caption)?,
         Command::PreviewForward { task } => preview::forward(&open(&task)?)?,
         Command::OpencodeLeader {
             task,
@@ -1368,7 +1376,7 @@ fn references_command(home: &Home, action: ReferencesAction) -> Result<()> {
             let (path, note) = references::file_of(&task, &id)?;
             println!("{id}: {note}");
             if std::env::var_os("TMUX").is_some() {
-                return terminal_image::show(&path);
+                return terminal_image::show(&path, &format!("{id} · {note}"));
             }
             let (columns, rows) = ratatui::crossterm::terminal::size().unwrap_or((100, 40));
             let status = std::process::Command::new("chafa")
