@@ -426,10 +426,13 @@ fn building_entries(board: &Board) -> Vec<Entry> {
         .max()
         .unwrap_or(0);
     // The progress before the title: a narrow board cuts the title's end.
-    let title = format!("BUILDING · {} {done}/{total} · {}", part.id, part.title);
+    // A short title: the milestone's name is its first row, which opens on
+    // what it builds; the steps follow under a line of their own.
+    let title = format!("BUILDING · {} {done}/{total}", part.id);
     let mut entries = vec![
         Entry::section(&title, None),
         building_about(part, done, total),
+        Entry::note(&format!("{}:steps", part.id), "  ── steps still to do ──"),
     ];
     for item in part.items.iter().filter(|item| !item.is_done()) {
         entries.extend(item_rows(part, item, width));
@@ -471,7 +474,11 @@ fn building_about(part: &crate::board_plan::PlanPart, done: usize, total: usize)
     }
     detail.push_str("\nEnter on a step below shows all of it: its files, the code it builds on, when it is done, and the latest from its agent.");
     Entry::text(format!("about:{}", part.id), String::new(), detail, false)
-        .toned(vec![("ⓘ ".into(), Tone::Muted), (summary, Tone::Plain)])
+        .toned(vec![
+            ("◆ ".into(), Tone::Mark),
+            (part.title.clone(), Tone::Link),
+        ])
+        .with_tail("Enter: about")
 }
 
 /// The PLAN view: each part with its progress, each of its items in plain

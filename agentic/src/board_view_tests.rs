@@ -1796,10 +1796,11 @@ fn the_overview_says_what_is_being_built_now_in_plain_words() {
         .position(|label| label.starts_with("BUILDING"))
         .expect("a BUILDING card");
     assert_eq!(
-        &labels[card..card + 5],
+        &labels[card..card + 6],
         [
-            "BUILDING · E 1/3 · Retire observations UI",
-            "ⓘ The old observations screens go; their reads move to the new pages.",
+            "BUILDING · E 1/3",
+            "◆ Retire observations UI",
+            "  ── steps still to do ──",
             "· E1  Remove legacy observations UI",
             "   now: E1-plan-refresh · planner-20",
             "· E2  Remove dead read APIs",
@@ -2084,12 +2085,13 @@ fn a_step_tells_what_it_does_which_files_and_the_latest_from_its_agent() {
     }];
     let rows = entries(&board, View::Overview, false, &[], None);
     let about = rows.iter().find(|row| row.id == "about:FR-M1").unwrap();
+    assert_eq!(about.label, "◆ Refactor foundation", "the milestone, short");
     assert!(
         about
-            .label
+            .detail
             .contains("It builds: Serve KPI tiles per system."),
         "without a description, what its steps build: {}",
-        about.label
+        about.detail
     );
     assert!(
         about.detail.contains("Files: backend/app/Metrics/**"),
