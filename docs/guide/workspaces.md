@@ -195,6 +195,19 @@ the heading goes to the task's first workspace.
 **☰ Menu** at its top opens the devws menu. `devws menu toggle` (or
 `open`/`close`) shows or hides it.
 
+`Space` on a row opens that workspace's actions, without going to it:
+
+- its app: **⚒ Set up JungleForge** or **＋ Configure to run** until it can
+  run ([JungleForge](app.md#configure-a-repo-to-run)); then **▶ Run this
+  branch**, or, while it runs, **■ Stop**, **≡ Logs**, **⌘ Shell** and
+  **⇡ Migrate**; **⇄ Switch running branch** and **⚙ App settings**;
+- **✓ Commit (agent)**, **↑ Push / PR**, **↻ Restart agent**, **! Go to
+  waiting agent**, **⌂ Open folder in…**;
+- **⎇ Open or start a branch**, **⑂ New worktree workspace**, **+ New folder
+  workspace**, and **× Close this workspace**.
+
+Logs, Shell and Commit go to the workspace first: they show there.
+
 ## After a restart
 
 Open workspaces are saved as they change (`~/.devws-state/sessions.tsv`):

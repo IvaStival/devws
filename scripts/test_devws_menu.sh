@@ -51,7 +51,8 @@ printf '%s\n' "\$*" > "$TEST_ROOT/calls/tmuxinator"
 EOF
 chmod +x "$TEST_ROOT/bin/tmux" "$TEST_ROOT/bin/fzf" "$TEST_ROOT/bin/tmuxinator"
 mkdir -p "$TEST_ROOT/home/.claude" "$TEST_ROOT/home/.claude-work"
-for script in devws_menu.sh workspace_actions.sh workspace_panes.sh session_picker.sh agents.sh worktree.sh recent.sh picker.sh .env; do
+for script in devws_menu.sh workspace_actions.sh workspace_panes.sh session_picker.sh agents.sh worktree.sh recent.sh picker.sh \
+  github_repo.sh shared_files.sh .env; do
   ln -s "$SCRIPTS/$script" "$TEST_ROOT/home/.tmuxinator/$script"
 done
 for script in toggle_layout.sh minimize_panes.sh header_toggle.sh open_database.sh follow_mode.sh register_agent.sh \
@@ -80,7 +81,11 @@ cat > "$TEST_ROOT/home/.tmuxinator/jungleforge.sh" <<EOF
 case "\$1" in
   available) [ ! -e "$TEST_ROOT/jf.missing" ] ;;
   apps) cat "$TEST_ROOT/jf.apps" 2>/dev/null ||
-    { echo "devws jungleforge: Not a jungleforge project: register it in /jf/.env" >&2; exit 2; } ;;
+    { echo "devws jungleforge: Not configured to run: choose Configure to run" >&2; exit 2; } ;;
+  configured) [ -e "$TEST_ROOT/jf.apps" ] ;;
+  # As jungleforge's: deploy/ with its .docker-env, in the app's folder.
+  scaffold) printf '%s\n' "\$*" >> "$TEST_ROOT/calls/jungleforge.sh"
+    mkdir -p "\$2/deploy" && printf 'APP_CONTAINER=\$4\n' > "\$2/deploy/.docker-env" ;;
   targets | running | settings) cat "$TEST_ROOT/jf.\$1" 2>/dev/null ;;
   # A value "taken" is refused, as a port another app has.
   set) printf '%s\n' "\$*" >> "$TEST_ROOT/calls/jungleforge.sh"
@@ -367,6 +372,37 @@ test_register_scaffolds_and_registers_an_app() {
   tmux set-option -u -t dev-menu @devws_root
 }
 
+# In a devws GitHub repo, Configure to run is once per repo: the new deploy/
+# goes to .shared (linked into this branch and main's folder), and the app to
+# the repo's run configuration, which every branch reads.
+test_configure_keeps_the_run_configuration_in_the_repo() {
+  local source="$TEST_ROOT/sources/shop" repo_dir="$TEST_ROOT/devws/acme/shop" branch
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+    GIT_AUTHOR_NAME=devws GIT_AUTHOR_EMAIL=devws@example.com \
+    GIT_COMMITTER_NAME=devws GIT_COMMITTER_EMAIL=devws@example.com
+  git init -q -b main "$source"
+  git -C "$source" commit -q --allow-empty -m first
+  mkdir -p "$repo_dir"
+  git clone -q --bare "$source" "$repo_dir/.bare"
+  git -C "$repo_dir/.bare" update-ref refs/remotes/origin/main refs/heads/main
+  branch="$repo_dir/shop-feat-y"
+  git -C "$repo_dir/.bare" worktree add -q -b feat/y "$branch" main
+  branch="$(cd "$branch" && pwd -P)"
+  repo_dir="$(cd "$repo_dir" && pwd -P)"
+  tmux set-option -t dev-menu @devws_root "$branch"
+  printf '(repo root)\t.\nphp (deploy)\tdeploy\n' > "$TEST_ROOT/fzf.answers"
+  rm -f "$TEST_ROOT/calls/jungleforge.sh"
+  printf '\nn\n' | menu --run register-jungleforge >/dev/null 2>&1
+  [ "$(cat "$repo_dir/.devws-apps.tsv" 2>/dev/null)" = "shop"$'\t' ] ||
+    fail "the repo's run configuration: $(cat "$repo_dir/.devws-apps.tsv" 2>&1)"
+  [ -f "$repo_dir/.shared/deploy/.docker-env" ] || fail "deploy/ was not kept in .shared"
+  [ -L "$branch/deploy/.docker-env" ] || fail "deploy/ is not linked into the branch"
+  [ -L "$repo_dir/shop-main/deploy/.docker-env" ] || fail "deploy/ is not linked into main's folder"
+  grep -qx "register shop $repo_dir/shop-main" "$TEST_ROOT/calls/jungleforge.sh" ||
+    fail "the registry does not point at main: $(cat "$TEST_ROOT/calls/jungleforge.sh")"
+  tmux set-option -u -t dev-menu @devws_root
+}
+
 # Running a repo jungleforge does not know offers to register it; a no runs
 # nothing.
 test_running_an_unregistered_repo_offers_registering() {
@@ -374,7 +410,7 @@ test_running_an_unregistered_repo_offers_registering() {
   tmux set-option -t dev-menu @devws_root "$TEST_ROOT/projects/app"
   rm -f "$TEST_ROOT/jf.apps" "$TEST_ROOT/calls/job.sh"
   output="$(printf 'n\n' | menu --run run-here 2>&1)" || true
-  grep -q 'Register it in jungleforge now' <<<"$output" || fail "registering was not offered: $output"
+  grep -q 'Configure it to run now' <<<"$output" || fail "registering was not offered: $output"
   [ -z "$(job_call)" ] || fail "a no still ran: $(job_call)"
   tmux set-option -u -t dev-menu @devws_root
 }
@@ -1051,6 +1087,74 @@ EOF
   tmux set-option -u -t dev-menu @devws_root
 }
 
+# The sidebar's Space menu: the actions for the row's workspace, its app ones
+# following JungleForge (set up, the repo configured, the folder running).
+row_actions_of() {
+  menu --row-items "$1" | cut -f1 | paste -sd ' ' -
+}
+
+test_the_row_menu_follows_the_apps_state() {
+  local root="$TEST_ROOT/devws/row-app" running="$TEST_ROOT/devws-running-$(id -u)" always
+  always="commit push restart-agent jump open-folder github worktree new close"
+  workspace_on dev-row "$root"
+  : > "$TEST_ROOT/jf.missing"
+  [ "$(row_actions_of dev-row)" = "setup-jungleforge $always" ] ||
+    fail "without JungleForge: $(row_actions_of dev-row)"
+  rm "$TEST_ROOT/jf.missing"
+  rm -f "$TEST_ROOT/jf.apps"
+  [ "$(row_actions_of dev-row)" = "configure $always" ] ||
+    fail "not configured: $(row_actions_of dev-row)"
+  printf 'row-app\t\n' > "$TEST_ROOT/jf.apps"
+  : > "$running"
+  [ "$(row_actions_of dev-row)" = "run switch-run app-settings $always" ] ||
+    fail "configured and stopped: $(row_actions_of dev-row)"
+  printf '%s\n' "$root" > "$running"
+  [ "$(row_actions_of dev-row)" = "stop logs shell migrate switch-run app-settings $always" ] ||
+    fail "running: $(row_actions_of dev-row)"
+  rm -f "$running" "$TEST_ROOT/jf.apps"
+  tmux kill-session -t dev-row
+}
+
+# Its actions work on the row's workspace, not the one you are in.
+test_row_actions_work_on_the_rows_workspace() {
+  local root="$TEST_ROOT/devws/row-run"
+  workspace_on dev-row "$root"
+  printf 'row-run\t\n' > "$TEST_ROOT/jf.apps"
+  rm -f "$TEST_ROOT/calls/job.sh"
+  menu --row-run dev-row run </dev/null >/dev/null 2>&1
+  [ "$(job_call)" = "start row-run → row-run --lock row-run -- $HOME/.tmuxinator/jungleforge.sh run $root row-run" ] ||
+    fail "Run started '$(job_call)'"
+  rm -f "$TEST_ROOT/jf.apps"
+  ! menu --row-run dev-row nonsense 2>/dev/null || fail "an unknown action ran"
+  menu --row-run dev-row close </dev/null >/dev/null 2>&1
+  wait_until closed dev-row || fail "Close did not close the row's workspace"
+  tmux has-session -t dev-menu || fail "Close closed the workspace you are in"
+}
+
+test_every_row_action_has_a_function() {
+  local function
+  for function in $(menu --row-functions); do
+    bash -c ". '$SCRIPTS/workspace_actions.sh'; declare -F '$function' >/dev/null" ||
+      fail "the row action's function $function is not defined in workspace_actions.sh"
+  done
+}
+
+# Space on a row opens its workspace's menu; while you type a search, Space
+# is a space.
+test_space_on_a_row_opens_its_menu() {
+  [ "$("$SCRIPTS/session_picker.sh" --space-action '')" = \
+    "execute-silent('$SCRIPTS/session_picker.sh' --row-menu {1} >/dev/null 2>&1 &)" ] ||
+    fail "Space with no search: $("$SCRIPTS/session_picker.sh" --space-action '')"
+  [ "$("$SCRIPTS/session_picker.sh" --space-action 'orb')" = "put( )" ] ||
+    fail "Space while searching: $("$SCRIPTS/session_picker.sh" --space-action 'orb')"
+  workspace_on dev-row "$TEST_ROOT"
+  rm -f "$TEST_ROOT/calls/popup-command"
+  TMUX="fake,1,0" "$HOME/.tmuxinator/session_picker.sh" --row-menu workspace:dev-row
+  grep -q -- "--row-menu dev-row" "$TEST_ROOT/calls/popup-command" 2>/dev/null ||
+    fail "Space did not open dev-row's menu: $(cat "$TEST_ROOT/calls/popup-command" 2>/dev/null)"
+  tmux kill-session -t dev-row
+}
+
 test_agent_actions_reopen_a_closed_panel
 test_github_login_runs_interactively_and_preserves_failures() {
   cat > "$TEST_ROOT/bin/gh" <<'EOF'
@@ -1102,6 +1206,7 @@ test_push_asks_then_runs_as_a_job
 test_run_this_branch_moves_the_ticked_apps
 test_settings_change_a_value_and_offer_a_restart
 test_register_scaffolds_and_registers_an_app
+test_configure_keeps_the_run_configuration_in_the_repo
 test_running_an_unregistered_repo_offers_registering
 test_esc_on_the_apps_goes_back_to_the_branches
 test_switch_marks_the_running_branch_and_runs_the_chosen_one
@@ -1113,5 +1218,9 @@ test_help_opens_the_guide_page
 test_sidebar_opens_the_menu
 test_space_opens_the_menu
 test_scroll_margins_are_off
+test_the_row_menu_follows_the_apps_state
+test_row_actions_work_on_the_rows_workspace
+test_every_row_action_has_a_function
+test_space_on_a_row_opens_its_menu
 
 printf 'devws menu tests passed.\n'

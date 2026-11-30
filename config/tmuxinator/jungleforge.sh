@@ -6,9 +6,16 @@
 # overriding that path for one make call: jungleforge's .env is never edited.
 # Only jungleforge's public targets are used.
 #
-#   jungleforge.sh apps <folder>     "<app><TAB><subfolder>" per registered app
-#                                    of <folder>'s repo (same git origin);
-#                                    fails, saying so, when it has none
+#   jungleforge.sh apps <folder>     "<app><TAB><subfolder>" per app of
+#                                    <folder>'s repo; fails, saying so, when it
+#                                    has none. A devws GitHub repo keeps them
+#                                    once, in <repo dir>/.devws-apps.tsv (its
+#                                    deploy/ in .shared, linked into every
+#                                    branch), and its <APP>_PATH is kept on a
+#                                    live checkout; another repo's are the
+#                                    registry entries with its git origin
+#   jungleforge.sh configured <folder>   succeeds when the repo has apps, with
+#                                    no side effect (the menus)
 #   jungleforge.sh targets <folder>  "<label><TAB><folder>": main (the
 #                                    registry's checkout), then each worktree
 #   jungleforge.sh running <folder>  "<app><TAB><folder it runs from>", empty
@@ -134,8 +141,9 @@ origin_of() {
   "$script_dir/github_repo.sh" parse "$origin" 2>/dev/null || printf '%s\n' "$origin"
 }
 
-# "<app><TAB><subfolder><TAB><registry folder><TAB><its checkout>"
-app_rows() {
+# "<app><TAB><subfolder><TAB><registry folder><TAB><its checkout>" for the
+# registry entries whose checkout is of <folder>'s repo (same origin).
+registry_rows() {
   local wanted app folder top subfolder
   wanted="$(origin_of "$1")" || return 0
   registry | while IFS=$'\t' read -r app folder; do
@@ -144,6 +152,80 @@ app_rows() {
     subfolder="${folder#"$top"}"
     printf '%s\t%s\t%s\t%s\n' "$app" "${subfolder#/}" "$folder" "$top"
   done
+}
+
+# The folder holding a devws GitHub repo's .bare (github_repo.sh), beside its
+# worktrees and .shared; fails for any other repo.
+managed_repo_dir() {
+  local common
+  common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  [ "$(basename "$common")" = .bare ] || return 1
+  dirname "$common"
+}
+
+# A managed repo's run configuration, "<app><TAB><subfolder>" per app: kept
+# once per repo, so no branch's folder has to be registered.
+run_config_file() {
+  printf '%s/.devws-apps.tsv' "$1"
+}
+
+# <folder>'s repo has apps to run: a run configuration, or registry entries.
+configured() {
+  local repo_dir
+  repo_dir="$(managed_repo_dir "$1")" && [ -r "$(run_config_file "$repo_dir")" ] && return 0
+  [ -n "$(registry_rows "$1")" ]
+}
+
+# The default branch's folder of <folder>'s repo, made when missing, with the
+# repo's shared files (deploy/…) in it.
+main_checkout() {
+  local folder="$1" repo_dir="$2" main
+  main="$("$script_dir/worktree.sh" ensure "$folder" "$("$script_dir/github_repo.sh" default-branch "$folder")")" ||
+    return 1
+  "$script_dir/shared_files.sh" link "$repo_dir" "$main" >&2
+  printf '%s' "$main"
+}
+
+# The rows of the repo's run configuration. jungleforge's registry needs an
+# <APP>_PATH to a checkout of the repo: a missing one, or one whose folder is
+# gone, is set to the default branch's folder; one of another repo is not
+# taken over.
+configured_rows() {
+  local folder="$1" repo_dir="$2" wanted app subfolder registered top main=""
+  wanted="$(origin_of "$folder")" || return 0
+  while IFS=$'\t' read -r app subfolder || [ -n "$app" ]; do
+    [ -n "$app" ] || continue
+    registered="$(registry | awk -F '\t' -v app="$app" '$1 == app { print $2; exit }')"
+    top=""
+    [ -n "$registered" ] && top="$(git -C "$registered" rev-parse --show-toplevel 2>/dev/null)"
+    if [ -n "$top" ] && [ "$(origin_of "$top")" != "$wanted" ]; then
+      die "$app is registered for another repo ($registered): rename it in $(run_config_file "$repo_dir")"
+    fi
+    if [ -z "$top" ]; then
+      [ -n "$main" ] || main="$(main_checkout "$folder" "$repo_dir")" ||
+        die "could not check out the default branch of $(basename "$repo_dir") for $app"
+      registered="$main${subfolder:+/$subfolder}"
+      register "$app" "$registered"
+      top="$main"
+    fi
+    printf '%s\t%s\t%s\t%s\n' "$app" "$subfolder" "$registered" "$top"
+  done < "$(run_config_file "$repo_dir")"
+}
+
+# "<app><TAB><subfolder><TAB><registry folder><TAB><its checkout>": a managed
+# repo's from its run configuration; else the registry's, which become a
+# managed repo's run configuration (it was registered the old way).
+app_rows() {
+  local folder="$1" repo_dir rows
+  repo_dir="$(managed_repo_dir "$folder")"
+  if [ -n "$repo_dir" ] && [ -r "$(run_config_file "$repo_dir")" ]; then
+    configured_rows "$folder" "$repo_dir"
+    return
+  fi
+  rows="$(registry_rows "$folder")"
+  [ -n "$rows" ] || return 0
+  [ -z "$repo_dir" ] || cut -f1,2 <<<"$rows" > "$(run_config_file "$repo_dir")"
+  printf '%s\n' "$rows"
 }
 
 apps() {
@@ -157,7 +239,7 @@ chosen_apps() {
   local folder="$1" rows app
   shift
   rows="$(app_rows "$folder")"
-  [ -n "$rows" ] || die "Not a jungleforge project: register it in $(jungleforge_folder)/.env"
+  [ -n "$rows" ] || die "Not configured to run: choose Configure to run (once per repo; every branch then has it)"
   if [ "$#" -eq 0 ]; then
     printf '%s\n' "$rows"
     return 0
@@ -280,6 +362,10 @@ run() {
   shift
   rows="$(chosen_apps "$folder" "$@")" || exit 2
   export_composer_auth
+  # Shared files added since the branch's folder was made (a deploy/ set up
+  # from another branch) reach it now.
+  local repo_dir
+  repo_dir="$(managed_repo_dir "$folder")" && "$script_dir/shared_files.sh" link "$repo_dir" "$folder"
   shared="$(shared_path_arg "$folder")"
   jungleforge_make services-start || die "the shared services did not start"
   while IFS=$'\037' read -r app subfolder registry_folder top; do
@@ -519,7 +605,7 @@ case "$command" in
   templates) templates ;;
   scaffold) [ "$#" -eq 3 ] || die "usage: jungleforge.sh scaffold <app folder> <template> <app>"; scaffold "$@" ;;
   register) [ "$#" -eq 2 ] || die "usage: jungleforge.sh register <app> <folder>"; register "$@" ;;
-  apps | targets | running)
+  apps | targets | running | configured)
     [ -n "${1:-}" ] || die "no folder given"
     "$command" "$1"
     ;;
@@ -541,5 +627,5 @@ case "$command" in
   running-folders) running_folders "$@" ;;
   migrate | logs) [ "$#" -eq 2 ] || die "usage: jungleforge.sh $command <folder> <app>"; on_running_app "$command" "$1" "$2" ;;
   shell) [ "$#" -eq 2 ] || die "usage: jungleforge.sh shell <folder> <app>"; on_running_app sh "$1" "$2" ;;
-  *) die "usage: jungleforge.sh <apps|targets|running|run|stop|services|info|settings|set|migrate|logs|shell|available|folder|setup|templates|scaffold|register> …" ;;
+  *) die "usage: jungleforge.sh <apps|configured|targets|running|run|stop|services|info|settings|set|migrate|logs|shell|available|folder|setup|templates|scaffold|register> …" ;;
 esac

@@ -709,6 +709,37 @@ if [ "${1:-}" = --go ]; then
   exit 0
 fi
 
+# <key>: the Space menu of the row's workspace (devws_menu.sh), for it
+# without going there: a group's own workspace, an agent's group's, a task's
+# first.
+row_menu() {
+  local key="$1" workspace=""
+  case "$key" in
+    workspace:*) workspace="${key#workspace:}" ;;
+    group:*) workspace="${key#group:}" ;;
+    agent:*) workspace="$(tmux display-message -p -t "${key#agent:}" '#S' 2>/dev/null)" ;;
+    task:*) workspace="$(workspace_for_task "${key#task:}")" ;;
+  esac
+  [ -n "$workspace" ] || return 0
+  "$HOME/.tmuxinator/devws_menu.sh" --row-popup "$workspace"
+}
+
+if [ "${1:-}" = --row-menu ]; then
+  row_menu "${2:-}"
+  exit 0
+fi
+
+# <query>: what Space does. Typing a search, it is a space; else it opens
+# the row's menu, in the background as Enter's --go, so the sidebar stays.
+if [ "${1:-}" = --space-action ]; then
+  if [ -n "${2:-}" ]; then
+    printf 'put( )\n'
+  else
+    printf "execute-silent('%s' --row-menu {1} >/dev/null 2>&1 &)\n" "$picker_script"
+  fi
+  exit 0
+fi
+
 # Always title this script's own pane. Without an explicit target tmux titles
 # the client's active pane, which may be the editor or terminal.
 tmux select-pane -t "$TMUX_PANE" -T devws-picker 2>/dev/null
@@ -748,11 +779,12 @@ while tmux list-sessions >/dev/null 2>&1; do
       --bind="change:reload-sync('$picker_script' --search {q})" \
       --bind="load:pos($current_position)+unbind(load)" \
       --bind="enter:$go" --bind="left-click:$go" --bind="double-click:$go" \
+      --bind="space:transform:'$picker_script' --space-action {q}" \
       --bind="start:transform:[ -e '$rows_file.stale' ] && printf 'reload-sync(%q --rows)' '$picker_script'" \
       --bind="click-header:transform:
         [ \"\$FZF_CLICK_HEADER_LINE\" = 1 ] && printf '%s\\n' \"execute-silent('$picker_script' --go menu >/dev/null 2>&1 &)\"" \
       --header=$'\033[36m☰ Menu\033[0m  \033[2mC-b Space\033[0m\n' \
-      --prompt='Find › ' --footer='← collapse · → expand' \
+      --prompt='Find › ' --footer='← collapse · → expand · Space actions' \
       --info=hidden --no-separator --border=none --margin=0 --padding=0 \
       < "$rows_file" >/dev/null
 done
