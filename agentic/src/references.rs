@@ -137,6 +137,9 @@ pub struct ReferenceSet {
     /// The user's comment on the whole round.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comment: Option<String>,
+    /// When the user answered it (seconds since 1970), for the history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_at: Option<u64>,
 }
 
 impl ReferenceSet {
@@ -293,6 +296,7 @@ pub fn add(task: &Task, agent: &str, file: &Path, note: &str) -> Result<String> 
                     status: SetStatus::Drafting,
                     items: Vec::new(),
                     comment: None,
+                    answered_at: None,
                 });
                 round + 1
             }
@@ -304,6 +308,7 @@ pub fn add(task: &Task, agent: &str, file: &Path, note: &str) -> Result<String> 
                     status: SetStatus::Drafting,
                     items: Vec::new(),
                     comment: None,
+                    answered_at: None,
                 });
                 1
             }
@@ -334,6 +339,15 @@ pub fn add(task: &Task, agent: &str, file: &Path, note: &str) -> Result<String> 
     })
 }
 
+/// What the leader hears when images wait for the user: the one sentence
+/// to pass on, word for word, so the user always reads the same plain thing.
+pub fn tell_the_user(task_id: &str, made_by: &str, count: usize, step: &str) -> String {
+    format!(
+        "Images wait for the user's approval (step {step}). Tell the user now, first in your reply and in these words:\n\n\"{made_by} made {count} images for {step}. Nothing is planned until you approve them: {}\"\n\nOnly the user answers, on that page or on the board's NEEDS YOU line; never approve or reject them in chat. Their answer comes to you.",
+        crate::web::review_url(task_id, step)
+    )
+}
+
 /// Shows the drafted round to the user, and tells the leader.
 pub fn submit(task: &Task, agent: &str) -> Result<(String, usize)> {
     let task_id = task.config()?.id;
@@ -351,16 +365,14 @@ pub fn submit(task: &Task, agent: &str) -> Result<(String, usize)> {
             .max_by_key(|set| set.round)
             .filter(|set| set.status == SetStatus::Drafting)
             .context("add your references first (references_add)")?;
-        ensure!(!set.items.is_empty(), "add your references first (references_add)");
+        ensure!(
+            !set.items.is_empty(),
+            "add your references first (references_add)"
+        );
         set.status = SetStatus::Waiting;
         let (round, count) = (set.round, set.items.len());
-        tx.state.say(
-            LEADER,
-            format!(
-                "{agent} shows the user {count} design references for step {step} (round {round}). The user answers on the references page (the board's REFERENCES line, or `devagentics references url {}`); you cannot answer for them. Tell the user they are waiting.",
-                task_id
-            ),
-        );
+        tx.state
+            .say(LEADER, tell_the_user(&task_id, agent, count, &step));
         tx.log(
             LogKind::Plan,
             Some(agent),
@@ -436,6 +448,7 @@ pub fn show(task: &Task, step: &str, images: &[(PathBuf, String)]) -> Result<u32
             status: SetStatus::Waiting,
             items,
             comment: None,
+            answered_at: None,
         });
         tx.log(
             LogKind::Plan,
@@ -525,6 +538,7 @@ pub fn answer(
                 item.example = Some(Example { file, kind: *kind });
             }
         }
+        set.answered_at = Some(crate::log::now());
         set.comment = comment
             .map(str::trim)
             .filter(|text| !text.is_empty())
@@ -1105,8 +1119,9 @@ mod tests {
                 .contains("not answered")
         );
         assert!(
-            state.queue.iter().any(|message| message.to == LEADER && message.text.contains("2 design references")),
-            "the leader is told"
+            state.queue.iter().any(|message| message.to == LEADER
+                && message.text.contains("\"designer-1 made 2 images for G9. Nothing is planned until you approve them: http://127.0.0.1:13100/team/t/review/G9\"")),
+            "the leader is told the one sentence to pass on"
         );
 
         let status = answer(

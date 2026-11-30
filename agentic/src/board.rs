@@ -52,13 +52,11 @@ fn references_rows(task: &Task, state: &crate::state::State) -> Vec<ReferencesRo
         .collect()
 }
 
-/// The references page: its address, or why it is not open.
+/// The team's page on the devws page.
 fn references_page(task: &Task) -> Option<String> {
-    Some(match crate::references_page::unavailable(task) {
-        Some(reason) => format!("page unavailable: {reason}"),
-        None => crate::references_page::url(task)
-            .unwrap_or_else(|error| format!("page unavailable: {error:#}")),
-    })
+    task.config()
+        .ok()
+        .map(|config| crate::web::team_url(&config.id))
 }
 
 /// A plan revision only you may approve: why it is yours, and what it changes

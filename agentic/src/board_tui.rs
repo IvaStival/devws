@@ -102,9 +102,8 @@ fn dispatch(
     {
         *slot = Some(format!("preview: {error:#}"));
     }
-    // The page lives as long as this dispatcher's process: the board runs the
-    // team's dispatcher, so the page has to start here, not only in `watch`.
-    if let Err(error) = crate::references_page::serve_in_background(task)
+    // The devws page runs on its own; a board starts it when it does not.
+    if let Err(error) = crate::web::start_in_background(home)
         && let Ok(mut slot) = problem.lock()
     {
         *slot = Some(format!("{error:#}"));
@@ -219,7 +218,8 @@ enum Action {
     /// The user's answer to a step's references, every one of them.
     SendReferences(String, BTreeMap<String, crate::references::Verdict>),
     /// Copy the references page's address to the user's clipboard.
-    CopyPageAddress,
+    /// The team's page, or a step's images to approve on it.
+    CopyPageAddress(Option<String>),
     /// Open the list of every reference to draw in the terminal, a step's
     /// first.
     BrowseImages(Option<String>),
@@ -253,7 +253,7 @@ impl ImagesMenu {
                     item.id
                 ));
             }
-            KeyCode::Char('y') => return Some(Action::CopyPageAddress),
+            KeyCode::Char('y') => return Some(Action::CopyPageAddress(None)),
             KeyCode::Esc | KeyCode::Char('q') => return Some(Action::None),
             _ => {}
         }
@@ -370,6 +370,9 @@ impl ReferencesPicker {
             KeyCode::Char('s') => {
                 self.note = Some("approve or reject every reference first".to_string());
             }
+            KeyCode::Char('y') => {
+                return Some(Action::CopyPageAddress(Some(self.row.step.clone())));
+            }
             KeyCode::Esc | KeyCode::Char('q') => return Some(Action::None),
             _ => {}
         }
@@ -377,12 +380,15 @@ impl ReferencesPicker {
     }
 
     fn content(&self) -> String {
+        let made_by = if self.row.agent == crate::state::LEADER {
+            "The team"
+        } else {
+            self.row.agent.as_str()
+        };
         let mut text = format!(
-            "{} shows {} directions for {} (round {}).\nj/k: move · a: approve · r: reject · v: view image · s: send · Esc: cancel\nComments: on the page, or `devagentics references answer`.",
-            self.row.agent,
+            "{made_by} made {} images for {}. Nothing is planned until you approve them.\nEnter: see one · a: approve · r: reject · s: send · y: copy the browser link (to comment on each) · Esc: close",
             self.row.items.len(),
             self.row.step,
-            self.row.round
         );
         if let Some(note) = &self.note {
             text.push_str(&format!("\n{note}"));
@@ -395,7 +401,7 @@ impl ReferencesPicker {
                 Some(crate::references::Verdict::Rejected) => "✕ reject ",
                 None => "·        ",
             };
-            text.push_str(&format!("\n{mark} {verdict} {}: {}", item.id, item.note));
+            text.push_str(&format!("\n{mark} {verdict} ▣ {}: {}", item.id, item.note));
         }
         text
     }
@@ -895,10 +901,10 @@ impl Interaction {
                 self.nav.expanded = !self.nav.expanded;
                 self.nav.detail = false;
             }
-            KeyCode::Char('y')
-                if !self.help && references_row(self.nav.selected.as_deref()).is_some() =>
-            {
-                return Action::CopyPageAddress;
+            KeyCode::Char('y') if !self.help => {
+                if let Some(step) = references_row(self.nav.selected.as_deref()) {
+                    return Action::CopyPageAddress(step);
+                }
             }
             KeyCode::Char('i') if !self.help => {
                 if let Some(step) = references_row(self.nav.selected.as_deref()) {
@@ -1321,13 +1327,16 @@ fn screen_loop(
                         terminal.clear()?;
                         shown
                     }
-                    Action::CopyPageAddress => crate::references_page::url(task)
-                        .and_then(|url| copy_text(&url))
-                        .map(|()| {
-                            local_problem = Some(
-                                "The references page's address is on your clipboard: paste it in your browser."
-                                    .to_string(),
-                            );
+                    Action::CopyPageAddress(step) => task
+                        .config()
+                        .map(|config| match &step {
+                            Some(step) => crate::web::review_url(&config.id, step),
+                            None => crate::web::team_url(&config.id),
+                        })
+                        .and_then(|url| copy_text(&url).map(|()| url))
+                        .map(|url| {
+                            local_problem =
+                                Some(format!("Copied {url}: paste it in your browser."));
                         }),
                     Action::BrowseImages(step) => task.state().and_then(|state| {
                         let items = crate::references::gallery(task, &state, step.as_deref());
@@ -2270,7 +2279,10 @@ mod tests {
         assert_eq!(menu.key(KeyCode::Enter), None);
         assert!(menu.content().contains("▸ G9/1/r2"), "{}", menu.content());
         assert!(menu.content().contains("open it on the page"));
-        assert_eq!(menu.key(KeyCode::Char('y')), Some(Action::CopyPageAddress));
+        assert_eq!(
+            menu.key(KeyCode::Char('y')),
+            Some(Action::CopyPageAddress(None))
+        );
         assert_eq!(menu.key(KeyCode::Esc), Some(Action::None));
     }
 
@@ -2315,12 +2327,12 @@ mod tests {
         );
         assert_eq!(menu.key(KeyCode::Char('r')), None);
         assert!(
-            menu.content().contains("✓ approve r1: dense"),
+            menu.content().contains("✓ approve ▣ r1: dense"),
             "{}",
             menu.content()
         );
         assert!(
-            menu.content().contains("✕ reject  r2: cards"),
+            menu.content().contains("✕ reject  ▣ r2: cards"),
             "{}",
             menu.content()
         );

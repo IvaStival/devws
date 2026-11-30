@@ -18,6 +18,7 @@ mod failures;
 mod graph;
 mod history;
 mod home;
+mod http;
 mod idle;
 mod images;
 mod integration;
@@ -40,7 +41,6 @@ mod prs;
 mod questions;
 mod recovery;
 mod references;
-mod references_page;
 mod reviews;
 mod roles;
 mod runner;
@@ -54,6 +54,8 @@ mod team;
 mod telemetry;
 mod terminal_image;
 mod watch;
+mod web;
+mod web_team;
 mod worker;
 mod worker_tools;
 mod workflow;
@@ -226,6 +228,10 @@ enum Command {
         #[arg(long, value_enum, default_value_t = board_view::View::Overview)]
         view: board_view::View,
     },
+    /// The devws page (http://127.0.0.1:13100): every team, its images to
+    /// approve and its reference images; one for the machine, which a board
+    /// starts when it does not run
+    Web,
     /// The dispatcher and the log of a task, as plain lines
     Watch {
         task: String,
@@ -1293,9 +1299,10 @@ fn run() -> Result<()> {
             }
         }
         Command::References { action } => references_command(&home, action)?,
+        Command::Web => web::run(&home)?,
         Command::Watch { task, once } => {
             let task = open(&task)?;
-            if !once && let Err(error) = references_page::serve_in_background(&task) {
+            if !once && let Err(error) = web::start_in_background(&home) {
                 eprintln!("devagentics: {error:#}");
             }
             let mut dispatcher = watch::Dispatcher::new(&task, &devws, &home, watch::STALL_GRACE);
@@ -1312,7 +1319,7 @@ fn run() -> Result<()> {
 fn references_command(home: &Home, action: ReferencesAction) -> Result<()> {
     match action {
         ReferencesAction::Url { task } => {
-            println!("{}", references_page::url(&Task::open(home, &task)?)?)
+            println!("{}", web::team_url(&Task::open(home, &task)?.config()?.id))
         }
         ReferencesAction::List { task } => {
             let task = Task::open(home, &task)?;
@@ -1332,7 +1339,7 @@ fn references_command(home: &Home, action: ReferencesAction) -> Result<()> {
             for item in &state.user_references {
                 println!("yours {}: {}", item.id, item.note);
             }
-            println!("{}", references_page::url(&task)?);
+            println!("{}", web::team_url(&task.config()?.id));
         }
         ReferencesAction::Give { task, image, note } => {
             let id = references::give(&Task::open(home, &task)?, &image, &note)?;
@@ -1353,7 +1360,7 @@ fn references_command(home: &Home, action: ReferencesAction) -> Result<()> {
             println!(
                 "{} images of {step} (round {round}) wait for your answer: {}",
                 images.len(),
-                references_page::url(&task)?
+                web::review_url(&task.config()?.id, &step)
             );
         }
         ReferencesAction::View { task, id } => {

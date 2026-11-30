@@ -1336,7 +1336,7 @@ mod tests {
             max_attempts: 3,
             max_seats: crate::task::DEFAULT_MAX_SEATS,
             idle_close_minutes: crate::task::DEFAULT_IDLE_CLOSE_MINUTES,
-            references_port: crate::task::DEFAULT_REFERENCES_PORT,
+            references_port: None,
             check_profiles: Default::default(),
             lanes: Vec::new(),
             routing: Default::default(),

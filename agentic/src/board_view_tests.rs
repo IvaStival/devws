@@ -1876,15 +1876,28 @@ fn references_waiting_for_you_say_where_to_see_them() {
             },
         ],
     }];
-    board.references_page = Some("http://127.0.0.1:13100/r/k/".into());
+    board.references_page = Some("http://127.0.0.1:13100/team/t/".into());
     let rows = entries(&board, View::Overview, false, &[], None);
     let row = rows
         .iter()
         .find(|entry| entry.id == "references:G9")
         .unwrap();
-    assert_eq!(row.label, "◆ references G9 · designer-10 · 2 to review");
+    assert_eq!(row.label, "▣ 2 IMAGES TO APPROVE · G9  ▸ Enter: see them");
+    assert_eq!(
+        row.parts[1],
+        ("2 IMAGES TO APPROVE · G9".chars().count(), Tone::Link),
+        "it looks like something to open"
+    );
     assert!(
-        row.detail.contains("http://127.0.0.1:13100/r/k/"),
+        row.detail.starts_with(
+            "designer-10 made 2 images for G9. Nothing is planned until you approve them."
+        ),
+        "{}",
+        row.detail
+    );
+    assert!(
+        row.detail
+            .contains("http://127.0.0.1:13100/team/t/review/G9"),
         "{}",
         row.detail
     );
@@ -1906,13 +1919,13 @@ fn references_waiting_for_you_say_where_to_see_them() {
         .iter()
         .position(|entry| entry.id == "references:G9")
         .unwrap();
-    assert!(heading < at, "it is under NEEDS YOU");
+    assert_eq!(at, heading + 1, "first under NEEDS YOU");
 }
 
 #[test]
 fn the_overview_always_says_where_to_give_images() {
     let mut board = board();
-    board.references_page = Some("http://127.0.0.1:13100/r/abc/".into());
+    board.references_page = Some("http://127.0.0.1:13100/team/t/".into());
     board.given_references = 2;
     let rows = entries(&board, View::Overview, false, &[], None);
     let row = rows
@@ -1921,15 +1934,11 @@ fn the_overview_always_says_where_to_give_images() {
         .unwrap();
     assert_eq!(
         row.label,
-        "◆ http://127.0.0.1:13100 · 2 images of yours · y: copy address · i: images"
+        "◆ http://127.0.0.1:13100/team/t/ · 2 images of yours · y: copy link · i: images"
     );
+    assert_eq!(row.parts[1].1, Tone::Link);
     assert!(
-        row.detail.contains("http://127.0.0.1:13100/r/abc/"),
-        "{}",
-        row.detail
-    );
-    assert!(
-        row.detail.contains("Drop or paste images"),
+        row.detail.contains("drop or paste examples"),
         "{}",
         row.detail
     );

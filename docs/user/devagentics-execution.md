@@ -417,58 +417,53 @@ accepts that address. When you work on that machine over SSH, forward the same
 ports from your computer (`ssh -N -L 13000:127.0.0.1:13000 <host>`, one `-L`
 per port) so the addresses the application gives out work there too.
 
-### Design references: you approve the look before a designer plans
+### The devws page: approve the images before a designer plans
 
-A role with `references = true` (the sample `designer`) shows you design
-directions before it plans the interface, and devAgentics refuses its plan
-until you approve one:
-- give the designers images of your own on the references page: the board's
-  overview always shows it under DESIGN REFERENCES (Enter gives its address).
-  Drop images on it, paste a screenshot (Ctrl+V), or choose files, with a note
-  on what to take from them; remove one you gave by mistake. Every designer
-  reads them, and the leader is told and can look at each one
-  (`design_references`). Without a browser:
-  `devagentics references give <task> <image> --note "what to take from it"`;
-- the designer shows 2–3 directions (static HTML mockups or images) with a
-  note each. The board's NEEDS YOU shows `references G9 · designer-10 · 3 to
-  review`, with the page's address;
-- on the page you see each one at full size (a mockup runs in a locked frame:
-  no scripts, no network), approve or reject each, and comment. On the board,
-  Enter on the line opens a menu: `a`/`r` per reference, `v` draws an image
-  with chafa (rough: to recognise it, not to judge it), `s` sends;
-- with each one you may attach an image of yours showing what you mean:
-  drop it on that card, paste it while writing its comment, or choose it.
-  The designer and the leader get it with your comment;
-- on the board, `y` on a references line copies the page's address to your
-  clipboard (over SSH too, through tmux), and `i` lists every image (the
-  designers', yours, the ones you attached) and draws the one you pick;
-- one approved: the designer plans from it, and its plan gets a References
-  section with your answers, which the floor and the reviewers read. None
-  approved: it shows a new round built from your comments.
+Every step a designer plans starts with 2–3 images (static mockups or
+pictures), and devAgentics refuses its plan until you approve one. You hear
+of them twice:
+- the leader says it first, in one fixed sentence: *"designer-12 made 6
+  images for TEAM-ORG-DESIGN. Nothing is planned until you approve them:
+  http://127.0.0.1:13100/team/<task>/review/TEAM-ORG-DESIGN"*;
+- the board shows `▣ 6 IMAGES TO APPROVE · TEAM-ORG-DESIGN  ▸ Enter: see them`
+  first under NEEDS YOU. Lines you can open are underlined.
+
+**In the browser** (the devws page, http://127.0.0.1:13100): the review link
+opens a carousel, one image filling the window. ← → (or the dots) move
+between them, a click zooms an image to its real size, and under each one
+you approve or reject it and may comment, or attach an image of yours
+(drop, paste or choose). After the last image a summary lists your answers,
+with a note on the whole round, and **Send to the leader** sends it all.
+Approve one or more and the designer plans from those; reject all and it
+makes new ones from your comments.
+
+**In the terminal**: Enter on the board line opens the images; Enter shows
+one in a dialog over the panels (at full resolution in Ghostty, kitty and
+WezTerm), `a`/`r` approve or reject, `s` sends, `y` copies the browser link.
+`i` on the DEVWS PAGE line lists every image.
+
+**The team page** (`/team/<task>/`) shows, from the top: the images waiting
+for you, the team (each agent's group, role, program and model, state and
+step), your reference images and the history of your answers (step, date,
+round, what you approved; a click shows the images). It updates every few
+seconds, never while you type. Give the team examples of what you like
+there: drop, paste or choose images, with an optional note on each. The
+leader is told of each one, and every designer reads them.
 
 The agents see images themselves: the leader with `design_references view`
-and with `read_file` on a committed PNG, JPEG or WebP (it comes back as the
-image), a worker with its `image_view` action (a /scratch file, a reference
-id, or a committed image). An agent started before an update keeps its old
-tools: `devagentics leader restart <task>` starts the leader again with its
+and `read_file` on a committed PNG, JPEG or WebP, a worker with its
+`image_view` action. An agent started before an update keeps its old tools:
+`devagentics leader restart <task>` starts the leader again with its
 handoff.
 
-Any image the team wants you to judge goes on the same page, not only a
-designer's: any worker can show what it made (`references_add`, then
-`references_submit`), and the leader can show images already made
-(`design_references` with `show`). You comment on each one and approve or
-reject it, and the leader hears your answer. To put files there yourself:
-`devagentics references show <task> <step> 01.png="live view" 02.png="history"`
-(files inside the task's folder). To see one in the terminal, over SSH too:
-`devagentics references view <task> ORG/1/r2` draws it with chafa (ids from
-`devagentics references list <task>`).
-
-The page listens on `127.0.0.1:13100` (`references_port` in task.toml) while
-the team's dispatcher runs. Every account on the machine can reach 127.0.0.1,
-so its address carries a random key: without it everything is 404. Over SSH,
-forward the port (`ssh -N -L 13100:127.0.0.1:13100 <host>`). Without the
-page, answer with `devagentics references answer <task> <step> --approve r2
---reject r1,r3 --comment-on r2="less shadow"`.
+The devws page is one for the machine (`devagentics web`); a board starts it
+when it does not run, and it keeps running when the board closes. It listens
+on 127.0.0.1 only and has no key: it answers only connections your own user
+opened (Linux tells who owns each in `/proc/net/tcp`), so another account on
+the machine gets "this page belongs to another user". Over SSH, forward the
+port: `ssh -N -L 13100:127.0.0.1:13100 <host>`. Another port:
+`DEVAGENTICS_WEB_PORT`. Without a browser: `devagentics references list`,
+`give`, `show`, `view` and `answer` do the same in the terminal.
 
 ### Plan the whole application with the planner
 

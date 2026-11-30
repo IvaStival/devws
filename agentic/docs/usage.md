@@ -336,7 +336,8 @@ waiting for you takes it as your answer.
 | `devagentics role choices <role> model\|effort\|approvals [--repo <path>]` | The values the role's program takes for a setting |
 | `devagentics plan write` | Store a plan from standard input (a senior runs it): the overall plan until you approve one, then the execution plan of the step it was ordered |
 | `devagentics plan show <step>` | Print a step's execution plan (a hammer runs it) |
-| `devagentics references url\|list <task>` | The design references page's address (with its key); what waits for you and what you answered |
+| `devagentics web` | The devws page on http://127.0.0.1:13100 (`DEVAGENTICS_WEB_PORT`): every team, its images to approve and its reference images; a board starts it when it does not run |
+| `devagentics references url\|list <task>` | The team's page on the devws page; what waits for you and what you answered |
 | `devagentics references give <task> <image> [--note "…"]` | Give the designers an image of your own |
 | `devagentics references show <task> <step> <file>="note" …` | Put images the team made (files in the task's folder) on the page for you to answer, a note each |
 | `devagentics references view <task> <id>` | Draw one image in this terminal with chafa (`u1`, or `G9/1/r2` from `list`) |
@@ -376,7 +377,7 @@ approvals = "on-request"      # optional: Codex's -a, or Claude's permission mod
                               # Claude runs the leader in auto mode, a role
                               # that writes in acceptEdits, the rest in default
 description = "Writes the tests"   # optional: the board's line for the role
-references = false     # optional: shows the user design references and plans
+references = false     # optional: shows the user images to approve, and plans
                        # only from the ones they approve (a designer)
 +++
 You write the tests for the step you are given…

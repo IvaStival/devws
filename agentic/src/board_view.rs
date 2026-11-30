@@ -113,6 +113,8 @@ pub enum Tone {
     Mark,
     /// Something that is on: an account's switch.
     On,
+    /// Something the user opens: a page, images to look at.
+    Link,
 }
 
 impl Entry {
@@ -1046,19 +1048,18 @@ fn approval_entry(approval: &crate::board::Approval) -> Entry {
 /// A designer's references waiting for you: where to see them, and what
 /// each one is.
 fn references_entry(row: &crate::board::ReferencesRow, page: Option<&str>) -> Entry {
-    let label = format!(
-        "references {} · {} · {} to review",
-        row.step,
-        row.agent,
-        row.items.len()
-    );
+    let label = format!("{} IMAGES TO APPROVE · {}", row.items.len(), row.step);
+    let made_by = if row.agent == crate::state::LEADER {
+        "The team"
+    } else {
+        row.agent.as_str()
+    };
     let mut detail = format!(
-        "{} shows you {} design directions for step {} (round {}). It plans only from the ones you approve.\n\nSee them at full size: {}\n(over SSH: ssh -L <port>:127.0.0.1:<port>)\n\n",
-        row.agent,
+        "{made_by} made {} images for {}. Nothing is planned until you approve them.\n\nEnter: see them here, one by one, and approve or reject each.\nIn the browser, with a comment on each: {}review/{}\n\n",
         row.items.len(),
         row.step,
-        row.round,
-        page.unwrap_or("devagentics references url <task>")
+        page.unwrap_or(""),
+        row.step,
     );
     for item in &row.items {
         let what = if item.is_image {
@@ -1068,14 +1069,18 @@ fn references_entry(row: &crate::board::ReferencesRow, page: Option<&str>) -> En
         };
         detail.push_str(&format!("- {} ({what}): {}\n", item.id, item.note));
     }
-    detail.push_str("\nAnswer on the page, or press Enter on this line to answer here.\ny: copy the page's address · i: see the images in this terminal");
+    detail.push_str("\ny: copy the browser link · i: every image, to look at");
     Entry::text(
         format!("references:{}", row.step),
         String::new(),
         detail,
         true,
     )
-    .toned(vec![("◆ ".into(), Tone::Mark), (label, Tone::Plain)])
+    .toned(vec![
+        ("▣ ".into(), Tone::Mark),
+        (label, Tone::Link),
+        ("  ▸ Enter: see them".into(), Tone::Muted),
+    ])
 }
 
 /// The Overview: only what needs looking at, as sections the selection moves
@@ -1091,6 +1096,13 @@ fn overview(board: &Board, problem: Option<&str>) -> Vec<Entry> {
             true,
         ));
     }
+    // Images to approve come first: nothing is planned until they are answered.
+    needs_you.extend(
+        board
+            .references
+            .iter()
+            .map(|row| references_entry(row, board.references_page.as_deref())),
+    );
     if let Some(question) = &board.leader_question {
         let label = format!("leader asks: {question}");
         needs_you.push(
@@ -1116,12 +1128,6 @@ fn overview(board: &Board, problem: Option<&str>) -> Vec<Entry> {
     if let Some(approval) = &board.approval {
         needs_you.push(approval_entry(approval));
     }
-    needs_you.extend(
-        board
-            .references
-            .iter()
-            .map(|row| references_entry(row, board.references_page.as_deref())),
-    );
     needs_you.extend(board.permissions.iter().map(permission_entry));
     let agents = board
         .roles
@@ -1142,23 +1148,25 @@ fn overview(board: &Board, problem: Option<&str>) -> Vec<Entry> {
     }
     entries.extend(building_entries(board));
     if let Some(page) = &board.references_page {
-        entries.push(Entry::section("DESIGN REFERENCES", None));
+        entries.push(Entry::section("DEVWS PAGE", None));
         let images = match board.given_references {
             0 => "no images of yours yet".to_string(),
             1 => "1 image of yours".to_string(),
             count => format!("{count} images of yours"),
         };
-        entries.push(Entry::text(
-            "references-page".into(),
-            // The address is long (its key): the line names the port, the
-            // detail gives the whole address to copy.
-            format!(
-                "◆ {} · {images} · y: copy address · i: images",
-                page.split("/r/").next().unwrap_or(page)
-            ),
-            format!("The design references page: {page}\n\nDrop or paste images there for the designers (and the leader) to build from; the designers' directions wait for your answer there too. It listens on this machine only (127.0.0.1); over SSH, forward its port: ssh -N -L <port>:127.0.0.1:<port> <host>. Its address carries a key: don't share it.\n\nWithout a browser: devagentics references give <task> <image> --note \"…\""),
-            false,
-        ));
+        entries.push(
+            Entry::text(
+                "references-page".into(),
+                String::new(),
+                format!("This team's page: {page}\n\nThe team and what each agent does, the images waiting for your approval, and your own reference images: drop or paste examples of what you like there, with a note on each, for the leader and the designers. It answers only your own user on this machine; over SSH, forward its port: ssh -N -L 13100:127.0.0.1:13100 <host>.\n\ny: copy the link · i: every image, to look at here\nWithout a browser: devagentics references give <task> <image> --note \"…\""),
+                false,
+            )
+            .toned(vec![
+                ("◆ ".into(), Tone::Mark),
+                (page.clone(), Tone::Link),
+                (format!(" · {images} · y: copy link · i: images"), Tone::Muted),
+            ]),
+        );
     }
     if let Some(preview) = &board.preview {
         entries.push(Entry::section("PREVIEW", None));
@@ -1529,7 +1537,7 @@ fn text_line(text: impl Into<String>, style: Style, y: u16, width: u16, buffer: 
 fn mark_color(mark: Option<char>) -> Option<Color> {
     match mark? {
         '⠋' => Some(Color::Cyan),
-        '●' | '?' | '×' => Some(Color::Yellow),
+        '●' | '?' | '×' | '▣' => Some(Color::Yellow),
         '✓' => Some(Color::Green),
         '✕' | '⚠' => Some(Color::Red),
         'L' => Some(Color::Magenta),
@@ -1546,6 +1554,7 @@ fn tone_style(tone: Tone, text: &str) -> Style {
             mark_color(text.chars().next()).map_or(Style::new(), |color| Style::new().fg(color))
         }
         Tone::On => BOLD.fg(Color::Green),
+        Tone::Link => BOLD.fg(Color::Cyan).add_modifier(Modifier::UNDERLINED),
     }
 }
 

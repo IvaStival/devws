@@ -1899,6 +1899,7 @@ mod tests {
                     status: crate::references::SetStatus::Waiting,
                     items: Vec::new(),
                     comment: None,
+                    answered_at: None,
                 });
                 Ok(())
             })

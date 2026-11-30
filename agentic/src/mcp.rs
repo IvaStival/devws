@@ -1045,20 +1045,19 @@ impl Server<'_> {
                         Ok((PathBuf::from(file), note.to_string()))
                     })
                     .collect::<Result<Vec<_>>>()?;
-                let round = crate::references::show(self.task, step, &images)?;
-                Ok(format!(
-                    "{} images of {step} (round {round}) wait for the user on the references page. Tell the user to open it from the board's DESIGN REFERENCES line; their answer comes to you.",
-                    images.len()
+                crate::references::show(self.task, step, &images)?;
+                Ok(crate::references::tell_the_user(
+                    &self.task.config()?.id,
+                    "The team",
+                    images.len(),
+                    step,
                 ))
             }
             "design_references" => {
                 let mut listing = crate::references::listing(&self.task.state()?);
                 // The user asks the leader where to give images: it gives the
-                // address, which only this machine's accounts can reach.
-                listing["page"] = match crate::references_page::unavailable(self.task) {
-                    Some(reason) => json!(format!("unavailable: {reason}")),
-                    None => json!(crate::references_page::url(self.task)?),
-                };
+                // team's page, which answers only the user.
+                listing["page"] = json!(crate::web::team_url(&self.task.config()?.id));
                 Ok(serde_json::to_string_pretty(&listing)?)
             }
             "graph" => {
@@ -2452,7 +2451,7 @@ mod tests {
         assert!(!failed, "{listing}");
         assert!(listing.contains("\"u1\""), "{listing}");
         assert!(
-            listing.contains("\"page\": \"http://127.0.0.1:13100/r/"),
+            listing.contains("\"page\": \"http://127.0.0.1:13100/team/"),
             "the leader can give the user the page's address: {listing}"
         );
         let response = f
