@@ -2379,10 +2379,10 @@ const INPUT_ROWS: u16 = 3;
 /// The dialog's last row: what to press.
 fn hint_line(message: Message, width: usize) -> Line<'static> {
     const PLAIN: [&str; 5] = [
-        "Esc/q close · ↑↓ scroll · PgUp/PgDn page · Home/End",
-        "Esc/q close · ↑↓ scroll · PgUp/PgDn",
-        "Esc/q close · ↑↓ scroll",
-        "Esc/q close",
+        "Esc/q close · y copy · ↑↓ scroll · PgUp/PgDn page · Home/End",
+        "Esc/q close · y copy · ↑↓ scroll · PgUp/PgDn",
+        "Esc/q close · y copy · ↑↓ scroll",
+        "Esc/q close · y copy",
         "Esc/q",
     ];
     let fitting = |hints: &[&str]| {

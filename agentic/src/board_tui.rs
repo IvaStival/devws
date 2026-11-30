@@ -224,6 +224,8 @@ enum Action {
     /// Copy the references page's address to the user's clipboard.
     /// The team's page, or a step's images to approve on it.
     CopyPageAddress(Option<String>),
+    /// The text of the open dialog, to the user's clipboard.
+    CopyText(String),
     /// Open the list of every reference to draw in the terminal, a step's
     /// first.
     BrowseImages(Option<String>),
@@ -807,7 +809,7 @@ struct Interaction {
     map: ScreenMap,
 }
 
-const HELP: &str = "Board navigation\n\nTab / Shift-Tab: next / previous view\nj/k or arrows: select row; scroll details\nPgUp/PgDn: move a page\ng/G or Home/End: first / last\nOn a references line (DESIGN REFERENCES, or one in NEEDS YOU): y copies the page's address to your clipboard (over SSH too); i lists every image, Enter draws one in this terminal\nEnter: full details (JSON laid out, lists one item per line); a NEEDS YOU row you opened turns grey, one you answered shows ✉\nIn the details of a NEEDS YOU row, a step or the leader: Enter, m, a click in its box or a paste starts a message to the leader (Enter sends it, nothing when empty; Esc cancels)\nSpace on an account: turn it on/off for this task (ACCOUNTS) or for a group (SENIOR/FLOOR ACCOUNTS)\nEnter on an account under SENIOR/FLOOR ACCOUNTS (opencode too): choose the model the group runs on it for this task, or type one\nClick: select a row; click it again for details\nClick a view's name: show that view\nClick outside details: close them\nEsc: close details or cancel peek\no: go to selected agent\nv: peek selected agent\n1–9: go to numbered agent\np then 1–9: peek numbered agent\nL: return to leader\nl: toggle Activity\nc: toggle completed steps or inactive role catalog\nr: refresh\nz: zoom\n?: help\nq: close details, or quit board (dispatcher stops)";
+const HELP: &str = "Board navigation\n\nTab / Shift-Tab: next / previous view\nj/k or arrows: select row; scroll details\nPgUp/PgDn: move a page\ng/G or Home/End: first / last\nOn a references line (DESIGN REFERENCES, or one in NEEDS YOU): y copies the page's address to your clipboard (over SSH too); i lists every image, Enter draws one in this terminal\ny in a dialog (details, help): copy all its text to your clipboard\nEnter: full details (JSON laid out, lists one item per line); a NEEDS YOU row you opened turns grey, one you answered shows ✉\nIn the details of a NEEDS YOU row, a step or the leader: Enter, m, a click in its box or a paste starts a message to the leader (Enter sends it, nothing when empty; Esc cancels)\nSpace on an account: turn it on/off for this task (ACCOUNTS) or for a group (SENIOR/FLOOR ACCOUNTS)\nEnter on an account under SENIOR/FLOOR ACCOUNTS (opencode too): choose the model the group runs on it for this task, or type one\nClick: select a row; click it again for details\nClick a view's name: show that view\nClick outside details: close them\nEsc: close details or cancel peek\no: go to selected agent\nv: peek selected agent\n1–9: go to numbered agent\np then 1–9: peek numbered agent\nL: return to leader\nl: toggle Activity\nc: toggle completed steps or inactive role catalog\nr: refresh\nz: zoom\n?: help\nq: close details, or quit board (dispatcher stops)";
 
 impl Interaction {
     /// One event from the terminal: a key, or the wheel, which moves `WHEEL`
@@ -1137,6 +1139,14 @@ impl Interaction {
             KeyCode::Char('c') if matches!(self.nav.view, View::Steps | View::Agents) => {
                 self.nav.expanded = !self.nav.expanded;
                 self.nav.detail = false;
+            }
+            // A dialog's text cannot be selected (the board takes the mouse):
+            // y copies all of it.
+            KeyCode::Char('y') if self.help => return Action::CopyText(HELP.to_string()),
+            KeyCode::Char('y') if self.nav.detail => {
+                if let Some(entry) = selected_entry(&self.nav, entries) {
+                    return Action::CopyText(entry.detail.clone());
+                }
             }
             KeyCode::Char('y') if !self.help => {
                 if let Some(step) = references_row(self.nav.selected.as_deref()) {
@@ -1575,6 +1585,12 @@ fn screen_loop(
                             local_problem =
                                 Some(format!("Copied {url}: paste it in your browser."));
                         }),
+                    Action::CopyText(text) => copy_text(&text).map(|()| {
+                        local_problem = Some(format!(
+                            "Copied the dialog ({} lines): paste it anywhere.",
+                            text.lines().count()
+                        ));
+                    }),
                     Action::BrowseImages(step) => task.state().and_then(|state| {
                         let items = crate::references::gallery(task, &state, step.as_deref());
                         anyhow::ensure!(
@@ -2572,6 +2588,31 @@ mod tests {
             Some(Action::CopyPageAddress(None))
         );
         assert_eq!(menu.key(KeyCode::Esc), Some(Action::None));
+    }
+
+    #[test]
+    fn y_copies_the_open_dialog() {
+        let board = board_view::tests::board();
+        let entries = board_view::entries(&board, View::Overview, false, &[], None);
+        let mut ui = Interaction::new(View::Overview);
+        ui.nav.reconcile(&entries);
+        let leader = entries
+            .iter()
+            .position(|entry| entry.id == "leader")
+            .unwrap();
+        ui.nav.index = leader;
+        ui.nav.selected = Some("leader".into());
+        ui.nav.detail = true;
+        assert_eq!(
+            ui.key(KeyCode::Char('y'), &board, &entries, 10),
+            Action::CopyText(entries[leader].detail.clone())
+        );
+        ui.nav.detail = false;
+        ui.help = true;
+        assert_eq!(
+            ui.key(KeyCode::Char('y'), &board, &entries, 10),
+            Action::CopyText(HELP.to_string())
+        );
     }
 
     #[test]
