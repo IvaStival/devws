@@ -460,9 +460,37 @@ pub fn draw_placeholders(columns: u16, rows: u16, caption: &str) -> Result<()> {
     }
     write!(out, "{}", placeholders((columns, rows)))?;
     out.flush()?;
-    let mut line = String::new();
-    std::io::stdin().read_line(&mut line)?;
-    Ok(())
+    wait_for_close(&mut out)
+}
+
+/// Waits for the key that closes the dialog. The dialog takes the mouse and
+/// the raw keys itself: in a plain line read, the mouse wheel reached the
+/// dialog as typed text ("scroll-down…").
+fn wait_for_close(out: &mut impl Write) -> Result<()> {
+    use ratatui::crossterm::{event, execute, terminal};
+    terminal::enable_raw_mode()?;
+    execute!(out, event::EnableMouseCapture)?;
+    let waited = loop {
+        match event::read() {
+            Ok(read) if closes_dialog(&read) => break Ok(()),
+            Ok(_) => continue,
+            Err(error) => break Err(error),
+        }
+    };
+    execute!(out, event::DisableMouseCapture)?;
+    terminal::disable_raw_mode()?;
+    Ok(waited?)
+}
+
+/// Enter, Esc or q close the dialog; the wheel, clicks and other keys do
+/// nothing.
+fn closes_dialog(read: &ratatui::crossterm::event::Event) -> bool {
+    use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind};
+    matches!(
+        read,
+        Event::Key(key) if key.kind == KeyEventKind::Press
+            && matches!(key.code, KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q'))
+    )
 }
 
 fn quoted(text: &str) -> String {
@@ -482,7 +510,7 @@ pub fn image_popup(program: &Path, name: &str, cells: (u16, u16), caption: &str)
         "-h".into(),
         (usize::from(cells.1) + 2 + above).to_string(),
         "-T".into(),
-        format!(" {name} · Enter: close "),
+        format!(" {name} · Enter/Esc: close "),
         format!(
             "{} image-placeholders {} {} --caption {}",
             quoted(&program.to_string_lossy()),
@@ -588,6 +616,25 @@ fn tmux(arguments: &[&str]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_enter_esc_or_q_close_the_dialog() {
+        use ratatui::crossterm::event::{
+            Event, KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind,
+        };
+        let key = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+        assert!(closes_dialog(&key(KeyCode::Enter)));
+        assert!(closes_dialog(&key(KeyCode::Esc)));
+        assert!(closes_dialog(&key(KeyCode::Char('q'))));
+        assert!(!closes_dialog(&key(KeyCode::Char('s'))));
+        let wheel = Event::Mouse(MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 3,
+            row: 3,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(!closes_dialog(&wheel));
+    }
 
     fn png(width: u32, height: u32) -> Vec<u8> {
         let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
