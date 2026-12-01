@@ -130,6 +130,10 @@ pub struct State {
     pub references: Vec<crate::references::ReferenceSet>,
     /// Images the user gave the designers.
     pub user_references: Vec<crate::references::Reference>,
+    /// Screenshots of finished front-end work, for the user to follow it
+    /// (previews.rs).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub previews: Vec<crate::previews::PreviewSet>,
     /// How many images the user has given in all, removed ones too: a new
     /// one never takes an old one's id.
     pub user_references_given: u32,

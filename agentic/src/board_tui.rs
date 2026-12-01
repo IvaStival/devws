@@ -229,6 +229,12 @@ enum Action {
     /// Open the list of every reference to draw in the terminal, a step's
     /// first.
     BrowseImages(Option<String>),
+    /// Open the menu of a set of previews (`P3`).
+    OpenPreviews(String),
+    /// The user's notes on a set of previews: by image, and a general one.
+    SendPreviewNotes(String, BTreeMap<String, String>, String),
+    /// Copy the browser address of a set of previews.
+    CopyPreviewsAddress(String),
 }
 
 /// Every reference in a list, each drawn in the terminal on Enter: for a
@@ -643,6 +649,206 @@ impl ReferencesPicker {
     }
 }
 
+/// The keys of the previews' menu.
+const PREVIEWS_KEYS: &str =
+    "↑↓ · Enter: open · n: note · N: general note · s: send · y: link · Esc";
+
+/// The menu of a set of previews: each image opens over the panels, takes a
+/// note, and the notes go to the leader together. Nothing to approve.
+#[derive(Debug, PartialEq)]
+struct PreviewsPicker {
+    row: crate::board::PreviewsRow,
+    notes: BTreeMap<String, String>,
+    general: String,
+    index: usize,
+    /// What is being typed: a note on an image (its id), or the general
+    /// note (None).
+    typing: Option<(Option<String>, String)>,
+    note: Option<String>,
+}
+
+impl PreviewsPicker {
+    fn new(row: crate::board::PreviewsRow) -> Self {
+        Self {
+            row,
+            notes: BTreeMap::new(),
+            general: String::new(),
+            index: 0,
+            typing: None,
+            note: None,
+        }
+    }
+
+    /// While a note is typed every key is text, but Enter (keep it) and Esc
+    /// (drop it).
+    fn type_key(&mut self, code: KeyCode) {
+        let Some((target, text)) = self.typing.as_mut() else {
+            return;
+        };
+        match code {
+            KeyCode::Char(character) => text.push(character),
+            KeyCode::Backspace => {
+                text.pop();
+            }
+            KeyCode::Enter => {
+                let text = text.trim().to_string();
+                match target.take() {
+                    Some(id) if text.is_empty() => {
+                        self.notes.remove(&id);
+                    }
+                    Some(id) => {
+                        self.notes.insert(id, text);
+                    }
+                    None => self.general = text,
+                }
+                self.typing = None;
+            }
+            KeyCode::Esc => self.typing = None,
+            _ => {}
+        }
+    }
+
+    fn key(&mut self, code: KeyCode) -> Option<Action> {
+        if self.typing.is_some() {
+            self.type_key(code);
+            return None;
+        }
+        let last = self.row.items.len().saturating_sub(1);
+        let item = self.row.items.get(self.index)?.clone();
+        self.note = None;
+        match code {
+            KeyCode::Char('k') | KeyCode::Up => self.index = self.index.saturating_sub(1),
+            KeyCode::Char('j') | KeyCode::Down => self.index = (self.index + 1).min(last),
+            KeyCode::Char('v') | KeyCode::Enter => {
+                return Some(Action::ViewImage(
+                    item.file,
+                    format!("{}/{} · {}", self.row.id, item.id, item.note),
+                ));
+            }
+            KeyCode::Char('n') => {
+                let text = self.notes.get(&item.id).cloned().unwrap_or_default();
+                self.typing = Some((Some(item.id), text));
+            }
+            KeyCode::Char('N') => self.typing = Some((None, self.general.clone())),
+            KeyCode::Char('s') if self.notes.is_empty() && self.general.is_empty() => {
+                self.note = Some("Write a note first: n on an image, N on all of them.".into());
+            }
+            KeyCode::Char('s') => {
+                return Some(Action::SendPreviewNotes(
+                    self.row.id.clone(),
+                    self.notes.clone(),
+                    self.general.clone(),
+                ));
+            }
+            KeyCode::Char('y') => return Some(Action::CopyPreviewsAddress(self.row.id.clone())),
+            KeyCode::Esc | KeyCode::Char('q') => return Some(Action::None),
+            _ => {}
+        }
+        None
+    }
+
+    /// Its lines, and which one is chosen.
+    fn lines(&self) -> (Vec<Line<'static>>, usize) {
+        let bold = Style::new().add_modifier(Modifier::BOLD);
+        let label = Style::new().fg(Color::DarkGray);
+        let key = Style::new().fg(Color::Cyan);
+        let mut lines = vec![
+            Line::styled(
+                format!(
+                    "{} captured {} of {}.",
+                    self.row.agent,
+                    crate::references::images(self.row.items.len()),
+                    self.row.step
+                ),
+                bold,
+            ),
+            Line::styled(
+                "Nothing waits on you: add notes where something looks wrong.",
+                Style::new().fg(Color::Cyan),
+            ),
+            Line::raw(""),
+        ];
+        let first = lines.len();
+        for (index, item) in self.row.items.iter().enumerate() {
+            let status = if self.notes.contains_key(&item.id) {
+                "✎ note"
+            } else {
+                ""
+            };
+            lines.push(image_row(
+                index == self.index,
+                &item.id,
+                &item.note,
+                Span::styled(status, Style::new().fg(Color::Yellow)),
+            ));
+        }
+        let typed = |target: Option<&str>| {
+            self.typing
+                .as_ref()
+                .filter(|(typing, _)| typing.as_deref() == target)
+                .map(|(_, text)| text.clone())
+        };
+        let field = |name: &'static str, typing: Option<String>, kept: &str, hint: &'static str| {
+            match typing {
+                Some(text) => Line::from(vec![
+                    Span::styled(name, label),
+                    Span::styled(
+                        format!("{text}█"),
+                        Style::new().fg(Color::White).bg(Color::Indexed(238)),
+                    ),
+                    Span::styled("  Enter: keep  Esc: drop", key),
+                ]),
+                None => Line::from(vec![
+                    Span::styled(name, label),
+                    Span::raw(if kept.is_empty() {
+                        "—".to_string()
+                    } else {
+                        kept.to_string()
+                    }),
+                    Span::styled(hint, key),
+                ]),
+            }
+        };
+        if let Some(item) = self.row.items.get(self.index) {
+            lines.push(Line::raw(""));
+            lines.push(Line::from(vec![
+                Span::styled(format!("{} ", item.id), key.add_modifier(Modifier::BOLD)),
+                Span::styled(board_view::short_note(&item.note, 70), bold),
+            ]));
+            lines.push(field(
+                "  Your note  ",
+                typed(Some(&item.id)),
+                self.notes.get(&item.id).map(String::as_str).unwrap_or(""),
+                "     n: write",
+            ));
+        }
+        lines.push(Line::raw(""));
+        lines.push(field(
+            "Note on all of them  ",
+            typed(None),
+            &self.general,
+            "     N: write",
+        ));
+        lines.push(if self.notes.is_empty() && self.general.is_empty() {
+            Line::styled("No notes yet.", label)
+        } else {
+            Line::styled(
+                "s sends your notes to the leader, together.",
+                Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
+            )
+        });
+        if let Some(note) = &self.note {
+            lines.push(Line::styled(note.clone(), Style::new().fg(Color::Yellow)));
+        }
+        (lines, first + self.index)
+    }
+
+    #[cfg(test)]
+    fn content(&self) -> String {
+        plain_text(&self.lines().0)
+    }
+}
+
 /// The list a group's model on an account is picked from, under its row: the
 /// default, the models known for the account's program (for opencode, what
 /// `opencode models` lists), then one typed by hand.
@@ -803,6 +1009,8 @@ struct Interaction {
     picker: Option<ModelPicker>,
     /// The open references menu, over everything else.
     references: Option<ReferencesPicker>,
+    /// The open menu of a set of previews.
+    previews: Option<PreviewsPicker>,
     /// The open list of images to draw in the terminal.
     images: Option<ImagesMenu>,
     /// What the last drawn screen had where, for clicks.
@@ -990,6 +1198,17 @@ impl Interaction {
             .iter()
             .find(|(_, index)| *index == self.nav.index)
             .map(|(row, _)| *row);
+        if let Some(menu) = &self.previews {
+            let (lines, focus) = menu.lines();
+            map.dialog = Some(board_view::draw_menu(
+                &mut screen,
+                &format!("Previews {} · {}", menu.row.id, menu.row.step),
+                lines,
+                focus,
+                PREVIEWS_KEYS,
+                anchor,
+            ));
+        }
         if let Some(menu) = &self.references {
             let (lines, focus) = menu.lines();
             map.dialog = Some(board_view::draw_menu(
@@ -1051,6 +1270,7 @@ impl Interaction {
             help: false,
             picker: None,
             references: None,
+            previews: None,
             images: None,
             map: ScreenMap::default(),
         }
@@ -1064,6 +1284,18 @@ impl Interaction {
         page: u16,
     ) -> Action {
         self.nav.sent = false;
+        if let Some(menu) = self.previews.as_mut() {
+            let Some(action) = menu.key(code) else {
+                return Action::None;
+            };
+            if !matches!(
+                action,
+                Action::ViewImage(..) | Action::CopyPreviewsAddress(_)
+            ) {
+                self.previews = None;
+            }
+            return action;
+        }
         if let Some(menu) = self.references.as_mut() {
             let Some(action) = menu.key(code) else {
                 return Action::None;
@@ -1165,6 +1397,18 @@ impl Interaction {
                     self.nav.detail = false;
                     return Action::BrowseImages(step);
                 }
+            }
+            KeyCode::Enter
+                if !self.help
+                    && self
+                        .nav
+                        .selected
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with("previews:")) =>
+            {
+                let set = self.nav.selected.as_deref().unwrap()["previews:".len()..].to_string();
+                self.nav.detail = false;
+                return Action::OpenPreviews(set);
             }
             KeyCode::Enter
                 if !self.help
@@ -1621,6 +1865,32 @@ fn screen_loop(
                         });
                         Ok(())
                     }),
+                    Action::OpenPreviews(set) => {
+                        match board.previews.iter().find(|row| row.id == set) {
+                            Some(row) => {
+                                ui.previews = Some(PreviewsPicker::new(row.clone()));
+                                Ok(())
+                            }
+                            None => Err(anyhow::anyhow!("previews {set} are no longer listed")),
+                        }
+                    }
+                    Action::SendPreviewNotes(set, notes, general) => {
+                        crate::previews::send_notes(task, &set, &general, &notes).map(|()| {
+                            local_problem =
+                                Some(format!("Your notes on {set} went to the leader."));
+                            entries_dirty = true;
+                            loader.refresh();
+                            refreshed = Instant::now() - REFRESH;
+                        })
+                    }
+                    Action::CopyPreviewsAddress(set) => task
+                        .config()
+                        .map(|config| crate::web::previews_url(&config.id, &set))
+                        .and_then(|url| copy_text(&url).map(|()| url))
+                        .map(|url| {
+                            local_problem =
+                                Some(format!("Copied {url}: paste it in your browser."));
+                        }),
                     Action::SendReferences(step, answers, round_note) => {
                         let answers = answers
                             .into_iter()
@@ -2640,6 +2910,95 @@ mod tests {
         assert_eq!(
             ui.key(KeyCode::Char('y'), &board, &entries, 10),
             Action::CopyText(HELP.to_string())
+        );
+    }
+
+    fn previews_row() -> crate::board::PreviewsRow {
+        crate::board::PreviewsRow {
+            id: "P3".into(),
+            step: "FR-SHOTS".into(),
+            agent: "hammer-1".into(),
+            captured_at: crate::log::now(),
+            summary: "the live pages".into(),
+            notes_sent: 0,
+            items: ["/live · 1440×900", "/history · 1280×720"]
+                .iter()
+                .enumerate()
+                .map(|(index, caption)| crate::board::ReferenceItem {
+                    id: format!("p{}", index + 1),
+                    note: caption.to_string(),
+                    file: format!("/x/p{}.png", index + 1).into(),
+                    is_image: true,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_previews_line_opens_a_menu_of_notes_with_nothing_to_approve() {
+        let mut board = board_view::tests::board();
+        board.previews = vec![previews_row()];
+        let entries = board_view::entries(&board, View::Overview, false, &[], None);
+        let line = entries
+            .iter()
+            .find(|entry| entry.id == "previews:P3")
+            .expect("a PREVIEWS line");
+        assert!(
+            line.label.contains("P3 · FR-SHOTS · 2 images"),
+            "{}",
+            line.label
+        );
+        assert!(!line.attention, "nothing waits on the user");
+        let mut ui = Interaction::new(View::Overview);
+        ui.nav.reconcile(&entries);
+        ui.nav.index = entries
+            .iter()
+            .position(|entry| entry.id == "previews:P3")
+            .unwrap();
+        ui.nav.selected = Some("previews:P3".into());
+        assert_eq!(
+            ui.key(KeyCode::Enter, &board, &entries, 10),
+            Action::OpenPreviews("P3".into())
+        );
+
+        let mut menu = PreviewsPicker::new(previews_row());
+        let content = menu.content();
+        assert!(content.contains("Nothing waits on you"), "{content}");
+        assert!(!content.contains("approve"), "{content}");
+        assert_eq!(
+            menu.key(KeyCode::Char('s')),
+            None,
+            "nothing to send before a note"
+        );
+        assert!(menu.content().contains("Write a note first"));
+        assert_eq!(
+            menu.key(KeyCode::Enter),
+            Some(Action::ViewImage(
+                "/x/p1.png".into(),
+                "P3/p1 · /live · 1440×900".into()
+            ))
+        );
+        menu.key(KeyCode::Down);
+        menu.key(KeyCode::Char('n'));
+        for character in "empty table".chars() {
+            menu.key(KeyCode::Char(character));
+        }
+        menu.key(KeyCode::Enter);
+        menu.key(KeyCode::Char('N'));
+        menu.key(KeyCode::Char('x'));
+        menu.key(KeyCode::Enter);
+        assert!(menu.content().contains("✎ note"));
+        assert_eq!(
+            menu.key(KeyCode::Char('y')),
+            Some(Action::CopyPreviewsAddress("P3".into()))
+        );
+        assert_eq!(
+            menu.key(KeyCode::Char('s')),
+            Some(Action::SendPreviewNotes(
+                "P3".into(),
+                BTreeMap::from([("p2".to_string(), "empty table".to_string())]),
+                "x".into()
+            ))
         );
     }
 

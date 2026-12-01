@@ -906,6 +906,13 @@ mod tests {
                 .unwrap()
                 .contains("For reviewed tasks")
         );
+        let previews = call(&task, "guide", &json!({"topic": "previews"})).unwrap();
+        assert!(
+            previews["text"]
+                .as_str()
+                .unwrap()
+                .contains("previews_publish")
+        );
         let unknown = call(&task, "guide", &json!({"topic": "spikes"})).unwrap_err();
         assert!(unknown.to_string().contains("accounts"), "{unknown}");
     }

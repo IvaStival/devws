@@ -609,7 +609,10 @@ mod tests {
 
     #[test]
     fn every_part_of_the_leader_can_be_read_alone() {
-        assert_eq!(parts(LEADER), ["reviewed", "legacy", "accounts"]);
+        assert_eq!(
+            parts(LEADER),
+            ["reviewed", "legacy", "accounts", "previews"]
+        );
         for name in parts(LEADER) {
             let text = part(LEADER, name).unwrap();
             assert!(text.len() > 500 && !text.contains("<!-- "), "{name}");

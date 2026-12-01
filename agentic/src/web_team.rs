@@ -252,9 +252,19 @@ pub fn respond(
         return Response::not_found();
     };
     let base = format!("/team/{id}/");
+    if let Some(response) = crate::web_previews::respond(task, &base, rest, request) {
+        return response;
+    }
     let result = match (request.method.as_str(), rest) {
-        ("GET", [""]) => team_page(home, devws, task, query(request, "sent").as_deref(), None)
-            .map(|page| Response::page(200, page)),
+        ("GET", [""]) => team_page(
+            home,
+            devws,
+            task,
+            query(request, "sent").as_deref(),
+            query(request, "noted").as_deref(),
+            None,
+        )
+        .map(|page| Response::page(200, page)),
         ("GET", ["state.json"]) => stamp(home, devws, task)
             .map(|stamp| Response::json(&serde_json::json!({ "stamp": stamp }))),
         ("GET", ["review", step]) => {
@@ -289,7 +299,7 @@ pub fn respond(
         _ => return Response::not_found(),
     };
     result.unwrap_or_else(|error| {
-        let page = team_page(home, devws, task, None, Some(&format!("{error:#}")))
+        let page = team_page(home, devws, task, None, None, Some(&format!("{error:#}")))
             .unwrap_or_else(|_| escape(&format!("{error:#}")));
         Response::page(400, page)
     })
@@ -318,8 +328,14 @@ fn stamp(home: &Home, devws: &dyn Devws, task: &Task) -> Result<String> {
         .iter()
         .map(|item| item.id.as_str())
         .collect();
+    let previews: Vec<String> = state
+        .previews
+        .iter()
+        .map(|set| format!("{}:{}", set.id, set.notes.len()))
+        .collect();
     use sha2::Digest;
-    let digest = sha2::Sha256::digest(format!("{members:?}{rounds:?}{given:?}").as_bytes());
+    let digest =
+        sha2::Sha256::digest(format!("{members:?}{rounds:?}{given:?}{previews:?}").as_bytes());
     Ok(digest
         .iter()
         .take(8)
@@ -531,7 +547,7 @@ fn waiting_card(base: &str, set: &ReferenceSet) -> String {
     )
 }
 
-fn section(title: &str, count: Option<usize>, aside: &str, body: &str) -> String {
+pub(crate) fn section(title: &str, count: Option<usize>, aside: &str, body: &str) -> String {
     let count = count
         .map(|count| format!("<span class=\"count\">{count}</span>"))
         .unwrap_or_default();
@@ -550,6 +566,7 @@ fn team_page(
     devws: &dyn Devws,
     task: &Task,
     sent: Option<&str>,
+    noted: Option<&str>,
     error: Option<&str>,
 ) -> Result<String> {
     let id = task.config()?.id;
@@ -568,6 +585,12 @@ fn team_page(
             escape(step)
         ));
     }
+    if let Some(set) = noted {
+        body.push_str(&format!(
+            "<div class=\"banner good\">Your notes on {} went to the leader.</div>",
+            escape(set)
+        ));
+    }
     if let Some(error) = error {
         body.push_str(&format!(
             "<div class=\"banner bad\">{}</div>",
@@ -579,6 +602,7 @@ fn team_page(
         let cards: String = waiting.iter().map(|set| waiting_card(&base, set)).collect();
         body.push_str(&section("Images to approve", None, "", &cards));
     }
+    body.push_str(&crate::web_previews::section(&base, &state));
     let mut rows = String::new();
     for member in &members {
         let program = match &member.model {

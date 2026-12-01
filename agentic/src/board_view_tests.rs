@@ -22,6 +22,7 @@ pub(crate) fn board() -> Board {
         references: Vec::new(),
         references_page: None,
         given_references: 0,
+        previews: Vec::new(),
         details: Default::default(),
         phase: "Approved".into(),
         summary: "Plan approved. 1 working.".into(),

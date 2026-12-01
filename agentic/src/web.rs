@@ -36,6 +36,11 @@ pub fn review_url(task_id: &str, step: &str) -> String {
     format!("{}review/{step}", team_url(task_id))
 }
 
+/// A set of previews, one image at a time.
+pub fn previews_url(task_id: &str, set: &str) -> String {
+    format!("{}previews/{set}", team_url(task_id))
+}
+
 /// `devagentics web`: serves until stopped. One per machine: a second one
 /// finds the port taken and says so.
 pub fn run(home: &Home) -> Result<()> {
@@ -163,6 +168,7 @@ pub fn respond(home: &Home, devws: &dyn crate::devws::Devws, request: &Request) 
         },
         ("GET", ["team.js"]) => Response::script(crate::web_team::TEAM_SCRIPT),
         ("GET", ["review.js"]) => Response::script(crate::web_team::REVIEW_SCRIPT),
+        ("GET", ["previews.js"]) => Response::script(crate::web_previews::PREVIEWS_SCRIPT),
         (_, ["team", id]) => Response::back_to(format!("/team/{id}/")),
         (_, ["team", id, rest @ ..]) => match team(home, id) {
             Ok(task) => crate::web_team::respond(home, devws, &task, rest, request),

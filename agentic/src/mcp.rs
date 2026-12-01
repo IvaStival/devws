@@ -216,6 +216,12 @@ fn tools() -> Vec<Value> {
             &["step"],
         ),
         tool(
+            "previews",
+            "Screenshots of finished front-end work that the team published for the user to follow (a worker's previews_publish); nothing waits on them. Without input, the sets: step, who captured them, each image's id and caption, how many times the user sent notes, and the page address. With view (P3/p4) you see one image. When and how to have pages captured: application_workflow action=guide topic=previews.",
+            json!({ "view": text("A preview image's id (P3/p4) to look at; without it, the sets") }),
+            &[],
+        ),
+        tool(
             "design_references",
             "The design references: the images the user gave the designers, and each round shown to the user with their answers. With view (u1, or G9/1/r2 from the listing) you see one: an image as itself, an HTML mockup or SVG as its source. With show you put images the team made (mockups in a lane, a worker's scratch) on the references page, each with a note on what to look at; the user sees them there, comments on each and approves or rejects it, and you are told the answer. Only the user answers a round; you never do. With withdraw you take back a round that no longer matters (old images, a replaced step, a design that moved on), with why: it leaves the user's NEEDS YOU; never ask the user to reject images just to clear them. The listing's page is the address where the user gives and answers images: give it to the user when they ask.",
             json!({
@@ -423,6 +429,7 @@ fn effect(name: &str) -> Option<Effect> {
         | "graph"
         | "read_plan"
         | "design_references"
+        | "previews"
         | "answer_question"
         | "accept_step"
         | "reject_step"
@@ -617,6 +624,15 @@ impl Server<'_> {
                         }
                     },
                 )
+            }
+            "tools/call"
+                if request["params"]["name"] == "previews"
+                    && request["params"]["arguments"]["view"].is_string() =>
+            {
+                let view = request["params"]["arguments"]["view"]
+                    .as_str()
+                    .unwrap_or("");
+                success(id, preview_content(self.task, view))
             }
             "tools/call"
                 if request["params"]["name"] == "design_references"
@@ -1078,6 +1094,10 @@ impl Server<'_> {
                     step,
                 ))
             }
+            "previews" => Ok(serde_json::to_string_pretty(&crate::previews::listing(
+                &self.task.config()?.id,
+                &self.task.state()?,
+            ))?),
             "design_references" => {
                 let mut listing = crate::references::listing(&self.task.state()?);
                 // The user asks the leader where to give images: it gives the
@@ -1443,6 +1463,24 @@ pub(crate) fn image_content(title: &str, mime: &str, bytes: &[u8]) -> Value {
         ],
         "isError": false,
     })
+}
+
+fn preview_content(task: &Task, view: &str) -> Value {
+    let image = (|| {
+        let (file, caption) = crate::previews::file_of(task, view)?;
+        let bytes = std::fs::read(&file)?;
+        let kind = crate::references::FileKind::of(&bytes)
+            .filter(|kind| kind.is_picture())
+            .context("the preview is not a picture")?;
+        Ok::<_, anyhow::Error>((caption, kind.content_type(), bytes))
+    })();
+    match image {
+        Ok((caption, mime, bytes)) => image_content(&format!("{view}: {caption}"), mime, &bytes),
+        Err(error) => json!({
+            "content": [{ "type": "text", "text": format!("{error:#}") }],
+            "isError": true,
+        }),
+    }
 }
 
 fn reference_content(task: &Task, view: &str) -> Value {
@@ -1846,6 +1884,7 @@ mod tests {
                 "send_order",
                 "graph",
                 "read_plan",
+                "previews",
                 "design_references",
                 "answer_question",
                 "accept_step",
@@ -2559,6 +2598,46 @@ mod tests {
         assert_eq!(content[1]["data"], base64(b"\x89PNG\r\n\x1a\nMan"));
         let (failed, text) = f.call("design_references", json!({ "view": "u7" }));
         assert!(failed, "{text}");
+    }
+
+    #[test]
+    fn the_leader_lists_and_looks_at_previews() {
+        let f = fixture();
+        f.task
+            .transaction(|tx| {
+                tx.state.previews.push(crate::previews::PreviewSet {
+                    id: "P1".into(),
+                    step: "FR".into(),
+                    agent: "hammer-1".into(),
+                    captured_at: 1,
+                    summary: "the live page".into(),
+                    items: vec![crate::previews::PreviewItem {
+                        id: "p1".into(),
+                        file: "p1.png".into(),
+                        kind: crate::references::FileKind::Png,
+                        caption: "/live · 1440×900".into(),
+                    }],
+                    notes: Vec::new(),
+                });
+                Ok(())
+            })
+            .unwrap();
+        let folder = f.task.dir().join("previews/P1");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("p1.png"), b"\x89PNG\r\n\x1a\nMan").unwrap();
+        let (failed, listing) = f.call("previews", json!({}));
+        assert!(!failed, "{listing}");
+        assert!(listing.contains("\"P1/p1\""), "{listing}");
+        assert!(listing.contains("/previews/P1"), "{listing}");
+        let response = f
+            .server()
+            .handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "previews", "arguments": { "view": "P1/p1" } } }))
+            .unwrap();
+        let content = &response["result"]["content"];
+        assert_eq!(content[0]["text"], "P1/p1: /live · 1440×900");
+        assert_eq!(content[1]["type"], "image");
+        let (failed, _) = f.call("previews", json!({ "view": "P1/p9" }));
+        assert!(failed);
     }
 
     #[test]

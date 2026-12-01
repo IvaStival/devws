@@ -176,6 +176,17 @@ form.slides { min-height: 0; display: flex; }
 .summary .missing { color: var(--bad); font-weight: 600; }
 .summary textarea { width: 100%; min-height: 72px; margin: 6px 0 16px; }
 .summary .send { display: flex; align-items: center; gap: 14px; }
+.answer.notes { grid-template-columns: minmax(220px, 1fr) minmax(280px, 1.4fr); }
+.explain.calm { background: #121a26; color: #b9c8ea; border-bottom-color: #22324a; }
+.preview { padding: 18px 20px; }
+.preview + .preview, .older .preview { margin-top: 12px; }
+.preview-head { display: flex; align-items: flex-start; gap: 14px; }
+.preview h3 { margin: 0; font-size: 16px; font-weight: 650; }
+.preview-head p { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.preview .action { margin-left: auto; flex: none; }
+.preview-summary { margin: 10px 0 0; }
+.older { margin-top: 12px; }
+.older summary { cursor: pointer; color: var(--muted); }
 #zoom { position: fixed; inset: 0; z-index: 10; overflow: auto; background: rgba(5,7,10,.94); cursor: zoom-out; }
 #zoom img { display: block; margin: 24px auto; max-width: none; }
 @media (max-width: 760px) {

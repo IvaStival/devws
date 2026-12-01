@@ -470,6 +470,37 @@ port: `ssh -N -L 13100:127.0.0.1:13100 <host>`. Another port:
 `DEVAGENTICS_WEB_PORT`. Without a browser: `devagentics references list`,
 `give`, `show`, `view` and `answer` do the same in the terminal.
 
+### Previews: follow the front-end by looking at it
+
+Previews are screenshots of finished front-end work, for you to follow the
+team and say when something looks wrong. You approve nothing and nothing
+waits on you.
+
+- **When.** The leader decides: after it accepts a step that changes how a
+  page looks, and always when a milestone with front-end work closes. Small
+  changes can wait for one capture. How the leader orders one is its guide
+  topic `previews` (`application_workflow action=guide topic=previews`).
+- **How.** A worker serves the app the way the project already does in its
+  container (offline, generated data, a fixed clock), takes viewport
+  screenshots of the pages and states it was told, and publishes them with
+  `previews_publish`: each image with a caption (page, state, viewport) and
+  a summary that names anything that looks broken. A set (`P1`, `P2`…)
+  holds up to 40 images; nothing is committed to your project for it.
+- **Where you see them.** The leader passes on one sentence with the link.
+  - The team page has a **Previews** section, newest first: each set's step,
+    date, who captured it, a strip of thumbnails and "notes sent" once you
+    sent some. **Open** shows the carousel: one image at a time, ← →, a click
+    zooms, and a note box under each image. The last slide lists your notes,
+    takes a general note, and **Send to the leader** sends them together.
+  - The board's info panel has a **PREVIEWS** section (not NEEDS YOU) with
+    the 3 newest sets. Enter opens a set: Enter shows an image in the dialog,
+    `n` writes a note on it, `N` a general note, `s` sends, `y` copies the
+    browser link.
+- **Your notes** reach the leader together, each with its image and caption.
+  It treats each as a finding, decides the fix and tells you what will
+  change. The leader looks at an image with `previews view=P3/p4`, a worker
+  with `image_view` on `P3/p4`.
+
 ### Plan the whole application with the planner
 
 Have the planner interview you in grilling rounds: currently answerable questions,

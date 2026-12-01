@@ -52,6 +52,47 @@ fn references_rows(task: &Task, state: &crate::state::State) -> Vec<ReferencesRo
         .collect()
 }
 
+/// A set of previews the team published, newest first on the board.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreviewsRow {
+    pub id: String,
+    pub step: String,
+    pub agent: String,
+    pub captured_at: u64,
+    pub summary: String,
+    /// How many times the user sent notes on it.
+    pub notes_sent: usize,
+    /// Each image, its caption as its note.
+    pub items: Vec<ReferenceItem>,
+}
+
+/// How many sets of previews the board lists.
+const PREVIEWS_SHOWN: usize = 3;
+
+fn previews_rows(task: &Task, state: &crate::state::State) -> Vec<PreviewsRow> {
+    crate::previews::recent(state, PREVIEWS_SHOWN)
+        .into_iter()
+        .map(|set| PreviewsRow {
+            id: set.id.clone(),
+            step: set.step.clone(),
+            agent: set.agent.clone(),
+            captured_at: set.captured_at,
+            summary: set.summary.clone(),
+            notes_sent: set.notes.len(),
+            items: set
+                .items
+                .iter()
+                .map(|item| ReferenceItem {
+                    id: item.id.clone(),
+                    note: item.caption.clone(),
+                    file: set.folder(task).join(&item.file),
+                    is_image: true,
+                })
+                .collect(),
+        })
+        .collect()
+}
+
 /// The team's page on the devws page.
 fn references_page(task: &Task) -> Option<String> {
     task.config()
@@ -128,6 +169,8 @@ pub struct Board {
     pub references_page: Option<String>,
     /// How many images you gave the designers.
     pub given_references: usize,
+    /// The newest sets of previews: finished work to look at.
+    pub previews: Vec<PreviewsRow>,
     /// Full context keyed by stable row identity; presentation never truncates this.
     pub details: BTreeMap<String, String>,
     pub accounts: Vec<Account>,
@@ -870,6 +913,7 @@ impl Board {
             references: references_rows(task, &state),
             references_page: references_page(task),
             given_references: state.user_references.len(),
+            previews: previews_rows(task, &state),
             details,
             task: config.id,
             branch: config.branch,

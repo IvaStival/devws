@@ -1222,6 +1222,39 @@ fn references_entry(row: &crate::board::ReferencesRow, page: Option<&str>) -> En
     ])
 }
 
+fn previews_entry(row: &crate::board::PreviewsRow, page: Option<&str>) -> Entry {
+    let mut detail = format!(
+        "{} captured {} of {} ({}). Nothing waits on you: look, and add notes where something looks wrong.\n\n{}\n\nEnter: see them here, one by one, with a note on each.\nIn the browser: {}previews/{}\n\n",
+        row.agent,
+        crate::references::images(row.items.len()),
+        row.step,
+        ago(row.captured_at),
+        row.summary,
+        page.unwrap_or(""),
+        row.id,
+    );
+    for item in &row.items {
+        detail.push_str(&format!("- {}: {}\n", item.id, item.note));
+    }
+    let notes = match row.notes_sent {
+        0 => String::new(),
+        _ => " · notes sent".to_string(),
+    };
+    Entry::text(format!("previews:{}", row.id), String::new(), detail, false).toned(vec![
+        ("◆ ".into(), Tone::Mark),
+        (format!("{} · {}", row.id, row.step), Tone::Link),
+        (
+            format!(
+                " · {} · {}{notes}",
+                crate::references::images(row.items.len()),
+                ago(row.captured_at)
+            ),
+            Tone::Muted,
+        ),
+        ("  ▸ Enter: see them".into(), Tone::Muted),
+    ])
+}
+
 /// The Overview: only what needs looking at, as sections the selection moves
 /// through: what needs you, the team (the leader first), the queue's size and
 /// the steps done, newest first. A section with nothing in it is left out.
@@ -1272,6 +1305,15 @@ fn overview(board: &Board, problem: Option<&str>) -> Vec<Entry> {
         entries.append(&mut needs_you);
     }
     entries.extend(building_entries(board));
+    if !board.previews.is_empty() {
+        entries.push(Entry::section("PREVIEWS", Some(board.previews.len())));
+        entries.extend(
+            board
+                .previews
+                .iter()
+                .map(|row| previews_entry(row, board.references_page.as_deref())),
+        );
+    }
     if let Some(page) = &board.references_page {
         entries.push(Entry::section("DEVWS PAGE", None));
         let images = match board.given_references {

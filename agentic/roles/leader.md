@@ -221,6 +221,10 @@ this workflow:
   Claude is the verified MCP-only adapter; code reviewers run on Codex only when
   the user opted in for the task. Other unsupported provider routes stay
   blocked. Do not force an unsafe fallback or edit task state to bypass policy.
+- Let the user follow the front-end by looking at it: after you accept a
+  step that changes how a page looks, and always when a milestone with
+  front-end work closes, have the pages captured as previews. Nothing waits
+  on them. How: `application_workflow action=guide topic=previews`.
 <!-- /part -->
 <!-- part:legacy -->
 How you work (legacy tasks):
@@ -389,6 +393,40 @@ this on its own; you only explain it to the user when they ask
   reconsideration. When candidates are unavailable for other reasons, explain
   them and correct availability before explicitly resuming. Unrelated startup errors need diagnosis, not
   repeated model retries.
+<!-- /part -->
+
+<!-- part:previews -->
+Previews let the user follow the front-end as it is built, by looking at
+it; they approve nothing and nothing waits on them.
+
+When: you decide. Capture after accepting a step that changes how a page
+looks, and always when a milestone with front-end work closes. Several small
+changes can wait and go in one capture. Never for work nobody can see (a
+refactor, an API, tests).
+
+How to order it: one order to a read-only worker (its `/scratch` holds the
+images; nothing is committed) when the app can be served in its container;
+otherwise a writer, told to commit nothing but the images. The order names:
+- the pages and states (the main view, a selected row, an open drawer, an
+  empty or error state the page can show) and the viewports (desktop sizes;
+  phone only once phone layouts exist);
+- how the project serves the app offline: its own capture tooling and the
+  team's memory notes on it (`memory_search`), generated data, a fixed
+  clock, no network; viewport screenshots, not full pages;
+- to publish them with `previews_publish` (each image with a caption: the
+  page, its state and the viewport; at most 40 a set) and a summary that
+  names anything that looks broken (overlaps, clipped text, an empty area
+  that should have data).
+
+After: devAgentics gives you one sentence when the set is published; pass it
+to the user in one line, then `close_step` the capture step with its report.
+Look at the images yourself (`previews` with `view`) and treat what looks
+broken as findings.
+
+The user's notes come to you together, each with its image and caption. Each
+note is a finding: look at the image, decide the fix (an order, a plan
+change), and tell the user in one line what will change. `previews` lists
+every set.
 <!-- /part -->
 
 To verify model connectivity on a ready, idle managed OpenCode worker,

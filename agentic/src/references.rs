@@ -239,7 +239,7 @@ fn read_reference(path: &Path) -> Result<(Vec<u8>, FileKind)> {
     Ok((bytes, kind))
 }
 
-fn write_file(folder: &Path, name: &str, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_file(folder: &Path, name: &str, bytes: &[u8]) -> Result<()> {
     std::fs::create_dir_all(folder)?;
     let file = folder.join(name);
     let temporary = file.with_extension("tmp");
@@ -268,7 +268,7 @@ pub fn scratch_file(task: &Task, agent: &str, path: &str) -> Result<PathBuf> {
     Ok(file)
 }
 
-fn scratch_folder(task: &Task, agent: &str) -> PathBuf {
+pub(crate) fn scratch_folder(task: &Task, agent: &str) -> PathBuf {
     task.dir().join("workers").join(agent).join("scratch")
 }
 
@@ -1073,11 +1073,11 @@ pub fn worker_status(task: &Task, agent: &str) -> Result<serde_json::Value> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::state::{Agent, Order, OrderStatus};
 
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+    pub(crate) const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
 
     fn designer(id: &str) -> Agent {
         Agent {
@@ -1100,7 +1100,7 @@ mod tests {
         }
     }
 
-    fn task_with_designer() -> (tempfile::TempDir, Task) {
+    pub(crate) fn task_with_designer() -> (tempfile::TempDir, Task) {
         let dir = tempfile::TempDir::new().unwrap();
         let config: crate::task::TaskConfig =
             toml::from_str("id = \"t\"\nbranch = \"feat/x\"\nworkspace = \"dev-a\"\n").unwrap();
