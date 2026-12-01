@@ -83,6 +83,20 @@ pub fn candidate(task: &Task, lane: &crate::task::Lane) -> Result<Candidate> {
         commit,
     })
 }
+/// A candidate with no work of its own (a re-check that changed nothing:
+/// source, target and merge are one commit) that the task branch already
+/// holds.
+pub fn already_integrated(worktree: &std::path::Path, candidate: &Candidate) -> bool {
+    !candidate.commit.is_empty()
+        && candidate.source == candidate.target
+        && candidate.commit == candidate.target
+        && crate::runner::safe_git(
+            worktree,
+            &["merge-base", "--is-ancestor", &candidate.commit, "HEAD"],
+        )
+        .is_ok()
+}
+
 pub fn merge(task: &Task, lane: &crate::task::Lane, step: &str, review: &Review) -> Result<()> {
     let config = task.config()?;
     let repo = config
@@ -100,9 +114,11 @@ pub fn merge(task: &Task, lane: &crate::task::Lane, step: &str, review: &Review)
             == config.branch,
         "integration branch changed"
     );
+    let nothing_to_merge = already_integrated(&repo.worktree, candidate);
     ensure!(
-        crate::history::only_history_since(&repo.worktree, &candidate.target)?
-            && checks::head(&lane.worktree)? == candidate.source,
+        nothing_to_merge
+            || (crate::history::only_history_since(&repo.worktree, &candidate.target)?
+                && checks::head(&lane.worktree)? == candidate.source),
         "review source or target is stale"
     );
     ensure!(
@@ -128,7 +144,9 @@ pub fn merge(task: &Task, lane: &crate::task::Lane, step: &str, review: &Review)
     })?;
     // History recorded since the review sits beside the reviewed code, so the
     // exact candidate is merged next to it rather than fast-forwarded.
-    if checks::head(&repo.worktree)? == candidate.target {
+    if nothing_to_merge {
+        // The task branch already holds it: there is no merge to make.
+    } else if checks::head(&repo.worktree)? == candidate.target {
         crate::runner::safe_git(
             &repo.worktree,
             &["merge", "--ff-only", "--no-edit", &candidate.commit],
@@ -164,7 +182,15 @@ pub fn recover(task: &Task, step: &str) -> Result<bool> {
         return Ok(false);
     };
     if journal.accepted {
-        return Ok(true);
+        // The record of an integration already accepted. When the step was
+        // reopened since (a re-check, a change), it is about that earlier
+        // round: this acceptance goes the usual way, and its merge, if any,
+        // writes a new record.
+        let reopened = state
+            .steps
+            .iter()
+            .any(|found| found.id == step && found.status != StepStatus::Accepted);
+        return Ok(!reopened);
     }
     let review = state
         .reviews
@@ -532,6 +558,76 @@ mod tests {
             candidate_evidence: hash,
             ..Review::default()
         }
+    }
+
+    #[test]
+    fn an_earlier_accepted_integration_does_not_swallow_a_reopened_steps_acceptance() {
+        let root = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, _repo) = crate::board::tests::started(&root);
+        let repo = task.config().unwrap().repos[0].name.clone();
+        let set_status = |status| {
+            task.transaction(|tx| {
+                tx.state.workflow = Workflow::Reviewed;
+                tx.state.steps.retain(|found| found.id != "S1");
+                tx.state.steps.push(crate::state::Step {
+                    id: "S1".into(),
+                    title: "S1".into(),
+                    status,
+                    attempts: 1,
+                    spec: None,
+                    review_since: None,
+                });
+                tx.state.integrations.insert(
+                    "S1".into(),
+                    Journal {
+                        step: "S1".into(),
+                        review: "r1".into(),
+                        repo: repo.clone(),
+                        candidate: candidate(),
+                        merged: true,
+                        accepted: true,
+                    },
+                );
+                Ok(())
+            })
+            .unwrap();
+        };
+        set_status(StepStatus::Accepted);
+        assert!(
+            recover(&task, "S1").unwrap(),
+            "an accepted step stays accepted"
+        );
+        // Reopened for a re-check that changed nothing, then approved again.
+        set_status(StepStatus::Reported);
+        assert!(
+            !recover(&task, "S1").unwrap(),
+            "the new acceptance goes the usual way"
+        );
+    }
+
+    #[test]
+    fn only_an_empty_candidate_the_branch_holds_is_already_integrated() {
+        let root = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, _repo) = crate::board::tests::started(&root);
+        let worktree = task.config().unwrap().repos[0].worktree.clone();
+        let head = checks::head(&worktree).unwrap();
+        let empty = |commit: &str| Candidate {
+            source: commit.into(),
+            target: commit.into(),
+            tree: String::new(),
+            commit: commit.into(),
+        };
+        assert!(already_integrated(&worktree, &empty(&head)));
+        let with_work = Candidate {
+            source: "other".into(),
+            ..empty(&head)
+        };
+        assert!(!already_integrated(&worktree, &with_work));
+        assert!(!already_integrated(
+            &worktree,
+            &empty("0123456789abcdef0123456789abcdef01234567")
+        ));
+        assert!(!already_integrated(&worktree, &empty("")));
     }
 
     #[test]

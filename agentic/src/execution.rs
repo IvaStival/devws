@@ -1406,6 +1406,17 @@ pub fn confirm(task: &Task, revision: u64, approve: bool) -> Result<()> {
                 }
             }
             for step in &reset {
+                // The record of the step's last accepted merge is history now:
+                // left, it made the step's next acceptance look done already.
+                // An unfinished one stays, for recovery to finish or refuse.
+                if tx
+                    .state
+                    .integrations
+                    .get(step)
+                    .is_some_and(|journal| journal.accepted)
+                {
+                    tx.state.integrations.remove(step);
+                }
                 crate::failures::record(
                     &mut tx.state,
                     step,
