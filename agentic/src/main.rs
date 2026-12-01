@@ -10,6 +10,7 @@ mod check_logs;
 mod check_profiles;
 mod checks;
 mod code_access;
+mod context_limit;
 mod details_view;
 mod devws;
 mod executable;
@@ -359,6 +360,11 @@ enum TaskAction {
     CodexTeam { task: String, switch: Switch },
     /// Prefer direct CLI reads for a reviewed leader on any program
     LeaderCli { task: String, switch: Switch },
+    /// Your agents compact their conversation once it fills this share of
+    /// the model's context (10-90, like 50), or when their program decides
+    /// (off). Claude and Codex take it; managed workers from their next
+    /// turn, the leader and panel agents when they start again
+    CompactAt { task: String, share: String },
     /// You route this task's items by risk (on, the default) or give every
     /// item the standard process (off): the benchmark's control arm, and the
     /// rollback if light items let defects through
@@ -827,6 +833,29 @@ fn run() -> Result<()> {
                         "Code reviewers started from now on may run on Codex (read-only)."
                     } else {
                         "Code reviewers started from now on run on Claude."
+                    }
+                );
+            }
+            TaskAction::CompactAt { task, share } => {
+                let share = context_limit::parse(&share)?;
+                open(&task)?.transaction(|tx| {
+                    tx.state.compact_at = share;
+                    let what = match share {
+                        Some(percent) => format!(
+                            "the user had the agents compact at {percent}% of their context"
+                        ),
+                        None => "the user left compacting to each program again".to_string(),
+                    };
+                    tx.log(log::Kind::Leader, None, None, &what);
+                    Ok(())
+                })?;
+                println!(
+                    "{}",
+                    match share {
+                        Some(percent) => format!(
+                            "Claude and Codex agents compact at {percent}% of their context: managed workers from their next turn, the leader after `devagentics leader restart {task}`."
+                        ),
+                        None => "Each program compacts when it decides again.".to_string(),
                     }
                 );
             }

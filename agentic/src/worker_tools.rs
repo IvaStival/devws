@@ -180,18 +180,23 @@ fn codex_turn(
     let thread = state.worker_sessions.get(agent).cloned();
     let executable = crate::executable::own()?;
     let task_id = task.config()?.id;
+    let mut arguments = codex_arguments(&CodexTurn {
+        executable: &executable,
+        task: &task_id,
+        agent,
+        identity,
+        prompt,
+        model,
+        effort,
+        thread: thread.as_deref(),
+        writes,
+    });
+    crate::context_limit::before_prompt(
+        &mut arguments,
+        crate::context_limit::flags(crate::providers::Kind::Codex, state.compact_at, model),
+    );
     let mut child = Command::new("codex")
-        .args(codex_arguments(&CodexTurn {
-            executable: &executable,
-            task: &task_id,
-            agent,
-            identity,
-            prompt,
-            model,
-            effort,
-            thread: thread.as_deref(),
-            writes,
-        }))
+        .args(arguments)
         .current_dir(&snapshot)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1593,6 +1598,7 @@ pub fn panel(task: &Task, agent: &str, identity: &Path, model: Option<&str>) -> 
             .and_then(|launch| launch.selected.as_ref())
             .and_then(|program| program.effort.clone());
         let resumed_codex_thread = turn_state.worker_sessions.get(agent).map(String::as_str);
+        let compact_at = turn_state.compact_at;
         let order = message.order.as_ref().map(|id| {
             let step = task
                 .state()
@@ -1693,6 +1699,10 @@ pub fn panel(task: &Task, agent: &str, identity: &Path, model: Option<&str>) -> 
                     let position = arguments.len() - 1;
                     arguments.splice(position..position, ["--effort".into(), effort]);
                 }
+                crate::context_limit::before_prompt(
+                    &mut arguments,
+                    crate::context_limit::flags(crate::providers::Kind::Claude, compact_at, model),
+                );
                 claude_turn(arguments, &directory, &raw)
             }
         };

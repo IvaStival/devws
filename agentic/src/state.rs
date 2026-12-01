@@ -39,6 +39,11 @@ pub struct State {
     pub codex_team: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub leader_cli: bool,
+    /// The share of the model's context at which the task's agents compact
+    /// their conversation (`devagentics task compact-at`); None leaves it to
+    /// each program.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compact_at: Option<u8>,
     /// The user turned on the code graph (Graphify) for this task's agents
     /// (`devagentics task graph`).
     pub graph_enabled: bool,

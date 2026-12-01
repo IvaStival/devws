@@ -743,6 +743,15 @@ impl Team<'_> {
                     .collect(),
             })
         };
+        let mut arguments = arguments;
+        if !reviewed {
+            let compact = crate::context_limit::flags(
+                kind,
+                self.task.state()?.compact_at,
+                role.model.as_deref(),
+            );
+            agent_args::add_flags(&mut arguments, kind, false, compact);
+        }
         let directory = self.task.dir().join("agents");
         std::fs::create_dir_all(&directory)?;
         let args_file = directory.join(format!("{id}.args"));
