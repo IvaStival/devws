@@ -132,8 +132,40 @@ fn is_users_own(stream: &TcpStream, port: u16) -> bool {
     let Ok(SocketAddr::V4(peer)) = stream.peer_addr() else {
         return false;
     };
+    let uid = unsafe { libc::getuid() };
+    if cfg!(target_os = "macos") {
+        return users_client_on_macos(peer, port, uid);
+    }
     let table = std::fs::read_to_string("/proc/net/tcp").unwrap_or_default();
-    owner(&table, peer, port) == Some(unsafe { libc::getuid() })
+    owner(&table, peer, port) == Some(uid)
+}
+
+/// macOS has no /proc/net/tcp: lsof lists the TCP connections of `uid`'s
+/// processes, and a user's lsof cannot see another user's, so a connection
+/// it does not list is refused.
+fn users_client_on_macos(peer: SocketAddrV4, port: u16, uid: u32) -> bool {
+    let Ok(output) = std::process::Command::new("/usr/sbin/lsof")
+        .args([
+            "-nP",
+            "-a",
+            "-u",
+            &uid.to_string(),
+            &format!("-iTCP@{}:{}", peer.ip(), peer.port()),
+            "-sTCP:ESTABLISHED",
+            "-Fn",
+        ])
+        .output()
+    else {
+        return false;
+    };
+    lists_client(&String::from_utf8_lossy(&output.stdout), peer, port)
+}
+
+/// Whether lsof's `-Fn` listing holds the client end of the connection from
+/// `peer` to the page: not the page's own end of it, which is this user's too.
+pub fn lists_client(listing: &str, peer: SocketAddrV4, port: u16) -> bool {
+    let client = format!("n{peer}->{}:{port}", Ipv4Addr::LOCALHOST);
+    listing.lines().any(|line| line == client)
 }
 
 /// The owner (uid) of the connection from `peer` to 127.0.0.1:`port`, as
@@ -282,6 +314,30 @@ mod tests {
             "an unknown connection has no owner, and is refused"
         );
         assert_eq!(hex_address(Ipv4Addr::LOCALHOST), "0100007F");
+    }
+
+    #[test]
+    fn on_macos_a_connection_is_the_users_when_lsof_shows_their_client_end() {
+        let client = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 51234);
+        let listing = "p812\nf23\nn127.0.0.1:51234->127.0.0.1:13100\np900\nf7\nn127.0.0.1:13100->127.0.0.1:51234\n";
+        assert!(lists_client(listing, client, 13100));
+        assert!(
+            !lists_client(
+                "p900\nf7\nn127.0.0.1:13100->127.0.0.1:51234\n",
+                client,
+                13100
+            ),
+            "the page's own end is not the client's"
+        );
+        assert!(
+            !lists_client("", client, 13100),
+            "another user's process is not listed: refused"
+        );
+        assert!(!lists_client(
+            "n127.0.0.1:51234->127.0.0.1:13101\n",
+            client,
+            13100
+        ));
     }
 
     #[test]
