@@ -51,7 +51,11 @@ covered briefly at the end.
 - **The runner** runs worker commands and checks in containers on your
   rootless Docker, from a **snapshot** of the project: only the files
   `source_paths` lists, never secrets or data. There's no network, and the
-  live project is never mounted.
+  live project is never mounted. On macOS your own Docker Desktop
+  (`~/.docker/run/docker.sock`, owned by you) is accepted too: its engine
+  runs as root, but in a VM only your socket reaches, so reviewed work still
+  shares no daemon with anyone else's containers. Any other root daemon is
+  refused.
 
 ## Who is on the team
 

@@ -203,7 +203,7 @@ fn docker_endpoint(task: &Task) -> Result<String> {
         .state()?
         .runner
         .context("configure the runner before a preview")?;
-    crate::runner::endpoint(&config, crate::runner::runtime_dir().as_deref())
+    crate::runner::endpoint(&config, &crate::runner::Platform::current())
 }
 
 /// Starts a preview and its forwarder; `command` is this devagentics.
@@ -251,7 +251,7 @@ pub fn start(task: &Task, request: &Request, command: &str) -> Result<Preview> {
     std::fs::set_permissions(&sockets, std::fs::Permissions::from_mode(0o700))?;
     let name = container_name(&task.config()?.id);
     let arguments = docker_arguments(request, &config, &name, &snapshot, &sockets)?;
-    let endpoint = crate::runner::endpoint(&config, crate::runner::runtime_dir().as_deref())?;
+    let endpoint = crate::runner::endpoint(&config, &crate::runner::Platform::current())?;
     let output = crate::runner::docker(&endpoint).args(&arguments).output()?;
     if !output.status.success() {
         crate::runner::forget(task, WORKER)?;

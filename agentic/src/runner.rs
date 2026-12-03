@@ -97,18 +97,45 @@ pub struct ImageMount {
     pub target: String,
 }
 
-/// The Docker endpoint of `config`: its pinned one, or the user's rootless
-/// socket in `runtime_dir` (their `$XDG_RUNTIME_DIR`).
-pub fn endpoint(config: &Configuration, runtime_dir: Option<&str>) -> Result<String> {
-    match &config.docker_host {
-        Some(host) => Ok(host.clone()),
-        None => user_endpoint(runtime_dir),
+/// Where the user's own Docker daemon listens on this machine.
+pub struct Platform {
+    pub macos: bool,
+    /// Their `$XDG_RUNTIME_DIR`, which holds the rootless socket on Linux.
+    pub runtime_dir: Option<String>,
+    pub home: Option<String>,
+}
+
+impl Platform {
+    pub fn current() -> Self {
+        Self {
+            macos: cfg!(target_os = "macos"),
+            runtime_dir: runtime_dir(),
+            home: std::env::var("HOME").ok().filter(|home| !home.is_empty()),
+        }
     }
 }
 
-/// The user's rootless Docker socket in `runtime_dir`.
-fn user_endpoint(runtime_dir: Option<&str>) -> Result<String> {
-    let runtime_dir = runtime_dir
+/// The Docker endpoint of `config`: its pinned one, or the user's own.
+pub fn endpoint(config: &Configuration, platform: &Platform) -> Result<String> {
+    match &config.docker_host {
+        Some(host) => Ok(host.clone()),
+        None => user_endpoint(platform),
+    }
+}
+
+/// The user's own Docker socket: the rootless one in their runtime folder, or
+/// on macOS Docker Desktop's, in their home.
+fn user_endpoint(platform: &Platform) -> Result<String> {
+    if platform.macos {
+        let home = platform
+            .home
+            .as_deref()
+            .context("no HOME: name the Docker socket in docker_host")?;
+        return Ok(format!("unix://{home}/.docker/run/docker.sock"));
+    }
+    let runtime_dir = platform
+        .runtime_dir
+        .as_deref()
         .filter(|folder| !folder.is_empty())
         .context("no XDG_RUNTIME_DIR: name the rootless Docker socket in docker_host")?;
     Ok(format!("unix://{runtime_dir}/docker.sock"))
@@ -135,11 +162,11 @@ fn runtime_dir_from(variable: Option<String>, standard: &Path) -> Option<String>
 
 /// The user's own rootless Docker socket, never a pinned or shared one.
 pub(crate) fn user_docker_endpoint() -> Result<String> {
-    user_endpoint(runtime_dir().as_deref())
+    user_endpoint(&Platform::current())
 }
 
 fn configured_endpoint(config: &Configuration) -> Result<String> {
-    endpoint(config, runtime_dir().as_deref())
+    endpoint(config, &Platform::current())
 }
 
 /// A `docker` command bound to `endpoint`, whatever the environment or the
@@ -157,6 +184,29 @@ pub fn rootless(security_options: &str) -> bool {
     security_options
         .split([' ', '[', ']'])
         .any(|option| option == "name=rootless")
+}
+
+/// What `probe` learns about the daemon behind an endpoint.
+struct Daemon<'a> {
+    endpoint: &'a str,
+    operating_system: &'a str,
+    security_options: &'a str,
+    /// The uid owning the endpoint's socket file, when it could be read.
+    socket_owner: Option<u32>,
+}
+
+/// Whether reviewed work may run on `daemon` for the user `uid`: a rootless
+/// one, or on macOS their own Docker Desktop. Its engine runs as root, but in
+/// a VM only this user's socket reaches, so it shares no daemon with anyone
+/// else's containers, which is what the rootless rule guards against.
+fn trusted_daemon(platform: &Platform, daemon: &Daemon, uid: u32) -> bool {
+    if rootless(daemon.security_options) {
+        return true;
+    }
+    platform.macos
+        && daemon.operating_system == "Docker Desktop"
+        && user_endpoint(platform).is_ok_and(|own| own == daemon.endpoint)
+        && daemon.socket_owner == Some(uid)
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Workspace {
@@ -419,24 +469,49 @@ pub fn validate_configuration(config: &Configuration) -> Result<()> {
 }
 pub fn probe(config: &Configuration) -> Result<()> {
     validate_configuration(config)?;
-    let endpoint = configured_endpoint(config)?;
-    ensure!(
-        endpoint.starts_with("unix://"),
-        "reviewed execution requires a local Unix-socket Docker endpoint"
-    );
+    let platform = Platform::current();
+    let endpoint = endpoint(config, &platform)?;
+    let Some(socket) = endpoint.strip_prefix("unix://") else {
+        bail!("reviewed execution requires a local Unix-socket Docker endpoint");
+    };
     // A root daemon may run other people's containers (production): reviewed
     // source never goes there.
     let info = docker(&endpoint)
-        .args(["info", "--format", "{{.SecurityOptions}}"])
+        .args([
+            "info",
+            "--format",
+            "{{.OperatingSystem}}\n{{.SecurityOptions}}",
+        ])
         .output()
         .context("Docker must be installed")?;
+    let start_hint = if platform.macos {
+        "start Docker Desktop"
+    } else {
+        "systemctl --user start docker"
+    };
     ensure!(
         info.status.success(),
-        "the rootless Docker daemon at {endpoint} is not running (systemctl --user start docker)"
+        "the Docker daemon at {endpoint} is not running ({start_hint})"
     );
+    let info = String::from_utf8_lossy(&info.stdout);
+    let (operating_system, security_options) = info.split_once('\n').unwrap_or((&info, ""));
+    let daemon = Daemon {
+        endpoint: &endpoint,
+        operating_system: operating_system.trim(),
+        security_options,
+        socket_owner: fs::metadata(socket).ok().map(|metadata| {
+            use std::os::unix::fs::MetadataExt;
+            metadata.uid()
+        }),
+    };
+    let required = if platform.macos {
+        "neither rootless nor your own Docker Desktop: reviewed work runs only on one of those"
+    } else {
+        "not rootless: reviewed work runs only on your own rootless daemon"
+    };
     ensure!(
-        rootless(&String::from_utf8_lossy(&info.stdout)),
-        "the Docker daemon at {endpoint} is not rootless: reviewed work runs only on your own rootless daemon"
+        trusted_daemon(&platform, &daemon, unsafe { libc::geteuid() }),
+        "the Docker daemon at {endpoint} is {required}"
     );
     for image in std::iter::once(&config.image).chain(config.lanes.values().map(|own| &own.image)) {
         let result = docker(&endpoint)
@@ -1267,10 +1342,11 @@ fn docker_arguments(
         "type=bind,src={source},dst=/workspace{}",
         if readonly { ",readonly" } else { "" }
     );
-    // The daemon is rootless (`probe` refuses any other): its container root
-    // is the user who owns the snapshot, without capabilities or a way to
-    // gain any. A container uid of the user's own would map to one of their
-    // subordinate ids instead, which cannot write the snapshot.
+    // The daemon is rootless or the user's Docker Desktop (`probe` refuses
+    // any other): its container root writes the snapshot as the user who owns
+    // it, without capabilities or a way to gain any. A container uid of the
+    // user's own would map to one of their subordinate ids instead, which
+    // cannot write the snapshot.
     let user = "0:0".to_string();
     let memory_mb = config.memory_mb.unwrap_or(MEMORY_LIMIT_MB);
     let mut arguments: Vec<String> = vec![
@@ -1942,7 +2018,7 @@ pub struct Preflight {
 
 /// Coordinator discovery is read-only and never invokes project scripts.
 pub fn images() -> Result<serde_json::Value> {
-    let endpoint = user_endpoint(runtime_dir().as_deref())?;
+    let endpoint = user_docker_endpoint()?;
     let output = docker(&endpoint)
         .args(["image", "ls", "--no-trunc", "--format", "{{json .}} "])
         .output()?;
@@ -2141,16 +2217,16 @@ pub mod tests {
     fn the_runner_uses_the_pinned_daemon_or_the_users_rootless_one() {
         let mut config = configuration();
         assert_eq!(
-            endpoint(&config, Some("/run/user/1001")).unwrap(),
+            endpoint(&config, &linux(Some("/run/user/1001"))).unwrap(),
             "unix:///run/user/1001/docker.sock"
         );
         assert!(
-            endpoint(&config, None).is_err(),
+            endpoint(&config, &linux(None)).is_err(),
             "no runtime folder: no rootless socket to default to"
         );
         config.docker_host = Some("unix:///home/iva/docker.sock".into());
         assert_eq!(
-            endpoint(&config, Some("/run/user/1001")).unwrap(),
+            endpoint(&config, &linux(Some("/run/user/1001"))).unwrap(),
             "unix:///home/iva/docker.sock"
         );
         config.docker_host = Some("tcp://10.0.0.5:2375".into());
@@ -2584,6 +2660,125 @@ pub mod tests {
             "[name=apparmor name=seccomp,profile=builtin name=cgroupns]"
         ));
         assert!(!rootless(""));
+    }
+
+    fn linux(runtime_dir: Option<&str>) -> Platform {
+        Platform {
+            macos: false,
+            runtime_dir: runtime_dir.map(String::from),
+            home: Some("/home/iva".into()),
+        }
+    }
+
+    fn macos() -> Platform {
+        Platform {
+            macos: true,
+            runtime_dir: None,
+            home: Some("/Users/iva".into()),
+        }
+    }
+
+    #[test]
+    fn on_macos_the_users_docker_desktop_socket_is_the_default() {
+        let config = configuration();
+        assert_eq!(
+            endpoint(&config, &macos()).unwrap(),
+            "unix:///Users/iva/.docker/run/docker.sock",
+            "macOS has no runtime folder to need"
+        );
+        let homeless = Platform {
+            home: None,
+            ..macos()
+        };
+        assert!(endpoint(&config, &homeless).is_err());
+    }
+
+    #[test]
+    fn only_a_rootless_daemon_or_the_users_own_docker_desktop_is_trusted() {
+        let rootless_options = "[name=seccomp,profile=builtin name=rootless]";
+        let desktop_options = "[name=seccomp,profile=builtin name=cgroupns]";
+        let desktop_socket = "unix:///Users/iva/.docker/run/docker.sock";
+        let daemon = |platform: &Platform, endpoint, system, options, owner| {
+            trusted_daemon(
+                platform,
+                &Daemon {
+                    endpoint,
+                    operating_system: system,
+                    security_options: options,
+                    socket_owner: owner,
+                },
+                501,
+            )
+        };
+        let linux = linux(Some("/run/user/501"));
+        assert!(daemon(
+            &linux,
+            "unix:///run/user/501/docker.sock",
+            "Ubuntu",
+            rootless_options,
+            Some(501)
+        ));
+        assert!(daemon(
+            &macos(),
+            "unix:///Users/iva/.lima/docker.sock",
+            "Ubuntu",
+            rootless_options,
+            None
+        ));
+        assert!(daemon(
+            &macos(),
+            desktop_socket,
+            "Docker Desktop",
+            desktop_options,
+            Some(501)
+        ));
+        assert!(
+            !daemon(
+                &linux,
+                "unix:///home/iva/.docker/desktop/docker.sock",
+                "Docker Desktop",
+                desktop_options,
+                Some(501)
+            ),
+            "Linux keeps the rootless-only rule"
+        );
+        assert!(
+            !daemon(
+                &macos(),
+                "unix:///var/run/docker.sock",
+                "Docker Desktop",
+                desktop_options,
+                Some(501)
+            ),
+            "a shared socket, not the user's own"
+        );
+        assert!(
+            !daemon(
+                &macos(),
+                desktop_socket,
+                "Docker Desktop",
+                desktop_options,
+                Some(0)
+            ),
+            "someone else's socket"
+        );
+        assert!(!daemon(
+            &macos(),
+            desktop_socket,
+            "Docker Desktop",
+            desktop_options,
+            None
+        ));
+        assert!(
+            !daemon(
+                &macos(),
+                desktop_socket,
+                "Ubuntu 24.04",
+                desktop_options,
+                Some(501)
+            ),
+            "a root daemon that is not Docker Desktop"
+        );
     }
 
     pub fn configuration() -> Configuration {
