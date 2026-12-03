@@ -20,6 +20,13 @@
 #   --switch <next|prev|tab title>   changes tab; prints fzf actions to show it
 #   --switch-at <column>             changes to the tab clicked at that column
 #   --run <action>  runs an action; --function <action> names its function
+#
+# The sidebar's Space menu, for one workspace (session_picker.sh):
+#   --row-popup <workspace> [client]   opens it in a popup
+#   --row-menu <workspace>             the menu (run inside the popup)
+#   --row-items <workspace>            its actions: "<action><TAB><label>"
+#   --row-run <workspace> <action>     runs one on that workspace
+#   --row-functions                    every action's function (the tests)
 
 set -u
 
@@ -400,6 +407,110 @@ show_menu() {
   run_action "${selected%%$'\t'*}"
 }
 
+# The sidebar's Space menu (session_picker.sh): what to do with the workspace
+# of the row it opened on, without going there. Its app actions follow
+# JungleForge: set up, the repo configured to run, the folder running (the
+# sidebar's ▶ running marks, so no Docker call). "go" goes to the workspace
+# first: the action opens a panel there, or is one to watch.
+# action|label|function in workspace_actions.sh|when|go
+row_actions='setup-jungleforge|⚒ Set up JungleForge|setup_jungleforge|missing
+configure|＋ Configure to run|register_in_jungleforge|unconfigured
+run|▶ Run this branch|run_this_branch|stopped
+stop|■ Stop|stop_running_apps|running
+logs|≡ Logs|open_app_logs|running|go
+shell|⌘ Shell|open_app_shell|running|go
+migrate|⇡ Migrate|migrate_running_app|running
+switch-run|⇄ Switch running branch|switch_running_branch|configured
+app-settings|⚙ App settings|change_app_setting|configured
+commit|✓ Commit (agent)|commit_with_agent||go
+push|↑ Push / PR|push_branch|
+restart-agent|↻ Restart agent|restart_agent|
+jump|! Go to waiting agent|jump_agent|
+open-folder|⌂ Open folder in…|open_folder|
+github|⎇ Open or start a branch|new_github_workspace|
+worktree|⑂ New worktree workspace|new_worktree_workspace|
+new|+ New folder workspace|new_workspace|
+close|× Close this workspace|close_workspace_named|'
+
+# The sidebar's record of the folders apps run from (session_picker.sh).
+running_cache() {
+  local folder="${TMPDIR:-/tmp}"
+  printf '%s/devws-running-%s' "${folder%/}" "$(id -u)"
+}
+
+# <workspace>'s app: missing (no JungleForge), unconfigured, stopped or
+# running.
+row_app_state() {
+  local root
+  root="$(tmux show-options -qv -t "=$1:" @devws_root 2>/dev/null)"
+  if ! jungleforge_available; then
+    printf 'missing'
+  elif ! "$HOME/.tmuxinator/jungleforge.sh" configured "$root" >/dev/null 2>&1; then
+    printf 'unconfigured'
+  elif grep -qxF "$root" "$(running_cache)" 2>/dev/null; then
+    printf 'running'
+  else
+    printf 'stopped'
+  fi
+}
+
+# "<action><TAB><label>" for each action shown for <workspace>.
+row_items() {
+  local state action label function when go
+  state="$(row_app_state "$1")"
+  while IFS='|' read -r action label function when go; do
+    case "$when" in
+      '') ;;
+      configured) [ "$state" = stopped ] || [ "$state" = running ] || continue ;;
+      *) [ "$when" = "$state" ] || continue ;;
+    esac
+    printf '%s\t%s\n' "$action" "$label"
+  done <<<"$row_actions"
+}
+
+# Runs a row action on <workspace>: the actions read it as their workspace
+# (current_workspace), git_actions.sh through TMUX_PANE.
+row_run() {
+  local workspace="$1" action="$2" row function go pane
+  row="$(awk -F '|' -v action="$action" '$1 == action { print $3 "|" $5; exit }' <<<"$row_actions")"
+  [ -n "$row" ] || { printf 'devws menu: unknown action: %s\n' "$action" >&2; return 2; }
+  tmux has-session -t "=$workspace" 2>/dev/null || { printf 'devws menu: no workspace %s\n' "$workspace" >&2; return 2; }
+  IFS='|' read -r function go <<<"$row"
+  pane="$(tmux list-panes -t "=$workspace:" -F '#{pane_id}' 2>/dev/null | head -n 1)"
+  export DEVWS_ACTION_WORKSPACE="$workspace" TMUX_PANE="$pane"
+  [ "$go" != go ] || tmux switch-client -t "=$workspace" 2>/dev/null
+  . "$HOME/.tmuxinator/workspace_actions.sh"
+  "$function"
+}
+
+# The menu for <workspace>, drawn as the main menu is (devws-ui, else
+# picker.sh), one tab.
+show_row_menu() {
+  local workspace="$1" selected answer status=0 ui="${DEVWS_UI:-$HOME/.cargo/bin/devws-ui}"
+  if [ -x "$ui" ]; then
+    answer="$(row_items "$workspace" | awk -F '\t' -v OFS='\t' '{ print "actions", $1, $2, "" }' |
+      "$ui" menu --tab actions)" || status=$?
+    [ "$status" -eq 0 ] && [[ "$answer" == *$'\t'* ]] || return 0
+    row_run "$workspace" "${answer#*$'\t'}"
+    return
+  fi
+  selected="$(
+    row_items "$workspace" |
+      "$HOME/.tmuxinator/picker.sh" Action "$workspace" \
+        --height=100% --no-sort --delimiter=$'\t' --with-nth=2 \
+        --info=hidden --border=none --margin=0 --padding=0 --bind='left-click:accept'
+  )" || return 0
+  [ -n "$selected" ] || return 0
+  row_run "$workspace" "${selected%%$'\t'*}"
+}
+
+row_popup() {
+  local workspace="$1" client="${2:-}" command
+  [ -n "$workspace" ] || { printf 'devws menu: no workspace given\n' >&2; return 2; }
+  printf -v command '%q --row-menu %q' "$script" "$workspace"
+  tmux display-popup ${client:+-c "$client"} -E -w 60 -h 24 -T " $workspace " "$command"
+}
+
 # While the menu (or an action it runs, as C-b N's popup does) is open, the
 # header's ghost and the agents' spinners hold still: each of their redraws
 # would show the panes behind the popup for an instant. They watch this file
@@ -412,7 +523,7 @@ mark_popup_open() {
 }
 
 case "${1:-}" in
-  --run | '') mark_popup_open ;;
+  --run | --row-run | --row-menu | '') mark_popup_open ;;
 esac
 
 case "${1:-}" in
@@ -427,6 +538,11 @@ case "${1:-}" in
   --group) show_group "${2:-}" ;;
   --function) function_for "${2:-}" ;;
   --popup) open_popup "${2:-}" ;;
+  --row-items) row_items "${2:-}" ;;
+  --row-functions) cut -d '|' -f3 <<<"$row_actions" ;;
+  --row-run) row_run "${2:-}" "${3:-}" ;;
+  --row-menu) show_row_menu "${2:-}" ;;
+  --row-popup) row_popup "${2:-}" "${3:-}" ;;
   '') show_menu ;;
   *)
     printf 'Usage: devws_menu.sh [--popup [client]]\n' >&2

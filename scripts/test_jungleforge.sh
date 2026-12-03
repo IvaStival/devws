@@ -159,7 +159,73 @@ test_an_unregistered_repo_says_so() {
   local repo="$TEST_ROOT/projects/unregistered"
   git init -q -b main "$repo"
   ! jungleforge run "$repo" 2>"$TEST_ROOT/err" || fail "an unregistered repo ran"
-  grep -q 'Not a jungleforge project' "$TEST_ROOT/err" || fail "no explanation: $(cat "$TEST_ROOT/err")"
+  grep -q 'Not configured to run' "$TEST_ROOT/err" || fail "no explanation: $(cat "$TEST_ROOT/err")"
+  ! jungleforge configured "$repo" || fail "an unregistered repo counts as configured"
+}
+
+# A devws GitHub repo, as github_repo.sh makes it: <owner>/<repo>/.bare with
+# origin's branches, worktrees beside it named <repo>-<branch>, and .shared.
+# Prints the repo dir; <branch> gets a worktree, main does not.
+make_managed_repo() {
+  local name="$1" branch="$2" source="$TEST_ROOT/sources/$1" repo_dir="$TEST_ROOT/devws/acme/$1"
+  git init -q -b main "$source"
+  git -C "$source" commit -q --allow-empty -m first
+  mkdir -p "$repo_dir"
+  git clone -q --bare "$source" "$repo_dir/.bare"
+  git -C "$repo_dir/.bare" remote set-url origin "git@github.com:acme/$name.git"
+  git -C "$repo_dir/.bare" update-ref refs/remotes/origin/main refs/heads/main
+  git -C "$repo_dir/.bare" worktree add -q -b "$branch" "$repo_dir/$name-${branch//\//-}" main
+  mkdir -p "$repo_dir/.shared"
+  printf '%s' "$repo_dir"
+}
+
+# The run configuration is the repo's (<repo dir>/.devws-apps.tsv), not a
+# checkout's: every branch has it, and jungleforge's registry is made to point
+# at the default branch's folder, made when missing.
+test_the_repos_run_configuration_serves_every_branch() {
+  local repo_dir branch_folder
+  repo_dir="$(make_managed_repo Shop feat/y)"
+  branch_folder="$repo_dir/Shop-feat-y"
+  printf 'shop\t\n' > "$repo_dir/.devws-apps.tsv"
+  jungleforge configured "$branch_folder" || fail "a repo with a run configuration is not configured"
+  [ "$(jungleforge apps "$branch_folder")" = "shop"$'\t' ] ||
+    fail "apps from the configuration: $(jungleforge apps "$branch_folder" 2>&1)"
+  [ -d "$repo_dir/Shop-main" ] || fail "the default branch's folder was not made"
+  grep -qx "SHOP_PATH=$repo_dir/Shop-main" "$DEVWS_JUNGLEFORGE/.env" ||
+    fail "the registry does not point at main: $(grep SHOP_ "$DEVWS_JUNGLEFORGE/.env")"
+  [ "$(jungleforge targets "$branch_folder" | head -n 1)" = "main"$'\t'"$repo_dir/Shop-main" ] ||
+    fail "targets: $(jungleforge targets "$branch_folder")"
+}
+
+test_a_registry_path_that_is_gone_is_repaired() {
+  local repo_dir="$TEST_ROOT/devws/acme/Shop"
+  jungleforge register shop "$TEST_ROOT" >/dev/null
+  sed -i '' "s|^SHOP_PATH=.*|SHOP_PATH=$TEST_ROOT/gone/Shop|" "$DEVWS_JUNGLEFORGE/.env"
+  jungleforge apps "$repo_dir/Shop-feat-y" >/dev/null || fail "apps failed with a dead registry path"
+  grep -qx "SHOP_PATH=$repo_dir/Shop-main" "$DEVWS_JUNGLEFORGE/.env" ||
+    fail "the dead path was kept: $(grep SHOP_ "$DEVWS_JUNGLEFORGE/.env")"
+}
+
+# A repo registered the old way (a live <APP>_PATH only) gets its run
+# configuration written from it, so it is never asked again.
+test_an_old_registration_becomes_the_repos_configuration() {
+  local repo_dir
+  repo_dir="$(make_managed_repo Blog feat/z)"
+  git -C "$repo_dir/.bare" worktree add -q "$repo_dir/Blog-main" main
+  printf 'BLOG_PATH=%s\n' "$repo_dir/Blog-main" >> "$DEVWS_JUNGLEFORGE/.env"
+  [ "$(jungleforge apps "$repo_dir/Blog-feat-z")" = "blog"$'\t' ] || fail "apps of the old registration"
+  [ "$(cat "$repo_dir/.devws-apps.tsv" 2>/dev/null)" = "blog"$'\t' ] ||
+    fail "the configuration was not written: $(cat "$repo_dir/.devws-apps.tsv" 2>&1)"
+}
+
+# The repo's shared files (deploy/ among them) reach a branch made before
+# they were added.
+test_run_links_the_repos_shared_files_into_the_branch() {
+  local repo_dir="$TEST_ROOT/devws/acme/Shop"
+  mkdir -p "$repo_dir/.shared/deploy"
+  printf 'APP_CONTAINER=shop\n' > "$repo_dir/.shared/deploy/.docker-env"
+  jungleforge run "$repo_dir/Shop-feat-y" >/dev/null || fail "run failed"
+  [ -L "$repo_dir/Shop-feat-y/deploy/.docker-env" ] || fail "deploy/ was not linked into the branch"
 }
 
 # Unset DEVWS_JUNGLEFORGE: a checkout in DEVWS_HOME, else the old one in
@@ -299,6 +365,10 @@ test_run_without_names_moves_every_app
 test_info_is_jungleforges_table
 test_stop_and_migrate_use_the_running_folder
 test_an_unregistered_repo_says_so
+test_the_repos_run_configuration_serves_every_branch
+test_a_registry_path_that_is_gone_is_repaired
+test_an_old_registration_becomes_the_repos_configuration
+test_run_links_the_repos_shared_files_into_the_branch
 test_settings_list_the_apps_and_the_shared_ones
 test_set_changes_the_line_and_checks_ports
 

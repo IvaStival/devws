@@ -24,11 +24,13 @@ image, which takes a few minutes; later runs reuse it.
 devws finds jungleforge at `DEVWS_JUNGLEFORGE` when it is set, else in
 `~/.devws/jungleforge`, else in `~/Projects/jungleforge`.
 
-## Register a repo
+## Configure a repo to run
 
-jungleforge only runs apps in its registry. **＋ Register in JungleForge**
-adds the workspace's repo, app by app (running an unregistered repo offers
-it too):
+jungleforge only runs apps in its registry. **＋ Configure to run** (the
+sidebar's `Space` menu; **＋ Register in JungleForge** in the menu's
+JungleForge tab) sets the workspace's repo up, app by app. It is done
+**once per repo**: every branch, and every workspace opened on one later,
+can run without asking again. Running a repo that is not set up offers it.
 
 1. **Where the app is:** the repo root or one of its folders (`backend/`,
    `web/`…); folders that already have a `deploy/` are marked.
@@ -36,16 +38,28 @@ it too):
    `phi-planner`).
 3. **No `deploy/` there?** Pick the stack (php, node, next, frankenphp,
    rust, external): devws copies jungleforge's template into `deploy/`,
-   named after the app, on the next free port from 8090. A `.docker-env` git
-   ignores goes to the repo's `.shared/`, linked into every branch.
+   named after the app, on the next free port from 8090.
 4. The app is added to jungleforge's `.env` as `<NAME>_PATH`. For a GitHub
    workspace the path is the default branch's own folder
    (`<repo>-main`, created when missing), which is what "main" runs.
 
-Repeat for each app of a repo that has several. Then commit the new
-`deploy/` (main runs it once merged; Run this branch works now) and point
-the app's own `.env` at the shared services: `DB_HOST=postgres`,
-`REDIS_HOST=redis`, `RABBITMQ_HOST=rabbitmq`.
+For a GitHub workspace (`~/.devws/<owner>/<repo>`) the configuration is the
+repo's, kept beside its branches:
+
+- `<repo>/.devws-apps.tsv` lists the apps (`<app>`, tab, `<folder>`);
+- the `deploy/` files git does not track live in `<repo>/.shared/` and are
+  linked into each branch's folder, including branches opened before and
+  after (Run links what a branch is missing);
+- when the `<NAME>_PATH` folder is gone, Run points it at the default
+  branch's folder again instead of failing.
+
+A repo registered before this had its `.devws-apps.tsv` written from the
+registry the first time it runs.
+
+Repeat for each app of a repo that has several. Point the app's own `.env`
+at the shared services: `DB_HOST=postgres`, `REDIS_HOST=redis`,
+`RABBITMQ_HOST=rabbitmq`. For a repo outside `~/.devws`, commit the new
+`deploy/` (main runs it once merged; Run this branch works now).
 
 ## Run branches in jungleforge
 
