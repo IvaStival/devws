@@ -417,6 +417,90 @@ accepts that address. When you work on that machine over SSH, forward the same
 ports from your computer (`ssh -N -L 13000:127.0.0.1:13000 <host>`, one `-L`
 per port) so the addresses the application gives out work there too.
 
+### The devws page: approve the images before a designer plans
+
+Every step a designer plans starts with 2–3 images (static mockups or
+pictures), and devAgentics refuses its plan until you approve one. You hear
+of them twice:
+- the leader says it first, in one fixed sentence: *"designer-12 made 6
+  images for TEAM-ORG-DESIGN. Nothing is planned until you approve them:
+  http://127.0.0.1:13100/team/<task>/review/TEAM-ORG-DESIGN"*;
+- the board shows `▣ 6 IMAGES TO APPROVE · TEAM-ORG-DESIGN  ▸ Enter: see them`
+  first under NEEDS YOU. Lines you can open are underlined.
+
+**In the browser** (the devws page, http://127.0.0.1:13100): the review link
+opens a carousel, one image filling the window. ← → (or the dots) move
+between them, a click zooms an image to its real size, and under each one
+you approve or reject it and may comment, or attach an image of yours
+(drop, paste or choose). After the last image a summary lists your answers,
+with a note on the whole round, and **Send to the leader** sends it all.
+Approve one or more and the designer plans from those; reject all and it
+makes new ones from your comments.
+
+**In the terminal**: Enter on the board line opens the images; Enter shows
+one in a dialog over the panels (at full resolution in Ghostty, kitty and
+WezTerm), `a`/`r` approve or reject, `s` sends, `y` copies the browser link.
+`i` on the DEVWS PAGE line lists every image.
+
+Images that no longer matter do not stay on you: a step accepted or closed
+takes its waiting images away by itself, and the leader withdraws old ones
+(`design_references withdraw`, with why; `devagentics references withdraw`
+from the terminal). The history shows them as withdrawn.
+
+**The team page** (`/team/<task>/`) shows, from the top: the images waiting
+for you, the team (each agent's group, role, program and model, state and
+step), your reference images and the history of your answers (step, date,
+round, what you approved; a click shows the images). It updates every few
+seconds, never while you type. Give the team examples of what you like
+there: drop, paste or choose images, with an optional note on each. The
+leader is told of each one, and every designer reads them.
+
+The agents see images themselves: the leader with `design_references view`
+and `read_file` on a committed PNG, JPEG or WebP, a worker with its
+`image_view` action. An agent started before an update keeps its old tools:
+`devagentics leader restart <task>` starts the leader again with its
+handoff.
+
+The devws page is one for the machine (`devagentics web`); a board starts it
+when it does not run, and it keeps running when the board closes. It listens
+on 127.0.0.1 only and has no key: it answers only connections your own user
+opened (Linux tells who owns each in `/proc/net/tcp`), so another account on
+the machine gets "this page belongs to another user". Over SSH, forward the
+port: `ssh -N -L 13100:127.0.0.1:13100 <host>`. Another port:
+`DEVAGENTICS_WEB_PORT`. Without a browser: `devagentics references list`,
+`give`, `show`, `view` and `answer` do the same in the terminal.
+
+### Previews: follow the front-end by looking at it
+
+Previews are screenshots of finished front-end work, for you to follow the
+team and say when something looks wrong. You approve nothing and nothing
+waits on you.
+
+- **When.** The leader decides: after it accepts a step that changes how a
+  page looks, and always when a milestone with front-end work closes. Small
+  changes can wait for one capture. How the leader orders one is its guide
+  topic `previews` (`application_workflow action=guide topic=previews`).
+- **How.** A worker serves the app the way the project already does in its
+  container (offline, generated data, a fixed clock), takes viewport
+  screenshots of the pages and states it was told, and publishes them with
+  `previews_publish`: each image with a caption (page, state, viewport) and
+  a summary that names anything that looks broken. A set (`P1`, `P2`…)
+  holds up to 40 images; nothing is committed to your project for it.
+- **Where you see them.** The leader passes on one sentence with the link.
+  - The team page has a **Previews** section, newest first: each set's step,
+    date, who captured it, a strip of thumbnails and "notes sent" once you
+    sent some. **Open** shows the carousel: one image at a time, ← →, a click
+    zooms, and a note box under each image. The last slide lists your notes,
+    takes a general note, and **Send to the leader** sends them together.
+  - The board's info panel has a **PREVIEWS** section (not NEEDS YOU) with
+    the 3 newest sets. Enter opens a set: Enter shows an image in the dialog,
+    `n` writes a note on it, `N` a general note, `s` sends, `y` copies the
+    browser link.
+- **Your notes** reach the leader together, each with its image and caption.
+  It treats each as a finding, decides the fix and tells you what will
+  change. The leader looks at an image with `previews view=P3/p4`, a worker
+  with `image_view` on `P3/p4`.
+
 ### Plan the whole application with the planner
 
 Have the planner interview you in grilling rounds: currently answerable questions,

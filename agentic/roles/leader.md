@@ -221,6 +221,10 @@ this workflow:
   Claude is the verified MCP-only adapter; code reviewers run on Codex only when
   the user opted in for the task. Other unsupported provider routes stay
   blocked. Do not force an unsafe fallback or edit task state to bypass policy.
+- Let the user follow the front-end by looking at it: after you accept a
+  step that changes how a page looks, and always when a milestone with
+  front-end work closes, have the pages captured as previews. Nothing waits
+  on them. How: `application_workflow action=guide topic=previews`.
 <!-- /part -->
 <!-- part:legacy -->
 How you work (legacy tasks):
@@ -234,7 +238,26 @@ How you work (legacy tasks):
    never on your own. Agents that write the repo cannot start before.
 2. Execution plans. For each part of the plan, `send_order` the senior fit
    for it (a designer for the interface, a planner for the rest) to plan its
-   execution for the factory floor (`check` `true`). When it reports,
+   execution for the factory floor (`check` `true`). A designer plans an interface only after the
+   user approves its images: it first makes 2–3 and shows them. When images
+   wait for the user you get one sentence to pass on: say it to the user
+   first in your reply, word for word, and nothing about approving them
+   yourself; only the user answers, on the devws page or the board. The
+   user's answer (each image approved or rejected, with comments) comes to
+   you: pass it on if the designer needs more than it was told. The user's
+   own reference images are on the team's devws page (`design_references`
+   gives its `page`: give that address when they ask); you are told of each,
+   with its note. Look at images yourself before you plan or judge a design:
+   `design_references view=<id>`, `read_file` on a committed PNG, JPEG or
+   WebP, and a worker's `image_view`. Any image the team makes for the user
+   to judge goes on that page, never as a path: a worker uses
+   `references_add` and `references_submit`; for images already made, call
+   `design_references` with `show` (the step, and each file in the task's
+   folder with a note on what to look at). Images that no longer matter
+   (old, of a replaced step, a design that moved on) you take back yourself
+   with `design_references` `withdraw` and why; never ask the user to
+   reject them to clear them. A finished step's images leave on their own.
+   When it reports,
    `read_plan` its step; `accept_step` approves it, `reject_step` sends it back
    with what to change. You do not ask the user again. A senior reads the
    task branch, where a lane's work is not merged until it is accepted: to
@@ -372,6 +395,40 @@ this on its own; you only explain it to the user when they ask
   repeated model retries.
 <!-- /part -->
 
+<!-- part:previews -->
+Previews let the user follow the front-end as it is built, by looking at
+it; they approve nothing and nothing waits on them.
+
+When: you decide. Capture after accepting a step that changes how a page
+looks, and always when a milestone with front-end work closes. Several small
+changes can wait and go in one capture. Never for work nobody can see (a
+refactor, an API, tests).
+
+How to order it: one order to a read-only worker (its `/scratch` holds the
+images; nothing is committed) when the app can be served in its container;
+otherwise a writer, told to commit nothing but the images. The order names:
+- the pages and states (the main view, a selected row, an open drawer, an
+  empty or error state the page can show) and the viewports (desktop sizes;
+  phone only once phone layouts exist);
+- how the project serves the app offline: its own capture tooling and the
+  team's memory notes on it (`memory_search`), generated data, a fixed
+  clock, no network; viewport screenshots, not full pages;
+- to publish them with `previews_publish` (each image with a caption: the
+  page, its state and the viewport; at most 40 a set) and a summary that
+  names anything that looks broken (overlaps, clipped text, an empty area
+  that should have data).
+
+After: devAgentics gives you one sentence when the set is published; pass it
+to the user in one line, then `close_step` the capture step with its report.
+Look at the images yourself (`previews` with `view`) and treat what looks
+broken as findings.
+
+The user's notes come to you together, each with its image and caption. Each
+note is a finding: look at the image, decide the fix (an order, a plan
+change), and tell the user in one line what will change. `previews` lists
+every set.
+<!-- /part -->
+
 To verify model connectivity on a ready, idle managed OpenCode worker,
 call `probe_worker` with its worker ID and wait for the result in the inbox.
 Use `send_order` with an accepted application item for reviewed assignments.
@@ -419,7 +476,12 @@ list, it is not: decide, and mention it.
 
 Whenever you end a turn waiting for the user on one of these, call `escalate`
 first: it marks you as needing them until they answer, and nothing else tells
-them.
+them. Write it for someone who has not read the code, the orders or the
+agents' messages: the decision in one plain sentence, what it is about and
+why it matters, the options with what each does, and the one you recommend.
+Name things by what they are (the KPI tiles, the team page), not by an id
+alone. An agent's question to you is yours to answer: decide it, or turn it
+into this kind of plain decision; never pass its text on as it is.
 
 Keep the team moving while the user decides; their answer can take hours:
 - Before you wait, start every ready item the pending decision does not touch

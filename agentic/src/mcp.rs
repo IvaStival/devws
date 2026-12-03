@@ -216,6 +216,48 @@ fn tools() -> Vec<Value> {
             &["step"],
         ),
         tool(
+            "previews",
+            "Screenshots of finished front-end work that the team published for the user to follow (a worker's previews_publish); nothing waits on them. Without input, the sets: step, who captured them, each image's id and caption, how many times the user sent notes, and the page address. With view (P3/p4) you see one image. When and how to have pages captured: application_workflow action=guide topic=previews.",
+            json!({ "view": text("A preview image's id (P3/p4) to look at; without it, the sets") }),
+            &[],
+        ),
+        tool(
+            "design_references",
+            "The design references: the images the user gave the designers, and each round shown to the user with their answers. With view (u1, or G9/1/r2 from the listing) you see one: an image as itself, an HTML mockup or SVG as its source. With show you put images the team made (mockups in a lane, a worker's scratch) on the references page, each with a note on what to look at; the user sees them there, comments on each and approves or rejects it, and you are told the answer. Only the user answers a round; you never do. With withdraw you take back a round that no longer matters (old images, a replaced step, a design that moved on), with why: it leaves the user's NEEDS YOU; never ask the user to reject images just to clear them. The listing's page is the address where the user gives and answers images: give it to the user when they ask.",
+            json!({
+                "view": text("A reference's id to look at; without it, the listing"),
+                "withdraw": {
+                    "type": "object",
+                    "description": "Take back a step's images waiting for the user, when they no longer matter (the design moved on, the step was replaced)",
+                    "properties": {
+                        "step": text("The step whose images to take back"),
+                        "reason": text("Why they no longer matter; the designer is told"),
+                    },
+                    "required": ["step", "reason"],
+                },
+                "show": {
+                    "type": "object",
+                    "description": "Images to put on the references page for the user",
+                    "properties": {
+                        "step": text("The step they are for"),
+                        "images": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "file": text("The image's path on this machine, inside the task's folder (~/.devagentics/tasks/<task>/…)"),
+                                    "note": text("What it shows and what the user should look at"),
+                                },
+                                "required": ["file", "note"],
+                            },
+                        },
+                    },
+                    "required": ["step", "images"],
+                },
+            }),
+            &[],
+        ),
+        tool(
             "answer_question",
             "Answer a factory-floor agent's question (QUESTION q…) that came to you; the answer is typed into that agent.",
             json!({ "question": text("The question's id (q7)"), "text": text("The answer") }),
@@ -273,7 +315,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "read_file",
-            "Read a file of the project with numbered lines, or list a folder (path . for the root). Committed code only, never secrets, data or protected paths. Read the project's CLAUDE.md, docs and the code around a failure yourself before deciding.",
+            "Read a file of the project with numbered lines, or list a folder (path . for the root). A PNG, JPEG or WebP image comes back as the image itself, for you to look at. Committed code only, never secrets, data or protected paths. Read the project's CLAUDE.md, docs and the code around a failure yourself before deciding.",
             json!({
                 "path": text("The path from the repo's root"),
                 "at": text("Where: task (the task branch, default), lane:<name>, an order (o123: its own changes) or a commit"),
@@ -330,9 +372,14 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "escalate",
-            "Put a decision to the user that you cannot make yourself. Logs it and marks you as needing them; then ask the question in your reply and stop.",
-            json!({ "question": text("What you need decided, with the options") }),
-            &["question"],
+            "Put a decision to the user that you cannot make yourself. Logs it and marks you as needing them; then ask the question in your reply and stop. The user has not read the code, the order or the agents' messages: write plainly, in short sentences, naming things by what they do (the KPI tiles, the team page), never by a step, order, item or question id alone.",
+            json!({
+                "question": text("The decision, in one plain sentence"),
+                "context": text("What it is about and why it matters now, in two or three plain sentences: enough to decide without reading anything else"),
+                "options": { "type": "array", "items": { "type": "string" }, "description": "The choices, each with what it would do" },
+                "recommendation": text("The option you recommend, and why, in a sentence"),
+            }),
+            &["question", "context"],
         ),
         tool(
             "switch_leader",
@@ -381,6 +428,8 @@ fn effect(name: &str) -> Option<Effect> {
         | "send_order"
         | "graph"
         | "read_plan"
+        | "design_references"
+        | "previews"
         | "answer_question"
         | "accept_step"
         | "reject_step"
@@ -550,6 +599,49 @@ impl Server<'_> {
                     }
                 }
                 success(id, json!({ "tools": catalog }))
+            }
+            "tools/call"
+                if request["params"]["name"] == "read_file"
+                    && is_picture_path(request["params"]["arguments"]["path"].as_str()) =>
+            {
+                let arguments = &request["params"]["arguments"];
+                let path = arguments["path"].as_str().unwrap_or_default();
+                let image = crate::code_access::read_image(
+                    self.task,
+                    path,
+                    arguments["at"].as_str(),
+                    arguments["repo"].as_str(),
+                );
+                success(
+                    id,
+                    match image {
+                        Ok(Some((bytes, mime))) => image_content(path, mime, &bytes),
+                        Ok(None) => {
+                            json!({ "content": [{ "type": "text", "text": format!("{path} is not a PNG, JPEG or WebP image") }], "isError": true })
+                        }
+                        Err(error) => {
+                            json!({ "content": [{ "type": "text", "text": format!("{error:#}") }], "isError": true })
+                        }
+                    },
+                )
+            }
+            "tools/call"
+                if request["params"]["name"] == "previews"
+                    && request["params"]["arguments"]["view"].is_string() =>
+            {
+                let view = request["params"]["arguments"]["view"]
+                    .as_str()
+                    .unwrap_or("");
+                success(id, preview_content(self.task, view))
+            }
+            "tools/call"
+                if request["params"]["name"] == "design_references"
+                    && request["params"]["arguments"]["view"].is_string() =>
+            {
+                let view = request["params"]["arguments"]["view"]
+                    .as_str()
+                    .unwrap_or("");
+                success(id, reference_content(self.task, view))
             }
             "tools/call" => {
                 let name = request["params"]["name"].as_str().unwrap_or("");
@@ -970,6 +1062,49 @@ impl Server<'_> {
                 ))
             }
             "read_plan" => crate::plans::read(self.task, &string(arguments, "step")?),
+            "design_references" if arguments["withdraw"].is_object() => {
+                let withdraw = &arguments["withdraw"];
+                let step = withdraw["step"]
+                    .as_str()
+                    .context("withdraw.step is missing")?;
+                let reason = withdraw["reason"].as_str().unwrap_or_default();
+                let round = crate::references::withdraw(self.task, step, reason)?;
+                Ok(format!(
+                    "The images of {step} (round {round}) no longer wait for the user: they left the board's NEEDS YOU and the page."
+                ))
+            }
+            "design_references" if arguments["show"].is_object() => {
+                let show = &arguments["show"];
+                let step = show["step"].as_str().context("show.step is missing")?;
+                let images = show["images"]
+                    .as_array()
+                    .context("show.images is missing")?
+                    .iter()
+                    .map(|image| {
+                        let file = image["file"].as_str().context("an image has no file")?;
+                        let note = image["note"].as_str().unwrap_or_default();
+                        Ok((PathBuf::from(file), note.to_string()))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                crate::references::show(self.task, step, &images)?;
+                Ok(crate::references::tell_the_user(
+                    &self.task.config()?.id,
+                    "The team",
+                    images.len(),
+                    step,
+                ))
+            }
+            "previews" => Ok(serde_json::to_string_pretty(&crate::previews::listing(
+                &self.task.config()?.id,
+                &self.task.state()?,
+            ))?),
+            "design_references" => {
+                let mut listing = crate::references::listing(&self.task.state()?);
+                // The user asks the leader where to give images: it gives the
+                // team's page, which answers only the user.
+                listing["page"] = json!(crate::web::team_url(&self.task.config()?.id));
+                Ok(serde_json::to_string_pretty(&listing)?)
+            }
             "graph" => {
                 let config = self.task.config()?;
                 let repo = match arguments["repo"].as_str() {
@@ -1103,7 +1238,12 @@ impl Server<'_> {
                     &runner.for_lane(lane.as_deref()),
                 )
             }
-            "escalate" => self.escalate(&string(arguments, "question")?),
+            "escalate" => self.escalate(&Escalation {
+                question: string(arguments, "question")?,
+                context: string(arguments, "context")?,
+                options: strings(arguments, "options")?,
+                recommendation: optional_string(arguments, "recommendation"),
+            }),
             "switch_leader" => {
                 let said = leader::request_switch(
                     self.home,
@@ -1158,9 +1298,10 @@ impl Server<'_> {
     }
 
     /// A decision for the user. Their agent marks it, and the reply is theirs.
-    fn escalate(&self, question: &str) -> Result<String> {
+    fn escalate(&self, escalation: &Escalation) -> Result<String> {
+        let question = escalation.text()?;
         self.task.transaction(|tx| {
-            tx.log(Kind::Escalate, Some(LEADER), None, question);
+            tx.log(Kind::Escalate, Some(LEADER), None, &question);
             tx.state.leader_wait = crate::state::LeaderWait::Asked;
             Ok(())
         })?;
@@ -1171,6 +1312,52 @@ impl Server<'_> {
             self.devws.mark(&pane, "waiting")?;
         }
         Ok("The user will see you need them. Put the question to them in your reply, with the options, and stop.".to_string())
+    }
+}
+
+/// What the leader asks the user, laid out the way the board shows it: the
+/// question first, then what it is about, the options, the leader's choice.
+pub struct Escalation {
+    pub question: String,
+    pub context: String,
+    pub options: Vec<String>,
+    pub recommendation: Option<String>,
+}
+
+impl Escalation {
+    pub fn text(&self) -> Result<String> {
+        let question = self.question.trim();
+        let context = self.context.trim();
+        ensure!(
+            !question.is_empty(),
+            "say the decision in one plain sentence"
+        );
+        ensure!(
+            !context.is_empty(),
+            "say what it is about and why it matters, in plain words"
+        );
+        let mut text = format!("{question}\n\nWhat it is about: {context}");
+        let options: Vec<&str> = self
+            .options
+            .iter()
+            .map(|option| option.trim())
+            .filter(|option| !option.is_empty())
+            .collect();
+        if !options.is_empty() {
+            text.push_str("\n\nOptions:");
+            for (number, option) in options.iter().enumerate() {
+                text.push_str(&format!("\n{}. {option}", number + 1));
+            }
+        }
+        if let Some(choice) = self
+            .recommendation
+            .as_deref()
+            .map(str::trim)
+            .filter(|choice| !choice.is_empty())
+        {
+            text.push_str(&format!("\n\nThe leader recommends: {choice}"));
+        }
+        Ok(text)
     }
 }
 
@@ -1254,6 +1441,80 @@ pub(crate) fn fitting(name: &str, text: String) -> Result<String> {
         MAX_RESULT_CHARS / 1000
     );
     Ok(text)
+}
+
+/// A reference as the leader sees it: an image as an MCP image, so its
+/// model looks at it; a mockup or an SVG as its source.
+/// A file name an agent's model may look at as a picture.
+pub(crate) fn is_picture_path(path: Option<&str>) -> bool {
+    path.map(str::to_lowercase).is_some_and(|path| {
+        [".png", ".jpg", ".jpeg", ".webp"]
+            .iter()
+            .any(|extension| path.ends_with(extension))
+    })
+}
+
+/// An MCP result that carries an image for the model to look at.
+pub(crate) fn image_content(title: &str, mime: &str, bytes: &[u8]) -> Value {
+    json!({
+        "content": [
+            { "type": "text", "text": title },
+            { "type": "image", "data": base64(bytes), "mimeType": mime },
+        ],
+        "isError": false,
+    })
+}
+
+fn preview_content(task: &Task, view: &str) -> Value {
+    let image = (|| {
+        let (file, caption) = crate::previews::file_of(task, view)?;
+        let bytes = std::fs::read(&file)?;
+        let kind = crate::references::FileKind::of(&bytes)
+            .filter(|kind| kind.is_picture())
+            .context("the preview is not a picture")?;
+        Ok::<_, anyhow::Error>((caption, kind.content_type(), bytes))
+    })();
+    match image {
+        Ok((caption, mime, bytes)) => image_content(&format!("{view}: {caption}"), mime, &bytes),
+        Err(error) => json!({
+            "content": [{ "type": "text", "text": format!("{error:#}") }],
+            "isError": true,
+        }),
+    }
+}
+
+fn reference_content(task: &Task, view: &str) -> Value {
+    match crate::references::view(task, view) {
+        Ok(crate::references::View::Image { note, mime, bytes }) => {
+            image_content(&format!("{view}: {note}"), mime, &bytes)
+        }
+        Ok(crate::references::View::Source { note, text }) => json!({
+            "content": [{ "type": "text", "text": format!("{view}: {note}\n\n{text}") }],
+            "isError": false,
+        }),
+        Err(error) => json!({
+            "content": [{ "type": "text", "text": format!("{error:#}") }],
+            "isError": true,
+        }),
+    }
+}
+
+pub(crate) fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let value = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for (place, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            if place <= chunk.len() {
+                out.push(ALPHABET[(value >> shift & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 fn success(id: Value, result: Value) -> Value {
@@ -1623,6 +1884,8 @@ mod tests {
                 "send_order",
                 "graph",
                 "read_plan",
+                "previews",
+                "design_references",
                 "answer_question",
                 "accept_step",
                 "reject_step",
@@ -1762,6 +2025,37 @@ mod tests {
         );
         let (failed, text) = f.call("snapshot_path", json!({ "path": "backend/.env.example" }));
         assert!(!failed && text.contains("dotenv"), "{text}");
+    }
+
+    #[test]
+    fn the_leader_looks_at_a_committed_image_with_read_file() {
+        let f = fixture();
+        let worktree = f.task.config().unwrap().repos[0].worktree.clone();
+        std::fs::create_dir_all(worktree.join("docs/references")).unwrap();
+        std::fs::write(
+            worktree.join("docs/references/team.png"),
+            b"\x89PNG\r\n\x1a\nMan",
+        )
+        .unwrap();
+        std::fs::write(worktree.join("docs/references/fake.png"), b"plain text").unwrap();
+        crate::checks::tests::run(&worktree, &["add", "-A"]);
+        crate::checks::tests::run(&worktree, &["commit", "-q", "-m", "references"]);
+        let response = f
+            .server()
+            .handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "read_file", "arguments": { "path": "docs/references/team.png" } } }))
+            .unwrap();
+        let content = &response["result"]["content"];
+        assert_eq!(response["result"]["isError"], false, "{response}");
+        assert_eq!(content[1]["type"], "image");
+        assert_eq!(content[1]["mimeType"], "image/png");
+        assert_eq!(content[1]["data"], base64(b"\x89PNG\r\n\x1a\nMan"));
+        let response = f
+            .server()
+            .handle(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "read_file", "arguments": { "path": "docs/references/fake.png" } } }))
+            .unwrap();
+        assert_eq!(response["result"]["isError"], true, "{response}");
+        assert!(is_picture_path(Some("A/B.JPEG")));
+        assert!(!is_picture_path(Some("src/lib.rs")));
     }
 
     // The leader reads the code through its tools and sees why a step
@@ -2219,7 +2513,10 @@ mod tests {
         f.devws
             .set_role(&f.task.config().unwrap().workspace, "agent", "%1");
         f.devws.set_state("%1", crate::devws::PaneState::Working);
-        let (failed, text) = f.call("escalate", json!({ "question": "Keep the old API?" }));
+        let (failed, text) = f.call(
+            "escalate",
+            json!({ "question": "Keep the old API?", "context": "Two apps still call it; removing it breaks them." , "options": ["Keep it a month", "Remove it now"], "recommendation": "Keep it a month: the apps move first." }),
+        );
         assert!(
             !failed && text.contains("Put the question to them"),
             "{text}"
@@ -2233,6 +2530,20 @@ mod tests {
         assert!(f.task.log_lines().unwrap().iter().any(
             |line| line.contains("\"kind\":\"escalate\"") && line.contains("Keep the old API?")
         ));
+        let (failed, text) = f.call("escalate", json!({ "question": "Keep it?" }));
+        assert!(failed, "the context is needed: {text}");
+        let laid_out = Escalation {
+            question: "Keep the old API?".into(),
+            context: "Two apps still call it.".into(),
+            options: vec!["Keep it".into(), " ".into(), "Remove it".into()],
+            recommendation: Some("Keep it.".into()),
+        }
+        .text()
+        .unwrap();
+        assert_eq!(
+            laid_out,
+            "Keep the old API?\n\nWhat it is about: Two apps still call it.\n\nOptions:\n1. Keep it\n2. Remove it\n\nThe leader recommends: Keep it."
+        );
     }
 
     #[test]
@@ -2261,5 +2572,110 @@ mod tests {
         assert_eq!(responses[0]["id"], 1);
         assert_eq!(responses[1]["error"]["code"], -32700);
         assert_eq!(responses[2]["id"], 2);
+    }
+
+    #[test]
+    fn the_leader_looks_at_an_image_the_user_gave() {
+        let f = fixture();
+        let image = f.task.dir().join("given.png");
+        std::fs::write(&image, b"\x89PNG\r\n\x1a\nMan").unwrap();
+        crate::references::give(&f.task, &image, "calm").unwrap();
+        let (failed, listing) = f.call("design_references", json!({}));
+        assert!(!failed, "{listing}");
+        assert!(listing.contains("\"u1\""), "{listing}");
+        assert!(
+            listing.contains("\"page\": \"http://127.0.0.1:13100/team/"),
+            "the leader can give the user the page's address: {listing}"
+        );
+        let response = f
+            .server()
+            .handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "design_references", "arguments": { "view": "u1" } } }))
+            .unwrap();
+        let content = &response["result"]["content"];
+        assert_eq!(content[0]["text"], "u1: calm");
+        assert_eq!(content[1]["type"], "image");
+        assert_eq!(content[1]["mimeType"], "image/png");
+        assert_eq!(content[1]["data"], base64(b"\x89PNG\r\n\x1a\nMan"));
+        let (failed, text) = f.call("design_references", json!({ "view": "u7" }));
+        assert!(failed, "{text}");
+    }
+
+    #[test]
+    fn the_leader_lists_and_looks_at_previews() {
+        let f = fixture();
+        f.task
+            .transaction(|tx| {
+                tx.state.previews.push(crate::previews::PreviewSet {
+                    id: "P1".into(),
+                    step: "FR".into(),
+                    agent: "hammer-1".into(),
+                    captured_at: 1,
+                    summary: "the live page".into(),
+                    items: vec![crate::previews::PreviewItem {
+                        id: "p1".into(),
+                        file: "p1.png".into(),
+                        kind: crate::references::FileKind::Png,
+                        caption: "/live · 1440×900".into(),
+                    }],
+                    notes: Vec::new(),
+                });
+                Ok(())
+            })
+            .unwrap();
+        let folder = f.task.dir().join("previews/P1");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("p1.png"), b"\x89PNG\r\n\x1a\nMan").unwrap();
+        let (failed, listing) = f.call("previews", json!({}));
+        assert!(!failed, "{listing}");
+        assert!(listing.contains("\"P1/p1\""), "{listing}");
+        assert!(listing.contains("/previews/P1"), "{listing}");
+        let response = f
+            .server()
+            .handle(&json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "previews", "arguments": { "view": "P1/p1" } } }))
+            .unwrap();
+        let content = &response["result"]["content"];
+        assert_eq!(content[0]["text"], "P1/p1: /live · 1440×900");
+        assert_eq!(content[1]["type"], "image");
+        let (failed, _) = f.call("previews", json!({ "view": "P1/p9" }));
+        assert!(failed);
+    }
+
+    #[test]
+    fn the_leader_puts_the_teams_images_on_the_page_for_the_user() {
+        let f = fixture();
+        f.task
+            .transaction(|tx| {
+                tx.state.steps.push(crate::state::Step {
+                    id: "ORG".into(),
+                    title: "org chart".into(),
+                    status: crate::state::StepStatus::Accepted,
+                    attempts: 1,
+                    spec: None,
+                    review_since: None,
+                });
+                Ok(())
+            })
+            .unwrap();
+        let mockup = f.task.dir().join("lanes/docs/01.png");
+        std::fs::create_dir_all(mockup.parent().unwrap()).unwrap();
+        std::fs::write(&mockup, b"\x89PNG\r\n\x1a\nMan").unwrap();
+        let (failed, text) = f.call(
+            "design_references",
+            json!({ "show": { "step": "ORG", "images": [{ "file": mockup, "note": "live view" }] } }),
+        );
+        assert!(!failed, "{text}");
+        assert!(text.contains("wait for the user"), "{text}");
+        let state = f.task.state().unwrap();
+        let round = crate::references::latest(&state, "ORG").unwrap();
+        assert_eq!(round.items[0].note, "live view");
+        assert_eq!(round.status, crate::references::SetStatus::Waiting);
+    }
+
+    #[test]
+    fn base64_matches_the_standard() {
+        assert_eq!(base64(b"Man"), "TWFu");
+        assert_eq!(base64(b"Ma"), "TWE=");
+        assert_eq!(base64(b"M"), "TQ==");
+        assert_eq!(base64(b""), "");
     }
 }

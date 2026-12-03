@@ -329,12 +329,20 @@ waiting for you takes it as your answer.
 | `devagentics task list` | The tasks |
 | `devagentics leader switch <task> [--reason "<why>"]` | Move the leader to its other program once its turn is over |
 | `devagentics leader use <task> <account> [--reason "<why>"]` | Move the leader to that account once its turn is over (the devws menu's Change leader) |
+| `devagentics leader restart <task> [--reason "<why>"]` | Start the leader again on its account once its turn is over, with its handoff: after an update, it loads its new tools and role |
 | `devagentics leader choices <task>` | The accounts that can lead, and how each stands |
 | `devagentics role list [--repo <path>]` | The roles and where each comes from |
 | `devagentics role set <role> [--model M] [--effort E] [--approvals A] [--repo <path>]` | Changes those settings in the role's file; an empty value removes one |
 | `devagentics role choices <role> model\|effort\|approvals [--repo <path>]` | The values the role's program takes for a setting |
 | `devagentics plan write` | Store a plan from standard input (a senior runs it): the overall plan until you approve one, then the execution plan of the step it was ordered |
 | `devagentics plan show <step>` | Print a step's execution plan (a hammer runs it) |
+| `devagentics web` | The devws page on http://127.0.0.1:13100 (`DEVAGENTICS_WEB_PORT`): every team, its images to approve and its reference images; a board starts it when it does not run |
+| `devagentics references url\|list <task>` | The team's page on the devws page; what waits for you and what you answered |
+| `devagentics references give <task> <image> [--note "…"]` | Give the designers an image of your own |
+| `devagentics references show <task> <step> <file>="note" …` | Put images the team made (files in the task's folder) on the page for you to answer, a note each |
+| `devagentics references withdraw <task> <step> --reason "…"` | Take back a step's images that no longer matter; a finished step's leave on their own |
+| `devagentics references view <task> <id>` | Draw one image in this terminal with chafa (`u1`, or `G9/1/r2` from `list`) |
+| `devagentics references answer <task> <step> --approve r1 --reject r2,r3 [--comment-on r1="…"] [--comment "…"]` | Answer a step's waiting references without the page: each one approved or rejected |
 | `devagentics ask "<question>"` | A hammer asks about its order; the senior who planned it is told |
 | `devagentics answer <q…> "<answer>"` | A senior answers; the answer is typed into the hammer |
 | `devagentics report done\|blocked --order <order-id> "<text>"` | An agent reports (run by the agent, in its pane) |
@@ -342,13 +350,14 @@ waiting for you takes it as your answer.
 | `devagentics watch <task> [--once]` | The dispatcher alone, with the log as plain lines |
 | `devagentics mcp <task>` | The leader's tools, as an MCP server on stdio |
 | `devagentics task leader-cli <task> on\|off` | Opt a reviewed task in or out of direct Leader status reads, on any leader program whose shell can be held to that one command (Codex; Claude Code 2.1.331, the versions `scripts/probe_claude_leader.sh` passed; OpenCode 1.19.6); otherwise the leader stays on MCP |
+| `devagentics task compact-at <task> 50\|off` | Have the task's Claude and Codex agents compact their conversation once it fills this share (10–90%) of the model's context: managed workers from their next turn, the leader after `devagentics leader restart <task>`, panel agents when they start again. Claude takes the share (`CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` through `--settings`); Codex takes the share of the model's window in tokens (`model_auto_compact_token_limit`). OpenCode and Antigravity keep their own |
 | `devagentics leader-read <task> progress` | Compact JSON progress from the opted-in task's primary worktree root |
 | `devagentics leader-read <task> order <id>` | Compact JSON order and check evidence from the same worktree root |
 | `devagentics leader-read <task> inbox` | Pending Leader messages, roster and ready work. Acknowledge handled IDs through MCP. |
-| `devagentics leader-read <task> guide <topic>` | A part of the leader's role its prompt leaves out (`accounts`, `reviewed`, `legacy`); the same text as `application_workflow action=guide` |
+| `devagentics leader-read <task> guide <topic>` | A part of the leader's role its prompt leaves out (`accounts`, `reviewed`, `legacy`, `previews`); the same text as `application_workflow action=guide` |
 
 The leader's tools: `task_status`, `approve_plan`, `spawn_agent`, `add_lane`, `add_repo`,
-`send_order`, `read_plan`, `answer_question`, `accept_step`, `reject_step`, `close_step`, `allow_attempts`, `read_check_log`, `snapshot_path`, `read_file`, `search_code`, `git_log`, `git_diff`, `stop_agent`, `set_check`, `read_log`,
+`send_order`, `read_plan`, `design_references`, `previews`, `answer_question`, `accept_step`, `reject_step`, `close_step`, `allow_attempts`, `read_check_log`, `snapshot_path`, `read_file`, `search_code`, `git_log`, `git_diff`, `stop_agent`, `set_check`, `read_log`,
 `escalate`, `switch_leader`, `open_prs`.
 
 ## Roles
@@ -370,6 +379,8 @@ approvals = "on-request"      # optional: Codex's -a, or Claude's permission mod
                               # Claude runs the leader in auto mode, a role
                               # that writes in acceptEdits, the rest in default
 description = "Writes the tests"   # optional: the board's line for the role
+references = false     # optional: shows the user images to approve, and plans
+                       # only from the ones they approve (a designer)
 +++
 You write the tests for the step you are given…
 ```

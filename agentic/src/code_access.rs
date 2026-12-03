@@ -11,6 +11,8 @@ use std::path::PathBuf;
 /// The most a tool returns, under the MCP server's own limit.
 const TOTAL: usize = 60_000;
 const FILE_BYTES: u64 = 2 * 1024 * 1024;
+/// The largest image an agent looks at.
+const IMAGE_BYTES: u64 = 5 * 1024 * 1024;
 const LINE: usize = 1000;
 const DIFF_PER_FILE: usize = 20_000;
 const MATCHES: usize = 200;
@@ -183,6 +185,41 @@ pub fn read_file(
         [_, "blob", object] => blob(&source, path, object, start, lines),
         _ => bail!("cannot read {path}"),
     }
+}
+
+/// A committed picture at `at` (PNG, JPEG or WebP), for an agent to look
+/// at: its bytes and media type. None when the file is not one.
+pub fn read_image(
+    task: &Task,
+    path: &str,
+    at: Option<&str>,
+    repo: Option<&str>,
+) -> Result<Option<(Vec<u8>, &'static str)>> {
+    let source = resolve(task, at, repo)?;
+    let path = path.trim();
+    readable(&source, path)?;
+    let entry = safe_git(&source.worktree, &["ls-tree", &source.commit, "--", path])?;
+    let Some((meta, _)) = entry.split_once('\t') else {
+        bail!("there is no {path} at {}", source.label);
+    };
+    let fields: Vec<&str> = meta.split_whitespace().collect();
+    let [_, "blob", object] = fields.as_slice() else {
+        return Ok(None);
+    };
+    let size: u64 = safe_git(&source.worktree, &["cat-file", "-s", object])?
+        .parse()
+        .context("blob size")?;
+    ensure!(
+        size <= IMAGE_BYTES,
+        "{path} is {} MB: more than an agent can look at ({} MB)",
+        size / (1024 * 1024),
+        IMAGE_BYTES / (1024 * 1024)
+    );
+    let output = safe_git_output(&source.worktree, &["cat-file", "blob", object])?;
+    ensure!(output.status.success(), "cannot read {path}");
+    Ok(crate::references::FileKind::of(&output.stdout)
+        .filter(|kind| kind.is_picture())
+        .map(|kind| (output.stdout, kind.content_type())))
 }
 
 fn list(source: &Source, folder: &str) -> Result<String> {

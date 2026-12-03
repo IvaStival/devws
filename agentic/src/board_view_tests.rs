@@ -19,6 +19,10 @@ pub(crate) fn board() -> Board {
         plan: vec![],
         preview: None,
         approval: None,
+        references: Vec::new(),
+        references_page: None,
+        given_references: 0,
+        previews: Vec::new(),
         details: Default::default(),
         phase: "Approved".into(),
         summary: "Plan approved. 1 working.".into(),
@@ -119,7 +123,10 @@ fn overview_prioritizes_attention_and_keeps_it_visible_in_short_panes() {
         12,
         Some("cannot deliver"),
     ));
-    assert!(text.contains("● 3 need you"), "{text}");
+    assert!(
+        text.contains("● 2 need you"),
+        "the leader's and the dispatcher's, not an agent's question: {text}"
+    );
     assert!(text.contains("cannot deliver"), "{text}");
     assert!(!text.contains("cache 2.5M"), "{text}");
     let taller = plain(&screen(
@@ -273,8 +280,9 @@ fn the_overview_groups_the_team_with_what_each_agent_costs() {
     assert_eq!(
         headings,
         [
-            "NEEDS YOU · 2",
+            "NEEDS YOU · 1",
             "CTO",
+            "QUESTIONS FOR THE LEADER · 1",
             "LEADER BACKLOG · 1",
             "FLOOR · 2",
             "QUEUE · 1",
@@ -295,7 +303,11 @@ fn the_overview_groups_the_team_with_what_each_agent_costs() {
             "a blank line before {section}"
         );
     }
-    assert!(place("question:q9") < place("heading:CTO"));
+    assert!(
+        place("heading:QUESTIONS FOR THE LEADER") < place("question:q9"),
+        "an agent's question is the leader's, under the leader"
+    );
+    assert!(place("heading:CTO") < place("heading:QUESTIONS FOR THE LEADER"));
     assert_eq!(ids[place("heading:CTO") + 1], "leader");
     assert!(place("heading:FLOOR") < place("agent:executor-1"));
     assert!(place("agent:executor-2") < place("queue:o2"));
@@ -351,8 +363,9 @@ fn the_overview_groups_the_team_with_what_each_agent_costs() {
     };
     // Every section is a card, its count in the top edge.
     for top in [
-        "╭─ NEEDS YOU · 2 ─",
+        "╭─ NEEDS YOU · 1 ─",
         "╭─ CTO ─",
+        "╭─ QUESTIONS FOR THE LEADER · 1 ─",
         "╭─ FLOOR · 2 ─",
         "╭─ USAGE ─",
     ] {
@@ -402,7 +415,7 @@ fn the_overview_groups_the_team_with_what_each_agent_costs() {
 }
 
 #[test]
-fn the_done_card_scrolls_with_a_bar_and_too_short_a_pane_is_a_plain_list() {
+fn the_done_card_scrolls_with_a_bar_and_too_short_a_pane_scrolls_its_cards() {
     let board = board_with_history();
     let rows = entries(&board, View::Overview, false, &[], None);
     let mut nav = Navigation::new(View::Overview);
@@ -426,14 +439,14 @@ fn the_done_card_scrolls_with_a_bar_and_too_short_a_pane_is_a_plain_list() {
         "the thumb starts at the top: {text}"
     );
 
-    // Not enough room for the fixed cards and a few done steps: the board is
-    // the plain list, scrolled to the selection.
+    // Not enough room for the fixed cards and a few done steps: the cards
+    // stay whole, on a page scrolled to the selection.
     let short = plain(&screen(&board, &nav, &rows, 70, 16, None));
-    assert!(!short.contains("╭─ CTO"), "{short}");
-    assert!(short.contains("▌NEEDS YOU · 2"), "{short}");
+    assert!(short.contains("╭─ NEEDS YOU · 1"), "{short}");
+    assert!(!short.contains("▌NEEDS YOU"), "{short}");
     assert_eq!(
         list_rows(&rows),
-        rows.iter().filter(|row| row.kind != Kind::Gap).count() + 7 - (99 - DONE_ROWS),
+        rows.iter().filter(|row| row.kind != Kind::Gap).count() + 8 - (99 - DONE_ROWS),
         "DONE counts its fixed height"
     );
 }
@@ -488,7 +501,7 @@ fn the_header_has_the_count_the_tabs_the_progress_and_limit_bars() {
         "{:?}",
         lines[0]
     );
-    assert!(lines[0].ends_with("● 2 need you ─╮"), "{:?}", lines[0]);
+    assert!(lines[0].ends_with("● 1 need you ─╮"), "{:?}", lines[0]);
     let inside = lines
         .iter()
         .skip(1)
@@ -560,13 +573,13 @@ fn the_header_has_the_count_the_tabs_the_progress_and_limit_bars() {
         assert!(line.chars().count() <= 40, "{line:?}");
     }
     assert!(
-        narrow.lines().next().unwrap().contains("2 need you"),
+        narrow.lines().next().unwrap().contains("1 need you"),
         "{narrow}"
     );
     // Too short for the frame: the task and what needs you still show.
     let short = plain(&screen(&board, &nav, &rows, 84, 4, None));
     assert!(
-        short.lines().next().unwrap().contains("2 need you"),
+        short.lines().next().unwrap().contains("1 need you"),
         "{short}"
     );
     assert!(!narrow.contains("wk "), "the week bar goes first: {narrow}");
@@ -909,7 +922,7 @@ fn the_shortest_layout_prioritizes_attention_counts() {
     let entries = entries(&board, nav.view, false, &[], None);
     for height in [1, 2, 3, 4, 7] {
         let text = plain(&screen(&board, &nav, &entries, 38, height, None));
-        assert!(text.contains("2 need you"), "height {height}: {text}");
+        assert!(text.contains("1 need you"), "height {height}: {text}");
     }
 }
 
@@ -1650,6 +1663,15 @@ fn the_plan_view_says_what_each_code_builds_and_what_serves_it_now() {
         behavior: vec![format!("{title}, as the plan says")],
         acceptance: vec!["Protected tests pass unchanged".into()],
         dependencies: vec![],
+        role: "hammer".into(),
+        lane: "front".into(),
+        files: vec!["web/src/components/**".into()],
+        reads: vec![],
+        reuse: vec!["the existing SystemFlowStage".into()],
+        interfaces: vec![],
+        errors: vec![],
+        non_goals: vec![],
+        latest: None,
         tests: None,
         helpers: vec![],
     };
@@ -1673,6 +1695,7 @@ fn the_plan_view_says_what_each_code_builds_and_what_serves_it_now() {
         id: "D".into(),
         version: "1.134.0".into(),
         title: "Ledger Live/History workspaces".into(),
+        description: None,
         items: vec![
             item(
                 "D3",
@@ -1700,7 +1723,7 @@ fn the_plan_view_says_what_each_code_builds_and_what_serves_it_now() {
     let detail = &rows[2].detail;
     for wanted in [
         "D4 · Move evidence inspectors, add system side panel",
-        "Part D · Ledger Live/History workspaces · 1.134.0",
+        "Milestone D · Ledger Live/History workspaces · 1.134.0",
         "What it does\n- Move evidence inspectors, add system side panel, as the plan says",
         "Done when\n- Protected tests pass unchanged",
         "Tests first: D4-AT (waiting)",
@@ -1726,6 +1749,15 @@ fn the_overview_says_what_is_being_built_now_in_plain_words() {
         behavior: vec![],
         acceptance: vec![],
         dependencies: vec![],
+        role: "hammer".into(),
+        lane: "front".into(),
+        files: vec!["web/src/components/**".into()],
+        reads: vec![],
+        reuse: vec!["the existing SystemFlowStage".into()],
+        interfaces: vec![],
+        errors: vec![],
+        non_goals: vec![],
+        latest: None,
         tests: None,
         helpers: vec![],
     };
@@ -1740,12 +1772,16 @@ fn the_overview_says_what_is_being_built_now_in_plain_words() {
             id: "D".into(),
             version: "1.134.0".into(),
             title: "Ledger workspaces".into(),
+            description: None,
             items: vec![item("D6", "Ledger runbook", Some(StepStatus::Accepted))],
         },
         PlanPart {
             id: "E".into(),
             version: "1.135.0".into(),
             title: "Retire observations UI".into(),
+            description: Some(
+                "The old observations screens go; their reads move to the new pages.".into(),
+            ),
             items: vec![
                 item("E0", "Already done", Some(StepStatus::Accepted)),
                 e1,
@@ -1761,9 +1797,11 @@ fn the_overview_says_what_is_being_built_now_in_plain_words() {
         .position(|label| label.starts_with("BUILDING"))
         .expect("a BUILDING card");
     assert_eq!(
-        &labels[card..card + 4],
+        &labels[card..card + 6],
         [
-            "BUILDING · E 1/3 · Retire observations UI",
+            "BUILDING · E 1/3",
+            "◆ Retire observations UI",
+            "  ── steps still to do ──",
             "· E1  Remove legacy observations UI",
             "   now: E1-plan-refresh · planner-20",
             "· E2  Remove dead read APIs",
@@ -1849,4 +1887,236 @@ fn the_overview_says_where_to_open_the_preview() {
             .any(|entry| entry.id == "heading:PREVIEW"),
         "no preview, no section"
     );
+}
+
+#[test]
+fn references_waiting_for_you_say_where_to_see_them() {
+    let mut board = board();
+    board.references = vec![crate::board::ReferencesRow {
+        step: "G9".into(),
+        agent: "designer-10".into(),
+        round: 2,
+        items: vec![
+            crate::board::ReferenceItem {
+                id: "r1".into(),
+                note: "dense table".into(),
+                file: "/x/r1.png".into(),
+                is_image: true,
+            },
+            crate::board::ReferenceItem {
+                id: "r2".into(),
+                note: "cards".into(),
+                file: "/x/r2.html".into(),
+                is_image: false,
+            },
+        ],
+    }];
+    board.references_page = Some("http://127.0.0.1:13100/team/t/".into());
+    let rows = entries(&board, View::Overview, false, &[], None);
+    let row = rows
+        .iter()
+        .find(|entry| entry.id == "references:G9")
+        .unwrap();
+    assert_eq!(row.label, "▣ 2 IMAGES TO APPROVE · G9  ▸ Enter: see them");
+    assert_eq!(
+        row.parts[1],
+        ("2 IMAGES TO APPROVE · G9".chars().count(), Tone::Link),
+        "it looks like something to open"
+    );
+    assert!(
+        row.detail.starts_with(
+            "designer-10 made 2 images for G9. Nothing is planned until you approve them."
+        ),
+        "{}",
+        row.detail
+    );
+    assert!(
+        row.detail
+            .contains("http://127.0.0.1:13100/team/t/review/G9"),
+        "{}",
+        row.detail
+    );
+    assert!(
+        row.detail.contains("- r1 (image): dense table"),
+        "{}",
+        row.detail
+    );
+    assert!(
+        row.detail.contains("- r2 (HTML mockup): cards"),
+        "{}",
+        row.detail
+    );
+    let heading = rows
+        .iter()
+        .position(|entry| entry.id == "heading:NEEDS YOU")
+        .unwrap();
+    let at = rows
+        .iter()
+        .position(|entry| entry.id == "references:G9")
+        .unwrap();
+    assert_eq!(at, heading + 1, "first under NEEDS YOU");
+}
+
+#[test]
+fn the_overview_always_says_where_to_give_images() {
+    let mut board = board();
+    board.references_page = Some("http://127.0.0.1:13100/team/t/".into());
+    board.given_references = 2;
+    let rows = entries(&board, View::Overview, false, &[], None);
+    let row = rows
+        .iter()
+        .find(|entry| entry.id == "references-page")
+        .unwrap();
+    assert_eq!(
+        row.label,
+        "◆ http://127.0.0.1:13100/team/t/ · 2 images of yours · y: copy link · i: images"
+    );
+    assert_eq!(row.parts[1].1, Tone::Link);
+    assert!(
+        row.detail.contains("drop or paste examples"),
+        "{}",
+        row.detail
+    );
+}
+
+#[test]
+fn cards_keep_their_frames_when_one_is_too_tall_and_it_scrolls() {
+    let mut entries = vec![Entry::section("NEEDS YOU", None)];
+    entries.push(Entry::text("a".into(), "a".into(), String::new(), false));
+    entries.push(Entry::section("BUILDING", None));
+    for row in 0..30 {
+        entries.push(Entry::text(
+            format!("b{row}"),
+            "b".into(),
+            String::new(),
+            false,
+        ));
+    }
+    entries.push(Entry::section("CTO", None));
+    entries.push(Entry::text(
+        "leader".into(),
+        "leader".into(),
+        String::new(),
+        false,
+    ));
+    let cards = cards(&entries).unwrap();
+    // 3 + 32 + 3 rows do not fit in 20: BUILDING scrolls in what is left.
+    assert_eq!(card_heights(&cards, 20), Some(vec![1, 12, 1]));
+    assert_eq!(
+        card_heights(&cards, 40),
+        Some(vec![1, 30, 1]),
+        "all of it when it fits"
+    );
+    assert_eq!(card_heights(&cards, 8), None, "too short even to scroll");
+}
+
+#[test]
+fn cards_too_many_for_the_pane_keep_their_frames_and_follow_the_selection() {
+    let mut board = board();
+    for number in 0..40 {
+        board
+            .questions
+            .push(format!("q{number} what about {number}?"));
+    }
+    let rows = entries(&board, View::Overview, false, &[], None);
+    let mut nav = Navigation::new(View::Overview);
+    nav.reconcile(&rows);
+    let last = rows
+        .iter()
+        .rposition(|entry| entry.kind == Kind::Row)
+        .unwrap();
+    nav.index = last;
+    nav.selected = Some(rows[last].id.clone());
+    let (screen, map) = screen_map(&board, &nav, &rows, 84, 30, None);
+    let text = plain(&screen);
+    assert!(text.contains("╭─"), "the cards keep their frames:\n{text}");
+    assert!(!text.contains(" ▌"), "no plain list:\n{text}");
+    assert!(
+        map.rows.iter().any(|(_, index)| *index == last),
+        "the selected row is in sight:\n{text}"
+    );
+}
+
+#[test]
+fn a_long_question_reads_point_by_point() {
+    let text = "the code contradicts four points. (A) coverage: inside data? (B) Team without run: 422? My proposal if you say ok: A data.";
+    assert_eq!(
+        paragraphs(text),
+        "the code contradicts four points.\n\n(A) coverage: inside data?\n\n(B) Team without run: 422?\n\nMy proposal if you say ok: A data."
+    );
+    assert_eq!(
+        paragraphs("a plain (sentence) stays"),
+        "a plain (sentence) stays"
+    );
+}
+
+#[test]
+fn a_step_tells_what_it_does_which_files_and_the_latest_from_its_agent() {
+    use crate::board_plan::{Latest, PlanItem, PlanPart};
+    let mut board = board();
+    board.plan = vec![PlanPart {
+        id: "FR-M1".into(),
+        version: "1.2.0".into(),
+        title: "Refactor foundation".into(),
+        description: None,
+        items: vec![PlanItem {
+            id: "FR-METRICS".into(),
+            title: "Serve KPI tiles per system".into(),
+            status: Some(StepStatus::Ordered),
+            agent: Some("hammer-74".into()),
+            behavior: vec!["GET /systems/{key}/metrics returns the tiles".into()],
+            acceptance: vec!["The metrics tests pass".into()],
+            dependencies: vec!["FR-METRICS-AT".into()],
+            role: "hammer".into(),
+            lane: "back".into(),
+            files: vec!["backend/app/Metrics/**".into()],
+            reads: vec!["backend/app/Systems/Registry.php".into()],
+            reuse: vec!["the existing ObservationPageResource".into()],
+            interfaces: vec!["GET /systems/{key}/metrics".into()],
+            errors: vec!["404 for an unknown system".into()],
+            non_goals: vec!["No caching".into()],
+            latest: Some(Latest {
+                agent: "hammer-74".into(),
+                at: crate::log::now() - 600,
+                text: "Done: the route and the resource. (A) tiles (B) totals".into(),
+            }),
+            tests: None,
+            helpers: vec![],
+        }],
+    }];
+    let rows = entries(&board, View::Overview, false, &[], None);
+    let about = rows.iter().find(|row| row.id == "about:FR-M1").unwrap();
+    assert_eq!(about.label, "◆ Refactor foundation", "the milestone, short");
+    assert!(
+        about
+            .detail
+            .contains("It builds: Serve KPI tiles per system."),
+        "without a description, what its steps build: {}",
+        about.detail
+    );
+    assert!(
+        about.detail.contains("Files: backend/app/Metrics/**"),
+        "{}",
+        about.detail
+    );
+    let step = rows.iter().find(|row| row.id == "item:FR-METRICS").unwrap();
+    for part in [
+        "Who: hammer-74 (hammer, back lane)",
+        "What it does\n- GET /systems/{key}/metrics returns the tiles",
+        "Files it changes\n- backend/app/Metrics/**",
+        "Files it reads, without changing them\n- backend/app/Systems/Registry.php",
+        "Code it builds on\n- the existing ObservationPageResource",
+        "Interfaces it serves",
+        "Errors it handles\n- 404 for an unknown system",
+        "Not part of it\n- No caching",
+        "Done when\n- The metrics tests pass",
+        "Latest from hammer-74 (10 min ago)",
+        "\n\n(B) totals",
+    ] {
+        assert!(
+            step.detail.contains(part),
+            "no {part:?} in:\n{}",
+            step.detail
+        );
+    }
 }

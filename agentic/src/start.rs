@@ -304,6 +304,20 @@ pub fn write_leader_args(
             writable: Vec::new(),
         })
     };
+    let mut arguments = arguments;
+    // The program is the adapter's for a reviewed leader, else the agent's own.
+    let program = match (reviewed, adapter) {
+        (true, Some(crate::providers::ReviewedAdapter::Codex)) if state.codex_team => {
+            crate::providers::Kind::Codex
+        }
+        (true, Some(crate::providers::ReviewedAdapter::Opencode)) => {
+            crate::providers::Kind::Opencode
+        }
+        (true, _) => crate::providers::Kind::Claude,
+        (false, _) => kind,
+    };
+    let compact = crate::context_limit::flags(program, state.compact_at, leader.model.as_deref());
+    agent_args::add_flags(&mut arguments, program, reviewed, compact);
     let args_file = task.dir().join("leader.args");
     agent_args::write_args_file(&args_file, &arguments)?;
     Ok(args_file)
@@ -410,6 +424,7 @@ pub fn start_task_with_workflow(
                     max_attempts: crate::task::DEFAULT_MAX_ATTEMPTS,
                     max_seats: crate::task::DEFAULT_MAX_SEATS,
                     idle_close_minutes: crate::task::DEFAULT_IDLE_CLOSE_MINUTES,
+                    references_port: None,
                     check_profiles: Default::default(),
                     repos: vec![repo.clone()],
                     lanes: Vec::new(),

@@ -10,6 +10,7 @@ mod check_logs;
 mod check_profiles;
 mod checks;
 mod code_access;
+mod context_limit;
 mod details_view;
 mod devws;
 mod executable;
@@ -18,6 +19,7 @@ mod failures;
 mod graph;
 mod history;
 mod home;
+mod http;
 mod idle;
 mod images;
 mod integration;
@@ -35,10 +37,12 @@ mod panel_view;
 mod performance;
 mod plans;
 mod preview;
+mod previews;
 mod providers;
 mod prs;
 mod questions;
 mod recovery;
+mod references;
 mod reviews;
 mod roles;
 mod runner;
@@ -50,12 +54,17 @@ mod status;
 mod task;
 mod team;
 mod telemetry;
+mod terminal_image;
 mod watch;
+mod web;
+mod web_design;
+mod web_previews;
+mod web_team;
 mod worker;
 mod worker_tools;
 mod workflow;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, Subcommand, ValueEnum};
 use devws::{CommandDevws, Devws};
 use home::Home;
@@ -91,6 +100,15 @@ enum Command {
         identity: PathBuf,
         #[arg(long)]
         model: Option<String>,
+    },
+    /// Inside an image's dialog: the placeholders the terminal draws it in
+    #[command(hide = true)]
+    ImagePlaceholders {
+        columns: u16,
+        rows: u16,
+        /// The image's note, shown above it
+        #[arg(long, default_value = "")]
+        caption: String,
     },
     /// A task's preview forwarder: 127.0.0.1 ports to the preview's sockets
     #[command(hide = true)]
@@ -173,6 +191,12 @@ enum Command {
         #[command(subcommand)]
         action: PlanAction,
     },
+    /// Design references: the user's images, and the designers' directions
+    /// the user approves before a designer plans
+    References {
+        #[command(subcommand)]
+        action: ReferencesAction,
+    },
     /// A factory-floor agent asks about its order (in its pane): the senior
     /// who planned it answers, or the leader
     Ask { question: String },
@@ -214,6 +238,10 @@ enum Command {
         #[arg(long, value_enum, default_value_t = board_view::View::Overview)]
         view: board_view::View,
     },
+    /// The devws page (http://127.0.0.1:13100): every team, its images to
+    /// approve and its reference images; one for the machine, which a board
+    /// starts when it does not run
+    Web,
     /// The dispatcher and the log of a task, as plain lines
     Watch {
         task: String,
@@ -334,6 +362,11 @@ enum TaskAction {
     CodexTeam { task: String, switch: Switch },
     /// Prefer direct CLI reads for a reviewed leader on any program
     LeaderCli { task: String, switch: Switch },
+    /// Your agents compact their conversation once it fills this share of
+    /// the model's context (10-90, like 50), or when their program decides
+    /// (off). Claude and Codex take it; managed workers from their next
+    /// turn, the leader and panel agents when they start again
+    CompactAt { task: String, share: String },
     /// You route this task's items by risk (on, the default) or give every
     /// item the standard process (off): the benchmark's control arm, and the
     /// rollback if light items let defects through
@@ -461,6 +494,14 @@ enum LeaderAction {
         #[arg(long)]
         reason: Option<String>,
     },
+    /// Start the leader again on its account once its turn is over, with its
+    /// handoff: it loads its tools and role as installed now
+    Restart {
+        task: String,
+        /// Why, for the log and the new session
+        #[arg(long)]
+        reason: Option<String>,
+    },
     /// The accounts that can lead: name, program and how each stands, tab-separated
     Choices { task: String },
 }
@@ -481,6 +522,57 @@ enum PlanAction {
         /// The task; by default the one whose agent runs in this pane
         #[arg(long)]
         task: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ReferencesAction {
+    /// The page where you see and answer them
+    Url { task: String },
+    /// What waits for your answer, and what you answered
+    List { task: String },
+    /// Give the designers an image of your own
+    Give {
+        task: String,
+        image: PathBuf,
+        /// What to take from it
+        #[arg(long, default_value = "")]
+        note: String,
+    },
+    /// Put images the team made on the page for you to answer: file=note
+    Show {
+        task: String,
+        step: String,
+        /// Each image as path="what to look at"
+        #[arg(required = true)]
+        images: Vec<String>,
+    },
+    /// Take back a step's images waiting for you, when they no longer matter
+    Withdraw {
+        task: String,
+        step: String,
+        /// Why, for the designer and the history
+        #[arg(long)]
+        reason: String,
+    },
+    /// Draw one image in this terminal (u1, or G9/1/r2 from `list`)
+    View { task: String, id: String },
+    /// Answer a step's waiting references: each one approved or rejected
+    Answer {
+        task: String,
+        step: String,
+        /// References you approve (r1,r3)
+        #[arg(long, value_delimiter = ',')]
+        approve: Vec<String>,
+        /// References you reject (r2)
+        #[arg(long, value_delimiter = ',')]
+        reject: Vec<String>,
+        /// A comment on one reference: r2="less shadow"
+        #[arg(long = "comment-on")]
+        comment_on: Vec<String>,
+        /// A comment on the whole round
+        #[arg(long)]
+        comment: Option<String>,
     },
 }
 
@@ -581,6 +673,11 @@ fn run() -> Result<()> {
             agent,
             identity,
         } => worker_tools::mcp(&open(&task)?, &agent, &identity)?,
+        Command::ImagePlaceholders {
+            columns,
+            rows,
+            caption,
+        } => terminal_image::draw_placeholders(columns, rows, &caption)?,
         Command::PreviewForward { task } => preview::forward(&open(&task)?)?,
         Command::OpencodeLeader {
             task,
@@ -738,6 +835,29 @@ fn run() -> Result<()> {
                         "Code reviewers started from now on may run on Codex (read-only)."
                     } else {
                         "Code reviewers started from now on run on Claude."
+                    }
+                );
+            }
+            TaskAction::CompactAt { task, share } => {
+                let share = context_limit::parse(&share)?;
+                open(&task)?.transaction(|tx| {
+                    tx.state.compact_at = share;
+                    let what = match share {
+                        Some(percent) => format!(
+                            "the user had the agents compact at {percent}% of their context"
+                        ),
+                        None => "the user left compacting to each program again".to_string(),
+                    };
+                    tx.log(log::Kind::Leader, None, None, &what);
+                    Ok(())
+                })?;
+                println!(
+                    "{}",
+                    match share {
+                        Some(percent) => format!(
+                            "Claude and Codex agents compact at {percent}% of their context: managed workers from their next turn, the leader after `devagentics leader restart {task}`."
+                        ),
+                        None => "Each program compacts when it decides again.".to_string(),
                     }
                 );
             }
@@ -956,6 +1076,12 @@ fn run() -> Result<()> {
         } => println!(
             "{}",
             leader::request_lead(&home, &open(&task)?, &devws, &agent, reason.as_deref())?
+        ),
+        Command::Leader {
+            action: LeaderAction::Restart { task, reason },
+        } => println!(
+            "{}",
+            leader::request_restart(&open(&task)?, reason.as_deref())?
         ),
         Command::Leader {
             action: LeaderAction::Choices { task },
@@ -1220,14 +1346,140 @@ fn run() -> Result<()> {
                 board_tui::run(&task, &devws, &home, view)?;
             }
         }
+        Command::References { action } => references_command(&home, action)?,
+        Command::Web => web::run(&home)?,
         Command::Watch { task, once } => {
             let task = open(&task)?;
+            if !once && let Err(error) = web::start_in_background(&home) {
+                eprintln!("devagentics: {error:#}");
+            }
             let mut dispatcher = watch::Dispatcher::new(&task, &devws, &home, watch::STALL_GRACE);
             dispatcher.run(
                 &mut std::io::stdout(),
                 Duration::from_secs(1),
                 once.then_some(1),
             )?;
+        }
+    }
+    Ok(())
+}
+
+fn references_command(home: &Home, action: ReferencesAction) -> Result<()> {
+    match action {
+        ReferencesAction::Url { task } => {
+            println!("{}", web::team_url(&Task::open(home, &task)?.config()?.id))
+        }
+        ReferencesAction::List { task } => {
+            let task = Task::open(home, &task)?;
+            let state = task.state()?;
+            for set in &state.references {
+                println!(
+                    "{} round {} by {}: {:?}",
+                    set.step, set.round, set.agent, set.status
+                );
+                for item in &set.items {
+                    let verdict = item.verdict.map_or("-".to_string(), |verdict| {
+                        format!("{verdict:?}").to_lowercase()
+                    });
+                    println!("  {} [{verdict}] {}", item.id, item.note);
+                }
+            }
+            for item in &state.user_references {
+                println!("yours {}: {}", item.id, item.note);
+            }
+            println!("{}", web::team_url(&task.config()?.id));
+        }
+        ReferencesAction::Give { task, image, note } => {
+            let id = references::give(&Task::open(home, &task)?, &image, &note)?;
+            println!("Kept as {id}: every designer reads it before showing directions.");
+        }
+        ReferencesAction::Show { task, step, images } => {
+            let images = images
+                .iter()
+                .map(|entry| {
+                    let (path, note) = entry.split_once('=').with_context(|| {
+                        format!("{entry}: write it as path=\"what to look at\"")
+                    })?;
+                    Ok((PathBuf::from(path), note.trim_matches('"').to_string()))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let task = Task::open(home, &task)?;
+            let round = references::show(&task, &step, &images)?;
+            println!(
+                "{} images of {step} (round {round}) wait for your answer: {}",
+                images.len(),
+                web::review_url(&task.config()?.id, &step)
+            );
+        }
+        ReferencesAction::Withdraw { task, step, reason } => {
+            let round = references::withdraw(&Task::open(home, &task)?, &step, &reason)?;
+            println!("The images of {step} (round {round}) no longer wait for you.");
+        }
+        ReferencesAction::View { task, id } => {
+            let task = Task::open(home, &task)?;
+            let (path, note) = references::file_of(&task, &id)?;
+            println!("{id}: {note}");
+            if std::env::var_os("TMUX").is_some() {
+                return terminal_image::show(&path, &format!("{id} · {note}"));
+            }
+            let (columns, rows) = ratatui::crossterm::terminal::size().unwrap_or((100, 40));
+            let status = std::process::Command::new("chafa")
+                .arg(format!("--size={}x{}", columns, rows.saturating_sub(3)))
+                .arg("--animate=off")
+                .arg(&path)
+                .status()
+                .context("chafa draws images in the terminal: install it (apt install chafa)")?;
+            ensure!(status.success(), "chafa could not draw {}", path.display());
+        }
+        ReferencesAction::Answer {
+            task,
+            step,
+            approve,
+            reject,
+            comment_on,
+            comment,
+        } => {
+            let mut comments = std::collections::BTreeMap::new();
+            for entry in comment_on {
+                let (id, text) = entry
+                    .split_once('=')
+                    .with_context(|| format!("{entry}: write it as r2=\"your comment\""))?;
+                comments.insert(id.trim().to_string(), text.trim_matches('"').to_string());
+            }
+            let mut answers = std::collections::BTreeMap::new();
+            for (ids, verdict) in [
+                (approve, references::Verdict::Approved),
+                (reject, references::Verdict::Rejected),
+            ] {
+                for id in ids {
+                    if answers.contains_key(&id) {
+                        bail!("{id} is both approved and rejected");
+                    }
+                    let comment = comments.get(&id).cloned();
+                    answers.insert(
+                        id,
+                        references::Answer {
+                            verdict,
+                            comment,
+                            example: None,
+                        },
+                    );
+                }
+            }
+            let status = references::answer(
+                &Task::open(home, &task)?,
+                &step,
+                &answers,
+                comment.as_deref(),
+            )?;
+            println!(
+                "{}",
+                if status == references::SetStatus::Approved {
+                    "Approved: the designer plans from the ones you approved."
+                } else {
+                    "All rejected: the designer shows a new round."
+                }
+            );
         }
     }
     Ok(())

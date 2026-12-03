@@ -39,6 +39,11 @@ pub struct State {
     pub codex_team: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub leader_cli: bool,
+    /// The share of the model's context at which the task's agents compact
+    /// their conversation (`devagentics task compact-at`); None leaves it to
+    /// each program.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compact_at: Option<u8>,
     /// The user turned on the code graph (Graphify) for this task's agents
     /// (`devagentics task graph`).
     pub graph_enabled: bool,
@@ -102,6 +107,9 @@ pub struct State {
     /// A move of the leader to its other program that was asked for, with
     /// why: the board makes it once the leader's turn is over (leader.rs).
     pub leader_switch: Option<String>,
+    /// The asked move is a restart on the account the leader runs on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub leader_restart: bool,
     /// The devws agent the user picked to lead when the team was opened; the
     /// leader's role then runs on it (leader.rs `led_by`). None: the role's.
     pub leader_pick: Option<String>,
@@ -117,6 +125,18 @@ pub struct State {
     pub restart_on_next_account: std::collections::BTreeSet<String>,
     /// The application the team started for the user to look at (preview.rs).
     pub preview: Option<crate::preview::Preview>,
+    /// The designers' references, round by round, and the user's answers
+    /// (references.rs).
+    pub references: Vec<crate::references::ReferenceSet>,
+    /// Images the user gave the designers.
+    pub user_references: Vec<crate::references::Reference>,
+    /// Screenshots of finished front-end work, for the user to follow it
+    /// (previews.rs).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub previews: Vec<crate::previews::PreviewSet>,
+    /// How many images the user has given in all, removed ones too: a new
+    /// one never takes an old one's id.
+    pub user_references_given: u32,
     /// Fields this build does not know, written by a newer one, kept as they
     /// are: a process still running the old build after an upgrade saves the
     /// state too, and would otherwise drop them.
@@ -194,6 +214,10 @@ pub struct Agent {
     /// What it had used when it stopped (while it runs, devws is asked).
     #[serde(default)]
     pub usage: Option<crate::devws::Usage>,
+    /// Its role shows the user design references before it plans
+    /// (references.rs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shows_references: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

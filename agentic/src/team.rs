@@ -227,6 +227,7 @@ impl Team<'_> {
                 ready: false,
                 lost: false,
                 usage: None,
+                shows_references: role.shows_references,
             });
             Ok((id, seat))
         })?;
@@ -742,6 +743,15 @@ impl Team<'_> {
                     .collect(),
             })
         };
+        let mut arguments = arguments;
+        if !reviewed {
+            let compact = crate::context_limit::flags(
+                kind,
+                self.task.state()?.compact_at,
+                role.model.as_deref(),
+            );
+            agent_args::add_flags(&mut arguments, kind, false, compact);
+        }
         let directory = self.task.dir().join("agents");
         std::fs::create_dir_all(&directory)?;
         let args_file = directory.join(format!("{id}.args"));
@@ -1196,6 +1206,7 @@ mod tests {
             ready: true,
             lost: false,
             usage: None,
+            shows_references: false,
         };
         let mut state = crate::state::State::default();
         assert_eq!(free_seat(&state, "app", Some("front"), 2).unwrap(), 1);

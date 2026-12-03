@@ -13,6 +13,93 @@ use anyhow::{Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A running preview in one line: its addresses and the time it has left.
+/// A designer's references waiting for your answer (references.rs).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReferencesRow {
+    pub step: String,
+    pub agent: String,
+    pub round: u32,
+    pub items: Vec<ReferenceItem>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReferenceItem {
+    pub id: String,
+    pub note: String,
+    /// The file on this machine; drawn in the terminal when it is an image.
+    pub file: std::path::PathBuf,
+    pub is_image: bool,
+}
+
+fn references_rows(task: &Task, state: &crate::state::State) -> Vec<ReferencesRow> {
+    crate::references::waiting(state)
+        .into_iter()
+        .map(|set| ReferencesRow {
+            step: set.step.clone(),
+            agent: set.agent.clone(),
+            round: set.round,
+            items: set
+                .items
+                .iter()
+                .map(|item| ReferenceItem {
+                    id: item.id.clone(),
+                    note: item.note.clone(),
+                    file: set.folder(task).join(&item.file),
+                    is_image: item.kind.is_image(),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// A set of previews the team published, newest first on the board.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreviewsRow {
+    pub id: String,
+    pub step: String,
+    pub agent: String,
+    pub captured_at: u64,
+    pub summary: String,
+    /// How many times the user sent notes on it.
+    pub notes_sent: usize,
+    /// Each image, its caption as its note.
+    pub items: Vec<ReferenceItem>,
+}
+
+/// How many sets of previews the board lists.
+const PREVIEWS_SHOWN: usize = 3;
+
+fn previews_rows(task: &Task, state: &crate::state::State) -> Vec<PreviewsRow> {
+    crate::previews::recent(state, PREVIEWS_SHOWN)
+        .into_iter()
+        .map(|set| PreviewsRow {
+            id: set.id.clone(),
+            step: set.step.clone(),
+            agent: set.agent.clone(),
+            captured_at: set.captured_at,
+            summary: set.summary.clone(),
+            notes_sent: set.notes.len(),
+            items: set
+                .items
+                .iter()
+                .map(|item| ReferenceItem {
+                    id: item.id.clone(),
+                    note: item.caption.clone(),
+                    file: set.folder(task).join(&item.file),
+                    is_image: true,
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// The team's page on the devws page.
+fn references_page(task: &Task) -> Option<String> {
+    task.config()
+        .ok()
+        .map(|config| crate::web::team_url(&config.id))
+}
+
 /// A plan revision only you may approve: why it is yours, and what it changes
 /// (`execution::changes`), so the question never rests on a summary alone.
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +162,15 @@ pub struct Board {
     pub preview: Option<String>,
     /// The plan revision waiting for your yes or no, with what it changes.
     pub approval: Option<Approval>,
+    /// Designers' references waiting for your answer.
+    pub references: Vec<ReferencesRow>,
+    /// The references page, where you give images and answer the
+    /// designers: its address, or why it is not open.
+    pub references_page: Option<String>,
+    /// How many images you gave the designers.
+    pub given_references: usize,
+    /// The newest sets of previews: finished work to look at.
+    pub previews: Vec<PreviewsRow>,
     /// Full context keyed by stable row identity; presentation never truncates this.
     pub details: BTreeMap<String, String>,
     pub accounts: Vec<Account>,
@@ -788,6 +884,7 @@ impl Board {
         };
         let (leader_review, stale_review) =
             split_reviews(&state.steps, leader_state, crate::log::now());
+        let log = task.log_lines()?;
         Ok(Self {
             phase: if state.paused {
                 "Paused"
@@ -810,9 +907,13 @@ impl Board {
             permissions,
             progress: Progress::of(&state),
             steps: state.steps.iter().map(step_row).collect(),
-            plan: crate::board_plan::parts(&state),
+            plan: crate::board_plan::parts_with_reports(&state, &log),
             preview: state.preview.as_ref().map(preview_line),
             approval: approval(&state),
+            references: references_rows(task, &state),
+            references_page: references_page(task),
+            given_references: state.user_references.len(),
+            previews: previews_rows(task, &state),
             details,
             task: config.id,
             branch: config.branch,
@@ -824,7 +925,7 @@ impl Board {
             default_models,
             roles: rows,
             questions,
-            leader_question: leader_question(&task.log_lines()?, state.leader_wait),
+            leader_question: leader_question(&log, state.leader_wait),
             leader_review,
             stale_review,
             queue,

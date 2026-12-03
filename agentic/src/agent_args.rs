@@ -49,6 +49,18 @@ pub(crate) fn push_option(arguments: &mut Vec<String>, flag: &str, value: Option
     }
 }
 
+/// Adds program flags where each launch's arguments take them: a reviewed
+/// leader's prompt is last; a panel agent's Claude prompt is first and its
+/// variadic `--allowedTools` comes later, and Codex takes `-c` first.
+pub fn add_flags(arguments: &mut Vec<String>, kind: Kind, reviewed: bool, flags: Vec<String>) {
+    let position = match (reviewed, kind) {
+        (_, Kind::Codex) => 0,
+        (true, _) => arguments.len().saturating_sub(1),
+        (false, _) => arguments.len().min(1),
+    };
+    arguments.splice(position..position, flags);
+}
+
 /// Codex's `-c` values are TOML: a string is quoted.
 pub(crate) fn toml_string(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
@@ -93,6 +105,28 @@ mod tests {
     use crate::roles::Source;
     use tempfile::TempDir;
 
+    #[test]
+    fn compact_flags_go_where_each_launch_takes_them() {
+        let flags = || vec!["--settings".to_string(), "{}".into()];
+        let mut panel = vec!["hello".to_string(), "--allowedTools".into(), "Bash".into()];
+        add_flags(&mut panel, Kind::Claude, false, flags());
+        assert_eq!(
+            panel,
+            ["hello", "--settings", "{}", "--allowedTools", "Bash"]
+        );
+        let mut reviewed = vec!["--restricted".to_string(), "hello".into()];
+        add_flags(&mut reviewed, Kind::Claude, true, flags());
+        assert_eq!(reviewed, ["--restricted", "--settings", "{}", "hello"]);
+        let mut codex = vec!["-s".to_string(), "read-only".into(), "hello".into()];
+        add_flags(
+            &mut codex,
+            Kind::Codex,
+            true,
+            vec!["-c".into(), "x=1".into()],
+        );
+        assert_eq!(codex, ["-c", "x=1", "-s", "read-only", "hello"]);
+    }
+
     fn role(
         name: &str,
         agent: &str,
@@ -118,6 +152,7 @@ mod tests {
             source: Source::Builtin,
             fallback: None,
             alternatives: Vec::new(),
+            shows_references: false,
         }
     }
 

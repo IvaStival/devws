@@ -12,6 +12,8 @@ pub struct PlanPart {
     pub id: String,
     pub version: String,
     pub title: String,
+    /// What it delivers, in plain words, when the plan says.
+    pub description: Option<String>,
     pub items: Vec<PlanItem>,
 }
 
@@ -36,6 +38,20 @@ pub struct PlanItem {
     pub behavior: Vec<String>,
     pub acceptance: Vec<String>,
     pub dependencies: Vec<String>,
+    /// Who does it: its role, and the lane it writes in.
+    pub role: String,
+    pub lane: String,
+    /// The files it may change, and those it reads without changing.
+    pub files: Vec<String>,
+    pub reads: Vec<String>,
+    /// The code it builds on, the interfaces it serves, the errors it
+    /// handles, and what is not part of it.
+    pub reuse: Vec<String>,
+    pub interfaces: Vec<String>,
+    pub errors: Vec<String>,
+    pub non_goals: Vec<String>,
+    /// The latest report on it (or its helpers): who, when, and what.
+    pub latest: Option<Latest>,
     /// The item that writes its protected tests: `D4-AT`.
     pub tests: Option<PlanTests>,
     /// The open helper steps serving it: its plan, a diagnosis.
@@ -53,6 +69,14 @@ pub struct PlanTests {
     pub id: String,
     pub status: Option<StepStatus>,
     pub agent: Option<String>,
+}
+
+/// The latest word on an item from the agent doing it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Latest {
+    pub agent: String,
+    pub at: u64,
+    pub text: String,
 }
 
 /// A step the leader added for an item: `D4-invariants-plan`.
@@ -85,6 +109,7 @@ pub fn parts(state: &State) -> Vec<PlanPart> {
             id: id.clone(),
             version: milestone.version.clone(),
             title: milestone.title.clone(),
+            description: milestone.description.clone(),
             items: milestone
                 .required
                 .iter()
@@ -118,9 +143,49 @@ fn plan_item(state: &State, id: &str, contract: &Contract) -> PlanItem {
         behavior: contract.behavior.clone(),
         acceptance: contract.acceptance.clone(),
         dependencies: contract.dependencies.clone(),
+        role: contract.role.clone(),
+        lane: contract.lane.clone(),
+        files: contract.allowed.clone(),
+        reads: contract.supporting_files.clone(),
+        reuse: contract.reuse.clone(),
+        interfaces: contract.interfaces.clone(),
+        errors: contract.errors.clone(),
+        non_goals: contract.non_goals.clone(),
+        latest: None,
         helpers: helpers(state, id),
         tests,
     }
+}
+
+/// The parts with each item's latest report from the log: what the agent
+/// doing it last said, for the user reading the board.
+pub fn parts_with_reports(state: &State, log_lines: &[String]) -> Vec<PlanPart> {
+    let mut parts = parts(state);
+    let mut latest: std::collections::BTreeMap<String, Latest> = Default::default();
+    for line in log_lines {
+        let Ok(entry) = serde_json::from_str::<crate::log::Entry>(line) else {
+            continue;
+        };
+        if entry.kind != crate::log::Kind::Report {
+            continue;
+        }
+        let (Some(step), Some(agent)) = (entry.step, entry.agent) else {
+            continue;
+        };
+        let item = item_of(state, &step).map_or(step, |(id, _)| id.to_string());
+        latest.insert(
+            item,
+            Latest {
+                agent,
+                at: entry.at,
+                text: entry.text,
+            },
+        );
+    }
+    for item in parts.iter_mut().flat_map(|part| part.items.iter_mut()) {
+        item.latest = latest.remove(&item.id);
+    }
+    parts
 }
 
 /// The item a step serves: an item itself, or the longest item id its own

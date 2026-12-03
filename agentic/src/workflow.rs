@@ -906,6 +906,13 @@ mod tests {
                 .unwrap()
                 .contains("For reviewed tasks")
         );
+        let previews = call(&task, "guide", &json!({"topic": "previews"})).unwrap();
+        assert!(
+            previews["text"]
+                .as_str()
+                .unwrap()
+                .contains("previews_publish")
+        );
         let unknown = call(&task, "guide", &json!({"topic": "spikes"})).unwrap_err();
         assert!(unknown.to_string().contains("accounts"), "{unknown}");
     }
@@ -1023,6 +1030,7 @@ mod tests {
                 ready: true,
                 lost: false,
                 usage: None,
+                shows_references: false,
             });
             Ok(())
         })
@@ -1346,6 +1354,22 @@ mod tests {
                     spec: None,
                     review_since: None,
                 });
+                tx.state.integrations.insert(
+                    id.into(),
+                    crate::integration::Journal {
+                        step: id.into(),
+                        review: "r1".into(),
+                        repo: "app".into(),
+                        candidate: crate::integration::Candidate {
+                            source: "s".into(),
+                            target: "t".into(),
+                            tree: "abc".into(),
+                            commit: "c".into(),
+                        },
+                        merged: true,
+                        accepted: id != "S01-B03",
+                    },
+                );
             }
             Ok(())
         })
@@ -1391,6 +1415,14 @@ mod tests {
             crate::failures::FailureKind::RevisionReset
         );
         assert_eq!(crate::failures::work_failures(&state, "S01-B01"), 0);
+        assert!(
+            !state.integrations.contains_key("S01-B01"),
+            "a reset step forgets its last accepted merge"
+        );
+        assert!(
+            state.integrations.contains_key("S01-B02"),
+            "a step the revision left alone keeps its record"
+        );
         let told = state
             .queue
             .iter()

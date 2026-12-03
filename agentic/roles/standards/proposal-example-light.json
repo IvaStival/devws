@@ -42,6 +42,7 @@
       "docs-port": {
         "version": "1.0.1",
         "title": "README port fixed",
+        "description": "The README names the port the app really listens on, so a new user can open it.",
         "required": ["readme-port"]
       }
     }

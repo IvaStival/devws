@@ -58,6 +58,10 @@ pub struct TaskConfig {
     /// 0 keeps every agent until the leader stops it.
     #[serde(default = "default_idle_close_minutes")]
     pub idle_close_minutes: u64,
+    /// Replaced by the devws page (`web.rs`, one port for the machine):
+    /// read, so a task file that has it still loads, and never written.
+    #[serde(default, skip_serializing)]
+    pub references_port: Option<u16>,
     #[serde(default)]
     pub check_profiles: std::collections::BTreeMap<String, crate::check_profiles::RepositoryChecks>,
     #[serde(default)]
@@ -297,6 +301,20 @@ mod tests {
     use crate::log::Kind;
     use tempfile::TempDir;
 
+    #[test]
+    fn a_task_file_with_the_old_references_port_still_loads_and_loses_it() {
+        let config: TaskConfig = toml::from_str(
+            "id = \"t\"\nbranch = \"feat/x\"\nworkspace = \"dev-a\"\nreferences_port = 13100\n",
+        )
+        .unwrap();
+        assert_eq!(config.references_port, Some(13100));
+        assert!(
+            !toml::to_string(&config)
+                .unwrap()
+                .contains("references_port")
+        );
+    }
+
     fn config(id: &str) -> TaskConfig {
         TaskConfig {
             id: id.to_string(),
@@ -306,6 +324,7 @@ mod tests {
             max_attempts: crate::task::DEFAULT_MAX_ATTEMPTS,
             max_seats: crate::task::DEFAULT_MAX_SEATS,
             idle_close_minutes: crate::task::DEFAULT_IDLE_CLOSE_MINUTES,
+            references_port: None,
             check_profiles: Default::default(),
             lanes: Vec::new(),
             routing: Default::default(),

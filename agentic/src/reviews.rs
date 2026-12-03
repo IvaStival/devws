@@ -113,6 +113,14 @@ pub fn checkout(task: &Task, review: &Review) -> std::path::PathBuf {
         .join(format!("review-{}", review.id.trim_start_matches('r')))
 }
 fn evidence(task: &Task, order: &str) -> Result<String> {
+    evidence_at(task, order, None)
+}
+
+/// The order's check evidence, its hash when it still holds. `integrated`
+/// is the commit of a re-check that changed nothing, already on the task
+/// branch: the evidence must be of that commit, and there is no work of the
+/// order's own in its lane to hold to the order's files.
+fn evidence_at(task: &Task, order: &str, integrated: Option<&str>) -> Result<String> {
     let state = task.state()?;
     let evidence = state
         .check_evidence
@@ -131,23 +139,29 @@ fn evidence(task: &Task, order: &str) -> Result<String> {
         .agent(&assignment.agent)
         .context("unknown evidence author")?;
     let workplace = crate::lanes::workplace(task, agent)?;
+    let head = match integrated {
+        Some(commit) => commit.to_string(),
+        None => checks::head(&workplace.worktree)?,
+    };
     ensure!(
         evidence.order == order
             && evidence.base == assignment.base
             && evidence.revision == state.revision(order)
-            && evidence.head == checks::head(&workplace.worktree)?,
+            && evidence.head == head,
         crate::failures::Stale("check evidence is stale".into())
     );
-    let work = checks::inspect(
-        &workplace.worktree,
-        &assignment.base,
-        &assignment.allowed,
-        &assignment.forbidden,
-    )?;
-    ensure!(
-        work.uncommitted.is_empty() && work.follows_the_rules(),
-        "review source violates file policy"
-    );
+    if integrated.is_none() {
+        let work = checks::inspect(
+            &workplace.worktree,
+            &assignment.base,
+            &assignment.allowed,
+            &assignment.forbidden,
+        )?;
+        ensure!(
+            work.uncommitted.is_empty() && work.follows_the_rules(),
+            "review source violates file policy"
+        );
+    }
     crate::check_profiles::validate_configuration(task, &state, assignment, evidence)?;
     let stored: crate::check_profiles::Evidence =
         serde_json::from_slice(&std::fs::read(&evidence.run)?)?;
@@ -779,34 +793,41 @@ pub fn validate(task: &Task, review: &Review) -> Result<()> {
         "review revision is stale"
     );
     let author = state.agent(&order.agent).context("unknown author")?;
-    let workplace = crate::lanes::workplace(task, author)?;
-    ensure!(
-        checks::head(&workplace.worktree)? == review.source,
-        "review source changed"
-    );
-    ensure!(
-        checks::inspect(
-            &workplace.worktree,
-            &review.base,
-            &order.allowed,
-            &order.forbidden
-        )?
-        .uncommitted
-        .is_empty(),
-        "review source is dirty"
-    );
     let config = task.config()?;
     let repo = config
         .repos
         .iter()
         .find(|repo| repo.name == author.repo)
         .context("unknown repo")?;
-    ensure!(
-        crate::history::only_history_since(&repo.worktree, &review.target)?,
-        crate::failures::Stale(
-            "review target changed beyond the team's history: request a fresh review".into()
-        )
-    );
+    // A re-check that changed nothing was reviewed on the task branch's own
+    // commit, already in it: what its lane or the branch did since is not
+    // this step's, and nothing of it merges.
+    let integrated = crate::integration::already_integrated(&repo.worktree, &review.candidate)
+        .then_some(review.candidate.commit.as_str());
+    if integrated.is_none() {
+        let workplace = crate::lanes::workplace(task, author)?;
+        ensure!(
+            checks::head(&workplace.worktree)? == review.source,
+            "review source changed"
+        );
+        ensure!(
+            checks::inspect(
+                &workplace.worktree,
+                &review.base,
+                &order.allowed,
+                &order.forbidden
+            )?
+            .uncommitted
+            .is_empty(),
+            "review source is dirty"
+        );
+        ensure!(
+            crate::history::only_history_since(&repo.worktree, &review.target)?,
+            crate::failures::Stale(
+                "review target changed beyond the team's history: request a fresh review".into()
+            )
+        );
+    }
     ensure!(
         review.candidate.source == review.source
             && review.candidate.target == review.target
@@ -826,7 +847,7 @@ pub fn validate(task: &Task, review: &Review) -> Result<()> {
         "candidate tree changed"
     );
     ensure!(
-        evidence(task, &order.id)? == review.evidence,
+        evidence_at(task, &order.id, integrated)? == review.evidence,
         crate::failures::Stale("review evidence changed".into())
     );
     crate::integration::require_candidate_evidence(task, &repo.name, review)?;

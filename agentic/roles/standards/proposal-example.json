@@ -81,6 +81,7 @@
       "status-release": {
         "version": "1.0.0",
         "title": "Status command ready",
+        "description": "Users can run `status` to see what the service is doing. It ships the command and the tests that pin its output.",
         "required": ["status-tests", "status-command"]
       }
     }

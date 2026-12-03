@@ -10,7 +10,7 @@ use crate::state::StepStatus;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
+use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Widget, Wrap};
 
 const TITLE: Style = Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD);
@@ -113,6 +113,8 @@ pub enum Tone {
     Mark,
     /// Something that is on: an account's switch.
     On,
+    /// Something the user opens: a page, images to look at.
+    Link,
 }
 
 impl Entry {
@@ -424,12 +426,59 @@ fn building_entries(board: &Board) -> Vec<Entry> {
         .max()
         .unwrap_or(0);
     // The progress before the title: a narrow board cuts the title's end.
-    let title = format!("BUILDING · {} {done}/{total} · {}", part.id, part.title);
-    let mut entries = vec![Entry::section(&title, None)];
+    // A short title: the milestone's name is its first row, which opens on
+    // what it builds; the steps follow under a line of their own.
+    let title = format!("BUILDING · {} {done}/{total}", part.id);
+    let mut entries = vec![
+        Entry::section(&title, None),
+        building_about(part, done, total),
+        Entry::note(&format!("{}:steps", part.id), "  ── steps still to do ──"),
+    ];
     for item in part.items.iter().filter(|item| !item.is_done()) {
         entries.extend(item_rows(part, item, width));
     }
     entries
+}
+
+/// The first row of BUILDING: what the milestone delivers, in the plan's
+/// words, or else what its steps build; Enter shows all of it.
+fn building_about(part: &crate::board_plan::PlanPart, done: usize, total: usize) -> Entry {
+    let steps: Vec<&str> = part.items.iter().map(|item| item.title.as_str()).collect();
+    let summary = match &part.description {
+        Some(description) => description.clone(),
+        None => format!("It builds: {}.", steps.join("; ")),
+    };
+    let mut detail = format!(
+        "{} · {}\n\n{summary}\n\n{done} of {total} steps done:\n",
+        part.id, part.title
+    );
+    for item in &part.items {
+        let mark = if item.is_done() { "✓" } else { "·" };
+        detail.push_str(&format!("\n{mark} {}: {}\n", item.id, item.title));
+        if let Some(what) = item.behavior.first() {
+            detail.push_str(&format!("  What: {what}\n"));
+        }
+        if !item.files.is_empty() {
+            let shown: Vec<&str> = item.files.iter().take(4).map(String::as_str).collect();
+            let more = item.files.len().saturating_sub(4);
+            let more = if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            };
+            detail.push_str(&format!("  Files: {}{more}\n", shown.join(", ")));
+        }
+        if let Some(agent) = &item.agent {
+            detail.push_str(&format!("  Now: {agent}\n"));
+        }
+    }
+    detail.push_str("\nEnter on a step below shows all of it: its files, the code it builds on, when it is done, and the latest from its agent.");
+    Entry::text(format!("about:{}", part.id), String::new(), detail, false)
+        .toned(vec![
+            ("◆ ".into(), Tone::Mark),
+            (part.title.clone(), Tone::Link),
+        ])
+        .with_tail("Enter: about")
 }
 
 /// The PLAN view: each part with its progress, each of its items in plain
@@ -506,8 +555,22 @@ fn plan_item_entry(
     } else {
         format!("\nNeeds first: {}", item.dependencies.join(", "))
     };
+    let who = match (&item.agent, item.lane.as_str()) {
+        (Some(agent), "") => format!("{agent} ({})", item.role),
+        (Some(agent), lane) => format!("{agent} ({}, {lane} lane)", item.role),
+        (None, "") => format!("a {} (not started)", item.role),
+        (None, lane) => format!("a {} in the {lane} lane (not started)", item.role),
+    };
+    let latest = item.latest.as_ref().map_or_else(String::new, |latest| {
+        format!(
+            "\n\nLatest from {} ({})\n{}",
+            latest.agent,
+            ago(latest.at),
+            paragraphs(&cut_text(&latest.text, 1200))
+        )
+    });
     let detail = format!(
-        "{} · {}\nPart {} · {} · {}\nState: {}{tests}{needs}{}{}{helpers}",
+        "{} · {}\nMilestone {} · {} · {}\nWho: {who} · State: {}{tests}{needs}{}{}{}{}{}{}{}{}{helpers}{latest}",
         item.id,
         item.title,
         part.id,
@@ -515,6 +578,12 @@ fn plan_item_entry(
         part.version,
         item_state(item.status, item.agent.as_deref()),
         list("What it does", &item.behavior),
+        list("Files it changes", &item.files),
+        list("Files it reads, without changing them", &item.reads),
+        list("Code it builds on", &item.reuse),
+        list("Interfaces it serves", &item.interfaces),
+        list("Errors it handles", &item.errors),
+        list("Not part of it", &item.non_goals),
         list("Done when", &item.acceptance),
     );
     Entry::text(format!("item:{}", item.id), String::new(), detail, false)
@@ -1043,6 +1112,149 @@ fn approval_entry(approval: &crate::board::Approval) -> Entry {
     .toned(vec![("◆ ".into(), Tone::Mark), (label, Tone::Plain)])
 }
 
+/// An agent's open question, `q9 executor-1 → tester: text`, as a row: who
+/// asks whom, and the question laid out in paragraphs.
+fn question_entry(question: &str) -> Entry {
+    let (head, text) = question.split_once(": ").unwrap_or(("", question));
+    let mut words = head.split_whitespace();
+    let id = words.next().unwrap_or(question).to_string();
+    let from = words.next().unwrap_or("").to_string();
+    let to = words.nth(1).unwrap_or("").to_string();
+    let detail = format!(
+        "{from} asks {} ({id}). The leader answers it; nothing is needed from you.\n\n{}",
+        if to == crate::state::LEADER {
+            "the leader".to_string()
+        } else {
+            to.clone()
+        },
+        paragraphs(text)
+    );
+    Entry::text(format!("question:{id}"), String::new(), detail, false).toned(vec![
+        ("? ".into(), Tone::Mark),
+        (format!("{from} → {to}: "), Tone::Muted),
+        (text.to_string(), Tone::Plain),
+    ])
+}
+
+/// How long ago `at` was, in words: "12 min ago".
+fn ago(at: u64) -> String {
+    let seconds = crate::log::now().saturating_sub(at);
+    match seconds {
+        0..60 => "just now".to_string(),
+        60..3600 => format!("{} min ago", seconds / 60),
+        3600..86400 => format!("{} h ago", seconds / 3600),
+        _ => format!("{} days ago", seconds / 86400),
+    }
+}
+
+/// At most `most` characters, with "…" when cut.
+fn cut_text(text: &str, most: usize) -> String {
+    match text.char_indices().nth(most) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_string(),
+    }
+}
+
+/// A long message split where it lists things: before `(A)`, `(B)`, `(1)`…
+/// and before "My proposal", so each point reads on its own.
+pub fn paragraphs(text: &str) -> String {
+    let mut out = String::new();
+    let characters: Vec<char> = text.chars().collect();
+    let mut index = 0;
+    while index < characters.len() {
+        let rest: String = characters[index..].iter().take(12).collect();
+        let marker = characters[index] == '('
+            && characters.get(index + 2) == Some(&')')
+            && characters
+                .get(index + 1)
+                .is_some_and(|mark| mark.is_ascii_uppercase() || mark.is_ascii_digit());
+        if (marker || rest.starts_with("My proposal")) && !out.trim_end().is_empty() {
+            while out.ends_with(' ') {
+                out.pop();
+            }
+            out.push_str("\n\n");
+        }
+        out.push(characters[index]);
+        index += 1;
+    }
+    out
+}
+
+/// A designer's references waiting for you: where to see them, and what
+/// each one is.
+fn references_entry(row: &crate::board::ReferencesRow, page: Option<&str>) -> Entry {
+    let label = format!(
+        "{} TO APPROVE · {}",
+        crate::references::images(row.items.len()).to_uppercase(),
+        row.step
+    );
+    let made_by = if row.agent == crate::state::LEADER {
+        "The team"
+    } else {
+        row.agent.as_str()
+    };
+    let mut detail = format!(
+        "{made_by} made {} for {}. Nothing is planned until you approve them.\n\nEnter: see them here, one by one, and approve or reject each.\nIn the browser, with a comment on each: {}review/{}\n\n",
+        crate::references::images(row.items.len()),
+        row.step,
+        page.unwrap_or(""),
+        row.step,
+    );
+    for item in &row.items {
+        let what = if item.is_image {
+            "image"
+        } else {
+            "HTML mockup"
+        };
+        detail.push_str(&format!("- {} ({what}): {}\n", item.id, item.note));
+    }
+    detail.push_str("\ny: copy the browser link · i: every image, to look at");
+    Entry::text(
+        format!("references:{}", row.step),
+        String::new(),
+        detail,
+        true,
+    )
+    .toned(vec![
+        ("▣ ".into(), Tone::Mark),
+        (label, Tone::Link),
+        ("  ▸ Enter: see them".into(), Tone::Muted),
+    ])
+}
+
+fn previews_entry(row: &crate::board::PreviewsRow, page: Option<&str>) -> Entry {
+    let mut detail = format!(
+        "{} captured {} of {} ({}). Nothing waits on you: look, and add notes where something looks wrong.\n\n{}\n\nEnter: see them here, one by one, with a note on each.\nIn the browser: {}previews/{}\n\n",
+        row.agent,
+        crate::references::images(row.items.len()),
+        row.step,
+        ago(row.captured_at),
+        row.summary,
+        page.unwrap_or(""),
+        row.id,
+    );
+    for item in &row.items {
+        detail.push_str(&format!("- {}: {}\n", item.id, item.note));
+    }
+    let notes = match row.notes_sent {
+        0 => String::new(),
+        _ => " · notes sent".to_string(),
+    };
+    Entry::text(format!("previews:{}", row.id), String::new(), detail, false).toned(vec![
+        ("◆ ".into(), Tone::Mark),
+        (format!("{} · {}", row.id, row.step), Tone::Link),
+        (
+            format!(
+                " · {} · {}{notes}",
+                crate::references::images(row.items.len()),
+                ago(row.captured_at)
+            ),
+            Tone::Muted,
+        ),
+        ("  ▸ Enter: see them".into(), Tone::Muted),
+    ])
+}
+
 /// The Overview: only what needs looking at, as sections the selection moves
 /// through: what needs you, the team (the leader first), the queue's size and
 /// the steps done, newest first. A section with nothing in it is left out.
@@ -1056,26 +1268,19 @@ fn overview(board: &Board, problem: Option<&str>) -> Vec<Entry> {
             true,
         ));
     }
+    // Images to approve come first: nothing is planned until they are answered.
+    needs_you.extend(
+        board
+            .references
+            .iter()
+            .map(|row| references_entry(row, board.references_page.as_deref())),
+    );
     if let Some(question) = &board.leader_question {
-        let label = format!("leader asks: {question}");
+        let first = question.lines().next().unwrap_or(question);
+        let label = format!("leader asks: {first}");
         needs_you.push(
             Entry::text("leader-asks".into(), String::new(), question.clone(), true)
                 .toned(vec![("● ".into(), Tone::Mark), (label, Tone::Plain)]),
-        );
-    }
-    for question in &board.questions {
-        let id = question.split_whitespace().next().unwrap_or(question);
-        needs_you.push(
-            Entry::text(
-                format!("question:{id}"),
-                String::new(),
-                question.clone(),
-                true,
-            )
-            .toned(vec![
-                ("? ".into(), Tone::Mark),
-                (question.clone(), Tone::Plain),
-            ]),
         );
     }
     if let Some(approval) = &board.approval {
@@ -1100,6 +1305,36 @@ fn overview(board: &Board, problem: Option<&str>) -> Vec<Entry> {
         entries.append(&mut needs_you);
     }
     entries.extend(building_entries(board));
+    if !board.previews.is_empty() {
+        entries.push(Entry::section("PREVIEWS", Some(board.previews.len())));
+        entries.extend(
+            board
+                .previews
+                .iter()
+                .map(|row| previews_entry(row, board.references_page.as_deref())),
+        );
+    }
+    if let Some(page) = &board.references_page {
+        entries.push(Entry::section("DEVWS PAGE", None));
+        let images = match board.given_references {
+            0 => "no images of yours yet".to_string(),
+            1 => "1 image of yours".to_string(),
+            count => format!("{count} images of yours"),
+        };
+        entries.push(
+            Entry::text(
+                "references-page".into(),
+                String::new(),
+                format!("This team's page: {page}\n\nThe team and what each agent does, the images waiting for your approval, and your own reference images: drop or paste examples of what you like there, with a note on each, for the leader and the designers. It answers only your own user on this machine; over SSH, forward its port: ssh -N -L 13100:127.0.0.1:13100 <host>.\n\ny: copy the link · i: every image, to look at here\nWithout a browser: devagentics references give <task> <image> --note \"…\""),
+                false,
+            )
+            .toned(vec![
+                ("◆ ".into(), Tone::Mark),
+                (page.clone(), Tone::Link),
+                (format!(" · {images} · y: copy link · i: images"), Tone::Muted),
+            ]),
+        );
+    }
     if let Some(preview) = &board.preview {
         entries.push(Entry::section("PREVIEW", None));
         entries.push(Entry::text(
@@ -1155,6 +1390,18 @@ fn overview(board: &Board, problem: Option<&str>) -> Vec<Entry> {
             ));
             for step in &board.leader_review {
                 entries.push(step_entry(board, step));
+            }
+        }
+        // An agent's question is the leader's to answer, not the user's:
+        // under the leader, out of NEEDS YOU.
+        if group == Group::Cto && !board.questions.is_empty() {
+            entries.push(Entry::gap("questions"));
+            entries.push(Entry::section(
+                "QUESTIONS FOR THE LEADER",
+                Some(board.questions.len()),
+            ));
+            for question in &board.questions {
+                entries.push(question_entry(question));
             }
         }
         // What the leader left: still its work, so out of NEEDS YOU; a
@@ -1469,7 +1716,7 @@ fn text_line(text: impl Into<String>, style: Style, y: u16, width: u16, buffer: 
 fn mark_color(mark: Option<char>) -> Option<Color> {
     match mark? {
         '⠋' => Some(Color::Cyan),
-        '●' | '?' | '×' => Some(Color::Yellow),
+        '●' | '?' | '×' | '▣' => Some(Color::Yellow),
         '✓' => Some(Color::Green),
         '✕' | '⚠' => Some(Color::Red),
         'L' => Some(Color::Magenta),
@@ -1486,6 +1733,7 @@ fn tone_style(tone: Tone, text: &str) -> Style {
             mark_color(text.chars().next()).map_or(Style::new(), |color| Style::new().fg(color))
         }
         Tone::On => BOLD.fg(Color::Green),
+        Tone::Link => BOLD.fg(Color::Cyan).add_modifier(Modifier::UNDERLINED),
     }
 }
 
@@ -1616,26 +1864,51 @@ const MIN_SCROLL_ROWS: usize = 3;
 
 /// How many rows each card shows inside its frame in `body` rows: every card
 /// all of its rows, but the scrolling one, which takes what is left up to
-/// `DONE_ROWS`. None when they do not fit.
+/// `DONE_ROWS`. When they do not fit, the tallest card scrolls too, so the
+/// frames stay. None only when even that does not fit.
 fn card_heights(cards: &[Card], body: usize) -> Option<Vec<usize>> {
-    let fixed: usize = cards
-        .iter()
-        .filter(|card| !card.scrolls())
-        .map(|card| card.rows.len() + 2)
-        .sum();
-    let mut room = body.checked_sub(fixed)?;
+    fit_cards(cards, body, None).or_else(|| {
+        let tallest = cards
+            .iter()
+            .enumerate()
+            .filter(|(_, card)| !card.scrolls())
+            .max_by_key(|(_, card)| card.rows.len())
+            .map(|(index, _)| index)?;
+        fit_cards(cards, body, Some(tallest))
+    })
+}
+
+/// The heights when the scrolling card, and `shrinks` if any, take what is
+/// left: each first its smallest useful height, then `shrinks` all it can,
+/// then the scrolling one up to `DONE_ROWS`.
+fn fit_cards(cards: &[Card], body: usize, shrinks: Option<usize>) -> Option<Vec<usize>> {
+    let flexible = |index: usize, card: &Card| card.scrolls() || Some(index) == shrinks;
+    let least = |card: &Card| card.rows.len().min(MIN_SCROLL_ROWS);
+    let mut room = body;
     let mut heights = Vec::new();
-    for card in cards {
-        if !card.scrolls() {
-            heights.push(card.rows.len());
-            continue;
-        }
-        let inside = room.saturating_sub(2).min(card.rows.len()).min(DONE_ROWS);
-        if inside < card.rows.len().min(MIN_SCROLL_ROWS) {
-            return None;
-        }
-        room -= inside + 2;
-        heights.push(inside);
+    for (index, card) in cards.iter().enumerate() {
+        let height = if flexible(index, card) {
+            least(card)
+        } else {
+            card.rows.len()
+        };
+        room = room.checked_sub(height + 2)?;
+        heights.push(height);
+    }
+    let mut order: Vec<usize> = (0..cards.len())
+        .filter(|&index| flexible(index, &cards[index]))
+        .collect();
+    // The card that shrinks gets the room first: it is the one being read.
+    order.sort_by_key(|&index| cards[index].scrolls());
+    for index in order {
+        let most = if cards[index].scrolls() {
+            cards[index].rows.len().min(DONE_ROWS)
+        } else {
+            cards[index].rows.len()
+        };
+        let more = most.saturating_sub(heights[index]).min(room);
+        heights[index] += more;
+        room -= more;
     }
     Some(heights)
 }
@@ -1789,14 +2062,66 @@ fn draw_cards(
     let Some(cards) = cards(entries) else {
         return false;
     };
-    let Some(heights) = card_heights(&cards, body as usize) else {
-        return false;
-    };
-    let mut y = y;
-    for (card, inside) in cards.iter().zip(heights) {
-        y = draw_card(card, entries, nav, inside, y, width, buffer, drawn);
+    if let Some(heights) = card_heights(&cards, body as usize) {
+        let mut y = y;
+        for (card, inside) in cards.iter().zip(heights) {
+            y = draw_card(card, entries, nav, inside, y, width, buffer, drawn);
+        }
+        return true;
     }
+    draw_card_page(&cards, entries, nav, y, body, width, buffer, drawn);
     true
+}
+
+/// Cards that do not fit the pane even scrolling: each whole (the done card
+/// up to `DONE_ROWS`), on a page the pane is a window onto, which follows
+/// the selection. The frames stay, however many cards there are.
+#[allow(clippy::too_many_arguments)]
+fn draw_card_page(
+    cards: &[Card],
+    entries: &[Entry],
+    nav: &Navigation,
+    y: u16,
+    body: u16,
+    width: u16,
+    buffer: &mut Buffer,
+    drawn: &mut Vec<(u16, usize)>,
+) {
+    let heights: Vec<usize> = cards
+        .iter()
+        .map(|card| {
+            if card.scrolls() {
+                card.rows.len().min(DONE_ROWS)
+            } else {
+                card.rows.len()
+            }
+        })
+        .collect();
+    let total = heights.iter().map(|height| height + 2).sum::<usize>() as u16;
+    let mut page = Buffer::empty(Rect::new(0, 0, width, total));
+    let mut rows = Vec::new();
+    let mut top = 0;
+    for (card, inside) in cards.iter().zip(heights) {
+        top = draw_card(card, entries, nav, inside, top, width, &mut page, &mut rows);
+    }
+    // The selected row stays in sight, with its card's edge under it.
+    let selected = rows
+        .iter()
+        .find(|(_, index)| *index == nav.index)
+        .map_or(0, |(row, _)| *row);
+    let offset = (selected + 2)
+        .saturating_sub(body)
+        .min(total.saturating_sub(body));
+    for line in 0..body.min(total) {
+        for x in 0..width {
+            buffer[(x, y + line)] = page[(x, offset + line)].clone();
+        }
+    }
+    drawn.extend(
+        rows.into_iter()
+            .filter(|(row, _)| *row >= offset && *row < offset + body)
+            .map(|(row, index)| (y + row - offset, index)),
+    );
 }
 
 /// Cells of a limit bar, as in the devws header.
@@ -1842,7 +2167,6 @@ fn limit(label: &str, used: Option<u32>) -> Vec<Span<'static>> {
 /// and a dispatcher that cannot work.
 fn attention(board: &Board, problem: Option<&str>) -> usize {
     usize::from(board.leader_question.is_some())
-        + board.questions.len()
         + board.permissions.len()
         + board
             .roles
@@ -2229,10 +2553,10 @@ const INPUT_ROWS: u16 = 3;
 /// The dialog's last row: what to press.
 fn hint_line(message: Message, width: usize) -> Line<'static> {
     const PLAIN: [&str; 5] = [
-        "Esc/q close · ↑↓ scroll · PgUp/PgDn page · Home/End",
-        "Esc/q close · ↑↓ scroll · PgUp/PgDn",
-        "Esc/q close · ↑↓ scroll",
-        "Esc/q close",
+        "Esc/q close · y copy · ↑↓ scroll · PgUp/PgDn page · Home/End",
+        "Esc/q close · y copy · ↑↓ scroll · PgUp/PgDn",
+        "Esc/q close · y copy · ↑↓ scroll",
+        "Esc/q close · y copy",
         "Esc/q",
     ];
     let fitting = |hints: &[&str]| {
@@ -2331,6 +2655,12 @@ fn dialog_area(content: &str, width: u16, height: u16, anchor: Option<u16>, inpu
     // Two borders and the hint row, and the input box when there is one.
     let input_rows = if input { usize::from(INPUT_ROWS) } else { 0 };
     let wanted = (lines + 3 + input_rows).min(bounds.height as usize) as u16;
+    placed(bounds, wanted, anchor)
+}
+
+/// A dialog `wanted` rows tall in `bounds`: just below the row at `anchor`,
+/// or above it when there is no room below; centered without a row.
+fn placed(bounds: Rect, wanted: u16, anchor: Option<u16>) -> Rect {
     let y = match anchor {
         Some(row) if row + 1 + wanted <= bounds.bottom() => row + 1,
         Some(row) if row >= bounds.y + wanted => row - wanted,
@@ -2340,6 +2670,59 @@ fn dialog_area(content: &str, width: u16, height: u16, anchor: Option<u16>, inpu
         None => bounds.y + (bounds.height - wanted) / 2,
     };
     Rect::new(bounds.x, y, bounds.width, wanted)
+}
+
+/// A menu drawn as given: its own coloured lines, one per row, never
+/// rewrapped, just below the row at `anchor`, scrolled so line `focus`
+/// shows, and its keys on the bottom row.
+pub fn draw_menu(
+    buffer: &mut Buffer,
+    title: &str,
+    lines: Vec<Line<'static>>,
+    focus: usize,
+    keys: &str,
+    anchor: Option<u16>,
+) -> Rect {
+    let bounds = dialog_bounds(buffer.area.width, buffer.area.height);
+    let wanted = (lines.len() + 3).min(bounds.height as usize) as u16;
+    let area = placed(bounds, wanted, anchor);
+    if area.is_empty() {
+        return area;
+    }
+    Clear.render(area, buffer);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(CARD)
+        .style(Style::new().bg(Color::Indexed(234)))
+        .title(Line::styled(format!(" {title} "), TITLE));
+    let inner = block.inner(area);
+    block.render(area, buffer);
+    let body = dialog_body_of(area, false);
+    let scroll = (focus + 1).saturating_sub(body.height as usize) as u16;
+    Paragraph::new(Text::from(lines))
+        .scroll((scroll, 0))
+        .render(body, buffer);
+    if inner.height >= 2 {
+        Line::styled(keys.to_string(), DIM)
+            .render(Rect::new(body.x, inner.bottom() - 1, body.width, 1), buffer);
+    }
+    area
+}
+
+/// A note shortened to its first phrase, for a menu row: the whole note is
+/// shown with the image.
+pub fn short_note(note: &str, most: usize) -> String {
+    let cut = [". ", ": ", " (", "; ", " — "]
+        .iter()
+        .filter_map(|mark| note.find(mark))
+        .min()
+        .unwrap_or(note.len());
+    let first = note[..cut].trim_end_matches('.').trim();
+    if first.chars().count() <= most {
+        first.to_string()
+    } else {
+        format!("{}…", first.chars().take(most - 1).collect::<String>())
+    }
 }
 
 /// The text area of a dialog at `area`, less the hint row when there is room

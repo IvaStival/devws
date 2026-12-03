@@ -10,13 +10,16 @@ use crate::leader;
 use crate::roles::{Group, Roles};
 use crate::task::Task;
 use crate::watch::{self, Dispatcher};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use ratatui::crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
     Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind,
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use std::collections::BTreeMap;
 use std::process::Command;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -100,6 +103,12 @@ fn dispatch(
         && let Ok(mut slot) = problem.lock()
     {
         *slot = Some(format!("preview: {error:#}"));
+    }
+    // The devws page runs on its own; a board starts it when it does not.
+    if let Err(error) = crate::web::start_in_background(home)
+        && let Ok(mut slot) = problem.lock()
+    {
+        *slot = Some(format!("{error:#}"));
     }
     let mut dispatcher = Dispatcher::new(task, devws, home, watch::STALL_GRACE);
     let command = crate::executable::own()
@@ -204,6 +213,640 @@ enum Action {
         about: crate::leader::About,
         text: String,
     },
+    /// Open the answer menu of a step's waiting references.
+    AnswerReferences(String),
+    /// Draw an image full screen with chafa, until a key.
+    ViewImage(std::path::PathBuf, String),
+    /// The user's answer to a step's references, every one of them.
+    /// A step's answer: each image's verdict and comment, and the note on
+    /// all of them.
+    SendReferences(String, BTreeMap<String, ImageAnswer>, Option<String>),
+    /// Copy the references page's address to the user's clipboard.
+    /// The team's page, or a step's images to approve on it.
+    CopyPageAddress(Option<String>),
+    /// The text of the open dialog, to the user's clipboard.
+    CopyText(String),
+    /// Open the list of every reference to draw in the terminal, a step's
+    /// first.
+    BrowseImages(Option<String>),
+    /// Open the menu of a set of previews (`P3`).
+    OpenPreviews(String),
+    /// The user's notes on a set of previews: by image, and a general one.
+    SendPreviewNotes(String, BTreeMap<String, String>, String),
+    /// Copy the browser address of a set of previews.
+    CopyPreviewsAddress(String),
+}
+
+/// Every reference in a list, each drawn in the terminal on Enter: for a
+/// user who cannot open the page (no browser, over SSH).
+#[derive(Debug, PartialEq)]
+struct ImagesMenu {
+    items: Vec<crate::references::GalleryItem>,
+    index: usize,
+    note: Option<String>,
+}
+
+/// The keys of the menus of images.
+const IMAGES_KEYS: &str = "↑↓ move · Enter: open it · y: copy the browser link · Esc: close";
+const ANSWER_KEYS: &str = "↑↓ · Enter: open · a/r · c: comment · n: note · s: send · y: link · Esc";
+
+/// One image's row in a menu: the mark of the chosen one, its id, its note
+/// cut to a phrase, and how it stands.
+fn image_row(chosen: bool, id: &str, note: &str, status: Span<'static>) -> Line<'static> {
+    let base = if chosen {
+        Style::new().bg(Color::Indexed(238))
+    } else {
+        Style::new()
+    };
+    let mark = if chosen { "▸ " } else { "  " };
+    Line::from(vec![
+        Span::styled(mark, base.fg(Color::Yellow)),
+        Span::styled(
+            format!("{id:<6} "),
+            base.fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!("{:<44} ", board_view::short_note(note, 44)),
+            base.fg(Color::White),
+        ),
+        status.patch_style(base),
+    ])
+}
+
+/// The plain text of styled lines, for the tests.
+#[cfg(test)]
+fn plain_text(lines: &[Line]) -> String {
+    lines
+        .iter()
+        .map(|line| {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+impl ImagesMenu {
+    fn key(&mut self, code: KeyCode) -> Option<Action> {
+        let last = self.items.len().saturating_sub(1);
+        match code {
+            KeyCode::Char('k') | KeyCode::Up => self.index = self.index.saturating_sub(1),
+            KeyCode::Char('j') | KeyCode::Down => self.index = (self.index + 1).min(last),
+            KeyCode::Char('v') | KeyCode::Enter => {
+                let item = self.items.get(self.index)?;
+                if item.is_image {
+                    return Some(Action::ViewImage(
+                        item.file.clone(),
+                        format!("{} · {}", item.id, item.note),
+                    ));
+                }
+                self.note = Some(format!(
+                    "{} is an HTML mockup: open it on the page (y copies its address)",
+                    item.id
+                ));
+            }
+            KeyCode::Char('y') => return Some(Action::CopyPageAddress(None)),
+            KeyCode::Esc | KeyCode::Char('q') => return Some(Action::None),
+            _ => {}
+        }
+        None
+    }
+
+    /// Its lines, and which one is chosen.
+    fn lines(&self) -> (Vec<Line<'static>>, usize) {
+        let mut lines = vec![Line::from(vec![Span::styled(
+            "Every image of this team: Enter opens one, with its whole note.",
+            Style::new().add_modifier(Modifier::BOLD),
+        )])];
+        lines.push(Line::styled(
+            self.note.clone().unwrap_or_default(),
+            Style::new().fg(Color::Yellow),
+        ));
+        let first = lines.len();
+        for (index, item) in self.items.iter().enumerate() {
+            let color = match item.status.as_str() {
+                "waiting" => Color::Yellow,
+                "approved" => Color::Green,
+                "rejected" => Color::Red,
+                _ => Color::DarkGray,
+            };
+            lines.push(image_row(
+                index == self.index,
+                &item.id,
+                &item.note,
+                Span::styled(item.status.clone(), Style::new().fg(color)),
+            ));
+        }
+        (lines, first + self.index)
+    }
+
+    #[cfg(test)]
+    fn content(&self) -> String {
+        plain_text(&self.lines().0)
+    }
+}
+
+/// Puts text on the user's clipboard the way the workspace copies: its
+/// yank script (pbcopy, xclip, or OSC 52 through tmux, which reaches the
+/// user's own computer over SSH), else tmux's buffer.
+fn copy_text(text: &str) -> Result<()> {
+    use std::io::Write;
+    let yank = std::env::var_os("HOME")
+        .map(|home| std::path::PathBuf::from(home).join(".tmux/yank.sh"))
+        .filter(|path| path.is_file());
+    let mut command = match yank {
+        Some(script) => Command::new(script),
+        None => {
+            let program = std::env::var("DEVAGENTICS_TMUX").unwrap_or_else(|_| "tmux".to_string());
+            let mut command = Command::new(program);
+            command.args(["load-buffer", "-w", "-"]);
+            command
+        }
+    };
+    let mut child = command
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .context("copying to the clipboard")?;
+    child
+        .stdin
+        .take()
+        .context("copying to the clipboard")?
+        .write_all(text.as_bytes())?;
+    anyhow::ensure!(child.wait()?.success(), "the clipboard refused the copy");
+    Ok(())
+}
+
+/// The step of a references row, or None for the page's own row; nothing
+/// for any other row.
+fn references_row(selected: Option<&str>) -> Option<Option<String>> {
+    match selected? {
+        "references-page" => Some(None),
+        id => id
+            .strip_prefix("references:")
+            .map(|step| Some(step.to_string())),
+    }
+}
+
+/// The menu where a step's images are answered without the browser: each
+/// one approved or rejected, with a comment if the user wants, a note on
+/// all of them, then sent. An image opens over the panels.
+#[derive(Debug, PartialEq)]
+struct ReferencesPicker {
+    row: crate::board::ReferencesRow,
+    verdicts: BTreeMap<String, crate::references::Verdict>,
+    comments: BTreeMap<String, String>,
+    /// The note on the whole round.
+    round_note: String,
+    index: usize,
+    /// What is being typed: a comment on an image (its id), or the round's
+    /// note (None).
+    typing: Option<(Option<String>, String)>,
+    note: Option<String>,
+}
+
+/// An image's answer as the menu sends it: its verdict and comment.
+pub type ImageAnswer = (crate::references::Verdict, Option<String>);
+
+impl ReferencesPicker {
+    fn new(row: crate::board::ReferencesRow) -> Self {
+        Self {
+            row,
+            verdicts: BTreeMap::new(),
+            comments: BTreeMap::new(),
+            round_note: String::new(),
+            index: 0,
+            typing: None,
+            note: None,
+        }
+    }
+
+    /// While a comment is typed every key is text, but Enter (keep it) and
+    /// Esc (drop it).
+    fn type_key(&mut self, code: KeyCode) {
+        let Some((target, text)) = self.typing.as_mut() else {
+            return;
+        };
+        match code {
+            KeyCode::Char(character) => text.push(character),
+            KeyCode::Backspace => {
+                text.pop();
+            }
+            KeyCode::Enter => {
+                let text = text.trim().to_string();
+                match target.take() {
+                    Some(id) if text.is_empty() => {
+                        self.comments.remove(&id);
+                    }
+                    Some(id) => {
+                        self.comments.insert(id, text);
+                    }
+                    None => self.round_note = text,
+                }
+                self.typing = None;
+            }
+            KeyCode::Esc => self.typing = None,
+            _ => {}
+        }
+    }
+
+    fn key(&mut self, code: KeyCode) -> Option<Action> {
+        use crate::references::Verdict;
+        if self.typing.is_some() {
+            self.type_key(code);
+            return None;
+        }
+        let count = self.row.items.len();
+        let item = self.row.items.get(self.index)?.clone();
+        self.note = None;
+        match code {
+            KeyCode::Char('k') | KeyCode::Up => self.index = self.index.saturating_sub(1),
+            KeyCode::Char('j') | KeyCode::Down => self.index = (self.index + 1).min(count - 1),
+            KeyCode::Char('a') => {
+                self.verdicts.insert(item.id, Verdict::Approved);
+            }
+            KeyCode::Char('r') => {
+                self.verdicts.insert(item.id, Verdict::Rejected);
+            }
+            KeyCode::Char('c') => {
+                let text = self.comments.get(&item.id).cloned().unwrap_or_default();
+                self.typing = Some((Some(item.id), text));
+            }
+            KeyCode::Char('n') => self.typing = Some((None, self.round_note.clone())),
+            KeyCode::Char('v') | KeyCode::Enter if item.is_image => {
+                return Some(Action::ViewImage(
+                    item.file,
+                    format!("{} · {}", item.id, item.note),
+                ));
+            }
+            KeyCode::Char('v') | KeyCode::Enter => {
+                self.note = Some(format!(
+                    "{} is an HTML mockup: open it in the browser (y copies the link)",
+                    item.id
+                ));
+            }
+            KeyCode::Char('s') if self.verdicts.len() == count => {
+                let answers = self
+                    .verdicts
+                    .iter()
+                    .map(|(id, verdict)| (id.clone(), (*verdict, self.comments.get(id).cloned())))
+                    .collect();
+                let note = Some(self.round_note.clone()).filter(|note| !note.is_empty());
+                return Some(Action::SendReferences(self.row.step.clone(), answers, note));
+            }
+            KeyCode::Char('s') => {
+                self.note = Some(format!(
+                    "Approve or reject every image first: {} left.",
+                    count - self.verdicts.len()
+                ));
+            }
+            KeyCode::Char('y') => {
+                return Some(Action::CopyPageAddress(Some(self.row.step.clone())));
+            }
+            KeyCode::Esc | KeyCode::Char('q') => return Some(Action::None),
+            _ => {}
+        }
+        None
+    }
+
+    /// Its lines, and which one is chosen.
+    fn lines(&self) -> (Vec<Line<'static>>, usize) {
+        use crate::references::Verdict;
+        let made_by = if self.row.agent == crate::state::LEADER {
+            "The team"
+        } else {
+            self.row.agent.as_str()
+        };
+        let bold = Style::new().add_modifier(Modifier::BOLD);
+        let label = Style::new().fg(Color::DarkGray);
+        let key = Style::new().fg(Color::Cyan);
+        let mut lines = vec![
+            Line::styled(
+                format!(
+                    "{made_by} made {} for {}.",
+                    crate::references::images(self.row.items.len()),
+                    self.row.step
+                ),
+                bold,
+            ),
+            Line::styled(
+                "Nothing is planned until you approve them.",
+                Style::new().fg(Color::Yellow),
+            ),
+            Line::raw(""),
+        ];
+        let first = lines.len();
+        for (index, item) in self.row.items.iter().enumerate() {
+            let mut status = match self.verdicts.get(&item.id) {
+                Some(Verdict::Approved) => "✓ approve".to_string(),
+                Some(Verdict::Rejected) => "✕ reject".to_string(),
+                None => String::new(),
+            };
+            if self.comments.contains_key(&item.id) {
+                status.push_str(" ✎");
+            }
+            let color = match self.verdicts.get(&item.id) {
+                Some(Verdict::Approved) => Color::Green,
+                Some(Verdict::Rejected) => Color::Red,
+                None => Color::DarkGray,
+            };
+            lines.push(image_row(
+                index == self.index,
+                &item.id,
+                &item.note,
+                Span::styled(status, Style::new().fg(color)),
+            ));
+        }
+        let typed = |target: Option<&str>| {
+            self.typing
+                .as_ref()
+                .filter(|(typing, _)| typing.as_deref() == target)
+                .map(|(_, text)| text.clone())
+        };
+        if let Some(item) = self.row.items.get(self.index) {
+            lines.push(Line::raw(""));
+            lines.push(Line::from(vec![
+                Span::styled(format!("{} ", item.id), key.add_modifier(Modifier::BOLD)),
+                Span::styled(board_view::short_note(&item.note, 70), bold),
+            ]));
+            let answer = match self.verdicts.get(&item.id) {
+                Some(Verdict::Approved) => {
+                    Span::styled("✓ approved", Style::new().fg(Color::Green))
+                }
+                Some(Verdict::Rejected) => Span::styled("✕ rejected", Style::new().fg(Color::Red)),
+                None => Span::styled("not yet", Style::new().fg(Color::Yellow)),
+            };
+            lines.push(Line::from(vec![
+                Span::styled("  Your answer   ", label),
+                answer,
+                Span::styled("     a: approve  r: reject", key),
+            ]));
+            lines.push(match typed(Some(&item.id)) {
+                Some(text) => Line::from(vec![
+                    Span::styled("  Your comment  ", label),
+                    Span::styled(
+                        format!("{text}█"),
+                        Style::new().fg(Color::White).bg(Color::Indexed(238)),
+                    ),
+                    Span::styled("  Enter: keep  Esc: drop", key),
+                ]),
+                None => Line::from(vec![
+                    Span::styled("  Your comment  ", label),
+                    Span::raw(
+                        self.comments
+                            .get(&item.id)
+                            .cloned()
+                            .unwrap_or_else(|| "—".into()),
+                    ),
+                    Span::styled("     c: write", key),
+                ]),
+            });
+        }
+        lines.push(Line::raw(""));
+        lines.push(match typed(None) {
+            Some(text) => Line::from(vec![
+                Span::styled("Note on all of them  ", label),
+                Span::styled(
+                    format!("{text}█"),
+                    Style::new().fg(Color::White).bg(Color::Indexed(238)),
+                ),
+                Span::styled("  Enter: keep  Esc: drop", key),
+            ]),
+            None => Line::from(vec![
+                Span::styled("Note on all of them  ", label),
+                Span::raw(if self.round_note.is_empty() {
+                    "—".to_string()
+                } else {
+                    self.round_note.clone()
+                }),
+                Span::styled("     n: write", key),
+            ]),
+        });
+        let left = self.row.items.len() - self.verdicts.len();
+        lines.push(if left == 0 {
+            Line::styled(
+                "Ready: s sends your answer to the leader.",
+                Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
+            )
+        } else {
+            Line::styled(
+                format!("{left} still to approve or reject before you can send."),
+                label,
+            )
+        });
+        if let Some(note) = &self.note {
+            lines.push(Line::styled(note.clone(), Style::new().fg(Color::Yellow)));
+        }
+        (lines, first + self.index)
+    }
+
+    #[cfg(test)]
+    fn content(&self) -> String {
+        plain_text(&self.lines().0)
+    }
+}
+
+/// The keys of the previews' menu.
+const PREVIEWS_KEYS: &str =
+    "↑↓ · Enter: open · n: note · N: general note · s: send · y: link · Esc";
+
+/// The menu of a set of previews: each image opens over the panels, takes a
+/// note, and the notes go to the leader together. Nothing to approve.
+#[derive(Debug, PartialEq)]
+struct PreviewsPicker {
+    row: crate::board::PreviewsRow,
+    notes: BTreeMap<String, String>,
+    general: String,
+    index: usize,
+    /// What is being typed: a note on an image (its id), or the general
+    /// note (None).
+    typing: Option<(Option<String>, String)>,
+    note: Option<String>,
+}
+
+impl PreviewsPicker {
+    fn new(row: crate::board::PreviewsRow) -> Self {
+        Self {
+            row,
+            notes: BTreeMap::new(),
+            general: String::new(),
+            index: 0,
+            typing: None,
+            note: None,
+        }
+    }
+
+    /// While a note is typed every key is text, but Enter (keep it) and Esc
+    /// (drop it).
+    fn type_key(&mut self, code: KeyCode) {
+        let Some((target, text)) = self.typing.as_mut() else {
+            return;
+        };
+        match code {
+            KeyCode::Char(character) => text.push(character),
+            KeyCode::Backspace => {
+                text.pop();
+            }
+            KeyCode::Enter => {
+                let text = text.trim().to_string();
+                match target.take() {
+                    Some(id) if text.is_empty() => {
+                        self.notes.remove(&id);
+                    }
+                    Some(id) => {
+                        self.notes.insert(id, text);
+                    }
+                    None => self.general = text,
+                }
+                self.typing = None;
+            }
+            KeyCode::Esc => self.typing = None,
+            _ => {}
+        }
+    }
+
+    fn key(&mut self, code: KeyCode) -> Option<Action> {
+        if self.typing.is_some() {
+            self.type_key(code);
+            return None;
+        }
+        let last = self.row.items.len().saturating_sub(1);
+        let item = self.row.items.get(self.index)?.clone();
+        self.note = None;
+        match code {
+            KeyCode::Char('k') | KeyCode::Up => self.index = self.index.saturating_sub(1),
+            KeyCode::Char('j') | KeyCode::Down => self.index = (self.index + 1).min(last),
+            KeyCode::Char('v') | KeyCode::Enter => {
+                return Some(Action::ViewImage(
+                    item.file,
+                    format!("{}/{} · {}", self.row.id, item.id, item.note),
+                ));
+            }
+            KeyCode::Char('n') => {
+                let text = self.notes.get(&item.id).cloned().unwrap_or_default();
+                self.typing = Some((Some(item.id), text));
+            }
+            KeyCode::Char('N') => self.typing = Some((None, self.general.clone())),
+            KeyCode::Char('s') if self.notes.is_empty() && self.general.is_empty() => {
+                self.note = Some("Write a note first: n on an image, N on all of them.".into());
+            }
+            KeyCode::Char('s') => {
+                return Some(Action::SendPreviewNotes(
+                    self.row.id.clone(),
+                    self.notes.clone(),
+                    self.general.clone(),
+                ));
+            }
+            KeyCode::Char('y') => return Some(Action::CopyPreviewsAddress(self.row.id.clone())),
+            KeyCode::Esc | KeyCode::Char('q') => return Some(Action::None),
+            _ => {}
+        }
+        None
+    }
+
+    /// Its lines, and which one is chosen.
+    fn lines(&self) -> (Vec<Line<'static>>, usize) {
+        let bold = Style::new().add_modifier(Modifier::BOLD);
+        let label = Style::new().fg(Color::DarkGray);
+        let key = Style::new().fg(Color::Cyan);
+        let mut lines = vec![
+            Line::styled(
+                format!(
+                    "{} captured {} of {}.",
+                    self.row.agent,
+                    crate::references::images(self.row.items.len()),
+                    self.row.step
+                ),
+                bold,
+            ),
+            Line::styled(
+                "Nothing waits on you: add notes where something looks wrong.",
+                Style::new().fg(Color::Cyan),
+            ),
+            Line::raw(""),
+        ];
+        let first = lines.len();
+        for (index, item) in self.row.items.iter().enumerate() {
+            let status = if self.notes.contains_key(&item.id) {
+                "✎ note"
+            } else {
+                ""
+            };
+            lines.push(image_row(
+                index == self.index,
+                &item.id,
+                &item.note,
+                Span::styled(status, Style::new().fg(Color::Yellow)),
+            ));
+        }
+        let typed = |target: Option<&str>| {
+            self.typing
+                .as_ref()
+                .filter(|(typing, _)| typing.as_deref() == target)
+                .map(|(_, text)| text.clone())
+        };
+        let field = |name: &'static str, typing: Option<String>, kept: &str, hint: &'static str| {
+            match typing {
+                Some(text) => Line::from(vec![
+                    Span::styled(name, label),
+                    Span::styled(
+                        format!("{text}█"),
+                        Style::new().fg(Color::White).bg(Color::Indexed(238)),
+                    ),
+                    Span::styled("  Enter: keep  Esc: drop", key),
+                ]),
+                None => Line::from(vec![
+                    Span::styled(name, label),
+                    Span::raw(if kept.is_empty() {
+                        "—".to_string()
+                    } else {
+                        kept.to_string()
+                    }),
+                    Span::styled(hint, key),
+                ]),
+            }
+        };
+        if let Some(item) = self.row.items.get(self.index) {
+            lines.push(Line::raw(""));
+            lines.push(Line::from(vec![
+                Span::styled(format!("{} ", item.id), key.add_modifier(Modifier::BOLD)),
+                Span::styled(board_view::short_note(&item.note, 70), bold),
+            ]));
+            lines.push(field(
+                "  Your note  ",
+                typed(Some(&item.id)),
+                self.notes.get(&item.id).map(String::as_str).unwrap_or(""),
+                "     n: write",
+            ));
+        }
+        lines.push(Line::raw(""));
+        lines.push(field(
+            "Note on all of them  ",
+            typed(None),
+            &self.general,
+            "     N: write",
+        ));
+        lines.push(if self.notes.is_empty() && self.general.is_empty() {
+            Line::styled("No notes yet.", label)
+        } else {
+            Line::styled(
+                "s sends your notes to the leader, together.",
+                Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
+            )
+        });
+        if let Some(note) = &self.note {
+            lines.push(Line::styled(note.clone(), Style::new().fg(Color::Yellow)));
+        }
+        (lines, first + self.index)
+    }
+
+    #[cfg(test)]
+    fn content(&self) -> String {
+        plain_text(&self.lines().0)
+    }
 }
 
 /// The list a group's model on an account is picked from, under its row: the
@@ -364,15 +1007,28 @@ struct Interaction {
     help: bool,
     /// The open model picker, over everything else.
     picker: Option<ModelPicker>,
+    /// The open references menu, over everything else.
+    references: Option<ReferencesPicker>,
+    /// The open menu of a set of previews.
+    previews: Option<PreviewsPicker>,
+    /// The open list of images to draw in the terminal.
+    images: Option<ImagesMenu>,
     /// What the last drawn screen had where, for clicks.
     map: ScreenMap,
 }
 
-const HELP: &str = "Board navigation\n\nTab / Shift-Tab: next / previous view\nj/k or arrows: select row; scroll details\nPgUp/PgDn: move a page\ng/G or Home/End: first / last\nEnter: full details (JSON laid out, lists one item per line); a NEEDS YOU row you opened turns grey, one you answered shows ✉\nIn the details of a NEEDS YOU row, a step or the leader: Enter, m, a click in its box or a paste starts a message to the leader (Enter sends it, nothing when empty; Esc cancels)\nSpace on an account: turn it on/off for this task (ACCOUNTS) or for a group (SENIOR/FLOOR ACCOUNTS)\nEnter on an account under SENIOR/FLOOR ACCOUNTS (opencode too): choose the model the group runs on it for this task, or type one\nClick: select a row; click it again for details\nClick a view's name: show that view\nClick outside details: close them\nEsc: close details or cancel peek\no: go to selected agent\nv: peek selected agent\n1–9: go to numbered agent\np then 1–9: peek numbered agent\nL: return to leader\nl: toggle Activity\nc: toggle completed steps or inactive role catalog\nr: refresh\nz: zoom\n?: help\nq: close details, or quit board (dispatcher stops)";
+const HELP: &str = "Board navigation\n\nTab / Shift-Tab: next / previous view\nj/k or arrows: select row; scroll details\nPgUp/PgDn: move a page\ng/G or Home/End: first / last\nOn a references line (DESIGN REFERENCES, or one in NEEDS YOU): y copies the page's address to your clipboard (over SSH too); i lists every image, Enter draws one in this terminal\nIn a dialog (details, help) the mouse selects text, as anywhere in tmux, and copies it; y copies all of it\nEnter: full details (JSON laid out, lists one item per line); a NEEDS YOU row you opened turns grey, one you answered shows ✉\nIn the details of a NEEDS YOU row, a step or the leader: Enter, m, a click in its box or a paste starts a message to the leader (Enter sends it, nothing when empty; Esc cancels)\nSpace on an account: turn it on/off for this task (ACCOUNTS) or for a group (SENIOR/FLOOR ACCOUNTS)\nEnter on an account under SENIOR/FLOOR ACCOUNTS (opencode too): choose the model the group runs on it for this task, or type one\nClick: select a row; click it again for details\nClick a view's name: show that view\nEsc or q: close details\nEsc: close details or cancel peek\no: go to selected agent\nv: peek selected agent\n1–9: go to numbered agent\np then 1–9: peek numbered agent\nL: return to leader\nl: toggle Activity\nc: toggle completed steps or inactive role catalog\nr: refresh\nz: zoom\n?: help\nq: close details, or quit board (dispatcher stops)";
 
 impl Interaction {
     /// One event from the terminal: a key, or the wheel, which moves `WHEEL`
     /// rows a turn.
+    /// The board takes the mouse for its clicks and wheel, except while a
+    /// dialog of text is open: then the terminal (tmux) has it, so the text
+    /// can be selected and copied as anywhere else.
+    fn wants_mouse(&self) -> bool {
+        !(self.nav.detail || self.help)
+    }
+
     fn apply(
         &mut self,
         event: Event,
@@ -536,6 +1192,45 @@ impl Interaction {
                 board_view::Message::None,
             ));
         }
+        // A menu drops down under the row it is for.
+        let anchor = map
+            .rows
+            .iter()
+            .find(|(_, index)| *index == self.nav.index)
+            .map(|(row, _)| *row);
+        if let Some(menu) = &self.previews {
+            let (lines, focus) = menu.lines();
+            map.dialog = Some(board_view::draw_menu(
+                &mut screen,
+                &format!("Previews {} · {}", menu.row.id, menu.row.step),
+                lines,
+                focus,
+                PREVIEWS_KEYS,
+                anchor,
+            ));
+        }
+        if let Some(menu) = &self.references {
+            let (lines, focus) = menu.lines();
+            map.dialog = Some(board_view::draw_menu(
+                &mut screen,
+                &format!("Images to approve · {}", menu.row.step),
+                lines,
+                focus,
+                ANSWER_KEYS,
+                anchor,
+            ));
+        }
+        if let Some(menu) = &self.images {
+            let (lines, focus) = menu.lines();
+            map.dialog = Some(board_view::draw_menu(
+                &mut screen,
+                &format!("Images · {}", menu.items.len()),
+                lines,
+                focus,
+                IMAGES_KEYS,
+                anchor,
+            ));
+        }
         if let Some(picker) = &self.picker {
             let content = picker.content();
             let typing = picker.typing.is_some();
@@ -574,6 +1269,9 @@ impl Interaction {
             peeking: false,
             help: false,
             picker: None,
+            references: None,
+            previews: None,
+            images: None,
             map: ScreenMap::default(),
         }
     }
@@ -586,6 +1284,36 @@ impl Interaction {
         page: u16,
     ) -> Action {
         self.nav.sent = false;
+        if let Some(menu) = self.previews.as_mut() {
+            let Some(action) = menu.key(code) else {
+                return Action::None;
+            };
+            if !matches!(
+                action,
+                Action::ViewImage(..) | Action::CopyPreviewsAddress(_)
+            ) {
+                self.previews = None;
+            }
+            return action;
+        }
+        if let Some(menu) = self.references.as_mut() {
+            let Some(action) = menu.key(code) else {
+                return Action::None;
+            };
+            if !matches!(action, Action::ViewImage(..) | Action::CopyPageAddress(_)) {
+                self.references = None;
+            }
+            return action;
+        }
+        if let Some(menu) = self.images.as_mut() {
+            let Some(action) = menu.key(code) else {
+                return Action::None;
+            };
+            if matches!(action, Action::None) {
+                self.images = None;
+            }
+            return action;
+        }
         if let Some(picker) = self.picker.as_mut() {
             let Some(action) = picker.key(code) else {
                 return Action::None;
@@ -650,6 +1378,49 @@ impl Interaction {
             KeyCode::Char('c') if matches!(self.nav.view, View::Steps | View::Agents) => {
                 self.nav.expanded = !self.nav.expanded;
                 self.nav.detail = false;
+            }
+            // A dialog's text cannot be selected (the board takes the mouse):
+            // y copies all of it.
+            KeyCode::Char('y') if self.help => return Action::CopyText(HELP.to_string()),
+            KeyCode::Char('y') if self.nav.detail => {
+                if let Some(entry) = selected_entry(&self.nav, entries) {
+                    return Action::CopyText(entry.detail.clone());
+                }
+            }
+            KeyCode::Char('y') if !self.help => {
+                if let Some(step) = references_row(self.nav.selected.as_deref()) {
+                    return Action::CopyPageAddress(step);
+                }
+            }
+            KeyCode::Char('i') if !self.help => {
+                if let Some(step) = references_row(self.nav.selected.as_deref()) {
+                    self.nav.detail = false;
+                    return Action::BrowseImages(step);
+                }
+            }
+            KeyCode::Enter
+                if !self.help
+                    && self
+                        .nav
+                        .selected
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with("previews:")) =>
+            {
+                let set = self.nav.selected.as_deref().unwrap()["previews:".len()..].to_string();
+                self.nav.detail = false;
+                return Action::OpenPreviews(set);
+            }
+            KeyCode::Enter
+                if !self.help
+                    && self
+                        .nav
+                        .selected
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with("references:")) =>
+            {
+                let step = self.nav.selected.as_deref().unwrap()["references:".len()..].to_string();
+                self.nav.detail = false;
+                return Action::AnswerReferences(step);
             }
             KeyCode::Enter
                 if !self.help
@@ -851,6 +1622,28 @@ fn show(
 
 /// The screen: draws the latest reading and answers keys and the wheel; it
 /// never reads the team itself (Loader does).
+/// Draws an image with chafa over the whole pane, until Enter. Text
+/// characters only: enough to recognise a direction, not to judge it.
+fn view_image(file: &std::path::Path) -> Result<()> {
+    let (width, height) = ratatui::crossterm::terminal::size().unwrap_or((80, 24));
+    let size = format!("{}x{}", width, height.saturating_sub(2).max(1));
+    let drawn = std::process::Command::new("chafa")
+        .args(["--size", &size, "--animate", "off"])
+        .arg(file)
+        .status();
+    match drawn {
+        Ok(status) if status.success() => {}
+        Ok(status) => {
+            println!("chafa could not draw it ({status}); open it on the references page.")
+        }
+        Err(_) => println!("chafa is not installed; open it on the references page."),
+    }
+    println!("Enter: back to the board");
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(())
+}
+
 fn screen_loop(
     task: &Task,
     devws: &dyn Devws,
@@ -871,11 +1664,20 @@ fn screen_loop(
     let mut terminal = ratatui::init();
     let result = (|| -> Result<()> {
         execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
+        let mut mouse_taken = true;
         // A pane left on the alternate screen (a board that was killed) keeps
         // its old text there; the first frame would draw only over its own
         // cells and leave the rest showing through.
         terminal.clear()?;
         loop {
+            if ui.wants_mouse() != mouse_taken {
+                mouse_taken = ui.wants_mouse();
+                if mouse_taken {
+                    execute!(std::io::stdout(), EnableMouseCapture)?;
+                } else {
+                    execute!(std::io::stdout(), DisableMouseCapture)?;
+                }
+            }
             match loader.take() {
                 Some(Ok(fresh)) => {
                     if board != fresh && ui.nav.view != View::Activity {
@@ -1010,6 +1812,109 @@ fn screen_loop(
                         loader.refresh();
                         refreshed = Instant::now() - REFRESH;
                     }),
+                    Action::AnswerReferences(step) => {
+                        match board.references.iter().find(|row| row.step == step) {
+                            Some(row) => {
+                                ui.references = Some(ReferencesPicker::new(row.clone()));
+                                Ok(())
+                            }
+                            None => {
+                                Err(anyhow::anyhow!("{step}'s references were answered already"))
+                            }
+                        }
+                    }
+                    Action::ViewImage(file, caption) if std::env::var_os("TMUX").is_some() => {
+                        crate::terminal_image::show(&file, &caption)
+                    }
+                    Action::ViewImage(file, _) => {
+                        ratatui::restore();
+                        let shown = view_image(&file);
+                        terminal = ratatui::init();
+                        execute!(std::io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
+                        mouse_taken = true;
+                        terminal.clear()?;
+                        shown
+                    }
+                    Action::CopyPageAddress(step) => task
+                        .config()
+                        .map(|config| match &step {
+                            Some(step) => crate::web::review_url(&config.id, step),
+                            None => crate::web::team_url(&config.id),
+                        })
+                        .and_then(|url| copy_text(&url).map(|()| url))
+                        .map(|url| {
+                            local_problem =
+                                Some(format!("Copied {url}: paste it in your browser."));
+                        }),
+                    Action::CopyText(text) => copy_text(&text).map(|()| {
+                        local_problem = Some(format!(
+                            "Copied the dialog ({} lines): paste it anywhere.",
+                            text.lines().count()
+                        ));
+                    }),
+                    Action::BrowseImages(step) => task.state().and_then(|state| {
+                        let items = crate::references::gallery(task, &state, step.as_deref());
+                        anyhow::ensure!(
+                            !items.is_empty(),
+                            "no images yet: give some on the references page"
+                        );
+                        ui.images = Some(ImagesMenu {
+                            items,
+                            index: 0,
+                            note: None,
+                        });
+                        Ok(())
+                    }),
+                    Action::OpenPreviews(set) => {
+                        match board.previews.iter().find(|row| row.id == set) {
+                            Some(row) => {
+                                ui.previews = Some(PreviewsPicker::new(row.clone()));
+                                Ok(())
+                            }
+                            None => Err(anyhow::anyhow!("previews {set} are no longer listed")),
+                        }
+                    }
+                    Action::SendPreviewNotes(set, notes, general) => {
+                        crate::previews::send_notes(task, &set, &general, &notes).map(|()| {
+                            local_problem =
+                                Some(format!("Your notes on {set} went to the leader."));
+                            entries_dirty = true;
+                            loader.refresh();
+                            refreshed = Instant::now() - REFRESH;
+                        })
+                    }
+                    Action::CopyPreviewsAddress(set) => task
+                        .config()
+                        .map(|config| crate::web::previews_url(&config.id, &set))
+                        .and_then(|url| copy_text(&url).map(|()| url))
+                        .map(|url| {
+                            local_problem =
+                                Some(format!("Copied {url}: paste it in your browser."));
+                        }),
+                    Action::SendReferences(step, answers, round_note) => {
+                        let answers = answers
+                            .into_iter()
+                            .map(|(id, (verdict, comment))| {
+                                (
+                                    id,
+                                    crate::references::Answer {
+                                        verdict,
+                                        comment,
+                                        example: None,
+                                    },
+                                )
+                            })
+                            .collect();
+                        crate::references::answer(task, &step, &answers, round_note.as_deref()).map(
+                            |_| {
+                                local_problem =
+                                    Some(format!("Your answer on {step} went to the leader."));
+                                entries_dirty = true;
+                                loader.refresh();
+                                refreshed = Instant::now() - REFRESH;
+                            },
+                        )
+                    }
                     Action::ChooseModel(group, account) => devws.agent_kind(&account).map(|kind| {
                         ui.picker = Some(model_picker(&board, devws, group, &account, kind));
                     }),
@@ -1813,6 +2718,52 @@ mod tests {
     }
 
     #[test]
+    fn the_images_menu_opens_right_under_its_needs_you_line() {
+        let mut board = board_view::tests::board();
+        let row = crate::board::ReferencesRow {
+            step: "G9".into(),
+            agent: "designer-1".into(),
+            round: 1,
+            items: vec![crate::board::ReferenceItem {
+                id: "r1".into(),
+                note: "Live view, current agents only (1200 wide). Look at: the chart column"
+                    .into(),
+                file: "/x/r1.png".into(),
+                is_image: true,
+            }],
+        };
+        board.references = vec![row.clone()];
+        let entries = board_view::entries(&board, View::Overview, false, &[], None);
+        let mut ui = Interaction::new(View::Overview);
+        ui.nav.reconcile(&entries);
+        ui.nav.index = entries
+            .iter()
+            .position(|entry| entry.id == "references:G9")
+            .unwrap();
+        ui.nav.selected = Some("references:G9".into());
+        ui.references = Some(ReferencesPicker::new(row));
+        let (screen, map) = ui.screen(&board, &entries, 100, 60, None);
+        let line = map
+            .rows
+            .iter()
+            .find(|(_, index)| entries[*index].id == "references:G9")
+            .map(|(y, _)| *y)
+            .unwrap();
+        let text = board_view::plain(&screen);
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(
+            lines[usize::from(line) + 1].contains("Images to approve · G9"),
+            "the menu's top is the next row:\n{text}"
+        );
+        let image = lines.iter().find(|row| row.contains("r1 ")).unwrap();
+        assert!(image.contains("Live view, current agents only"), "{image}");
+        assert!(
+            !image.contains("Look at"),
+            "the whole note waits for the image: {image}"
+        );
+    }
+
+    #[test]
     fn a_click_selects_a_row_opens_it_shows_a_view_and_closes_the_dialog() {
         use ratatui::crossterm::event::{KeyModifiers, MouseEvent};
         let board = board_view::tests::board();
@@ -1886,5 +2837,287 @@ mod tests {
             View::Agents,
             "a click on a view's name shows it"
         );
+    }
+
+    #[test]
+    fn a_references_line_copies_the_address_and_lists_the_images() {
+        assert_eq!(references_row(Some("references-page")), Some(None));
+        assert_eq!(
+            references_row(Some("references:G9")),
+            Some(Some("G9".to_string()))
+        );
+        assert_eq!(references_row(Some("leader")), None);
+        assert_eq!(references_row(None), None);
+
+        let item = |id: &str, is_image| crate::references::GalleryItem {
+            id: id.into(),
+            status: "waiting".into(),
+            note: "x".into(),
+            file: format!("/x/{id}").into(),
+            is_image,
+        };
+        let mut menu = ImagesMenu {
+            items: vec![item("u1", true), item("G9/1/r2", false)],
+            index: 0,
+            note: None,
+        };
+        assert_eq!(
+            menu.key(KeyCode::Enter),
+            Some(Action::ViewImage("/x/u1".into(), "u1 · x".into()))
+        );
+        assert_eq!(menu.key(KeyCode::Char('j')), None);
+        assert_eq!(menu.key(KeyCode::Char('j')), None, "it stops at the last");
+        assert_eq!(menu.key(KeyCode::Enter), None);
+        assert!(menu.content().contains("▸ G9/1/r2"), "{}", menu.content());
+        assert!(menu.content().contains("open it on the page"));
+        assert_eq!(
+            menu.key(KeyCode::Char('y')),
+            Some(Action::CopyPageAddress(None))
+        );
+        assert_eq!(menu.key(KeyCode::Esc), Some(Action::None));
+    }
+
+    #[test]
+    fn a_dialog_of_text_leaves_the_mouse_to_the_terminal_to_select_it() {
+        let mut ui = Interaction::new(View::Overview);
+        assert!(ui.wants_mouse(), "the board's clicks and wheel");
+        ui.nav.detail = true;
+        assert!(!ui.wants_mouse(), "details: select their text");
+        ui.nav.detail = false;
+        ui.help = true;
+        assert!(!ui.wants_mouse(), "help: select its text");
+    }
+
+    #[test]
+    fn y_copies_the_open_dialog() {
+        let board = board_view::tests::board();
+        let entries = board_view::entries(&board, View::Overview, false, &[], None);
+        let mut ui = Interaction::new(View::Overview);
+        ui.nav.reconcile(&entries);
+        let leader = entries
+            .iter()
+            .position(|entry| entry.id == "leader")
+            .unwrap();
+        ui.nav.index = leader;
+        ui.nav.selected = Some("leader".into());
+        ui.nav.detail = true;
+        assert_eq!(
+            ui.key(KeyCode::Char('y'), &board, &entries, 10),
+            Action::CopyText(entries[leader].detail.clone())
+        );
+        ui.nav.detail = false;
+        ui.help = true;
+        assert_eq!(
+            ui.key(KeyCode::Char('y'), &board, &entries, 10),
+            Action::CopyText(HELP.to_string())
+        );
+    }
+
+    fn previews_row() -> crate::board::PreviewsRow {
+        crate::board::PreviewsRow {
+            id: "P3".into(),
+            step: "FR-SHOTS".into(),
+            agent: "hammer-1".into(),
+            captured_at: crate::log::now(),
+            summary: "the live pages".into(),
+            notes_sent: 0,
+            items: ["/live · 1440×900", "/history · 1280×720"]
+                .iter()
+                .enumerate()
+                .map(|(index, caption)| crate::board::ReferenceItem {
+                    id: format!("p{}", index + 1),
+                    note: caption.to_string(),
+                    file: format!("/x/p{}.png", index + 1).into(),
+                    is_image: true,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_previews_line_opens_a_menu_of_notes_with_nothing_to_approve() {
+        let mut board = board_view::tests::board();
+        board.previews = vec![previews_row()];
+        let entries = board_view::entries(&board, View::Overview, false, &[], None);
+        let line = entries
+            .iter()
+            .find(|entry| entry.id == "previews:P3")
+            .expect("a PREVIEWS line");
+        assert!(
+            line.label.contains("P3 · FR-SHOTS · 2 images"),
+            "{}",
+            line.label
+        );
+        assert!(!line.attention, "nothing waits on the user");
+        let mut ui = Interaction::new(View::Overview);
+        ui.nav.reconcile(&entries);
+        ui.nav.index = entries
+            .iter()
+            .position(|entry| entry.id == "previews:P3")
+            .unwrap();
+        ui.nav.selected = Some("previews:P3".into());
+        assert_eq!(
+            ui.key(KeyCode::Enter, &board, &entries, 10),
+            Action::OpenPreviews("P3".into())
+        );
+
+        let mut menu = PreviewsPicker::new(previews_row());
+        let content = menu.content();
+        assert!(content.contains("Nothing waits on you"), "{content}");
+        assert!(!content.contains("approve"), "{content}");
+        assert_eq!(
+            menu.key(KeyCode::Char('s')),
+            None,
+            "nothing to send before a note"
+        );
+        assert!(menu.content().contains("Write a note first"));
+        assert_eq!(
+            menu.key(KeyCode::Enter),
+            Some(Action::ViewImage(
+                "/x/p1.png".into(),
+                "P3/p1 · /live · 1440×900".into()
+            ))
+        );
+        menu.key(KeyCode::Down);
+        menu.key(KeyCode::Char('n'));
+        for character in "empty table".chars() {
+            menu.key(KeyCode::Char(character));
+        }
+        menu.key(KeyCode::Enter);
+        menu.key(KeyCode::Char('N'));
+        menu.key(KeyCode::Char('x'));
+        menu.key(KeyCode::Enter);
+        assert!(menu.content().contains("✎ note"));
+        assert_eq!(
+            menu.key(KeyCode::Char('y')),
+            Some(Action::CopyPreviewsAddress("P3".into()))
+        );
+        assert_eq!(
+            menu.key(KeyCode::Char('s')),
+            Some(Action::SendPreviewNotes(
+                "P3".into(),
+                BTreeMap::from([("p2".to_string(), "empty table".to_string())]),
+                "x".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn the_answer_menu_takes_a_verdict_and_a_comment_per_image_and_a_note() {
+        use crate::references::Verdict;
+        let row = crate::board::ReferencesRow {
+            step: "G9".into(),
+            agent: "designer-1".into(),
+            round: 1,
+            items: vec![
+                crate::board::ReferenceItem {
+                    id: "r1".into(),
+                    note: "dense".into(),
+                    file: "/x/r1.png".into(),
+                    is_image: true,
+                },
+                crate::board::ReferenceItem {
+                    id: "r2".into(),
+                    note: "cards".into(),
+                    file: "/x/r2.html".into(),
+                    is_image: false,
+                },
+            ],
+        };
+        let mut menu = ReferencesPicker::new(row);
+        let content = menu.content();
+        assert!(
+            content.contains("Your answer   not yet     a: approve  r: reject"),
+            "{content}"
+        );
+        assert!(
+            content.contains("Your comment  —     c: write"),
+            "{content}"
+        );
+        assert!(
+            content.contains("Note on all of them  —     n: write"),
+            "{content}"
+        );
+        assert!(
+            content.contains("2 still to approve or reject"),
+            "{content}"
+        );
+        assert_eq!(
+            menu.key(KeyCode::Char('v')),
+            Some(Action::ViewImage("/x/r1.png".into(), "r1 · dense".into()))
+        );
+
+        assert_eq!(menu.key(KeyCode::Char('a')), None);
+        assert_eq!(menu.key(KeyCode::Char('c')), None);
+        for character in "keep the grid, sorry".chars() {
+            assert_eq!(
+                menu.key(KeyCode::Char(character)),
+                None,
+                "every key is text"
+            );
+        }
+        for _ in 0..7 {
+            menu.key(KeyCode::Backspace);
+        }
+        assert!(
+            menu.content().contains("keep the grid█"),
+            "{}",
+            menu.content()
+        );
+        menu.key(KeyCode::Enter);
+        let content = menu.content();
+        assert!(content.contains("Your answer   ✓ approved"), "{content}");
+        assert!(content.contains("Your comment  keep the grid"), "{content}");
+        let row = content
+            .lines()
+            .find(|line| line.trim_start_matches(['▸', ' ']).starts_with("r1"))
+            .unwrap();
+        assert!(row.ends_with("✓ approve ✎"), "{row}");
+        assert!(
+            !content.contains('•') && !content.contains(" - "),
+            "no bullets: {content}"
+        );
+
+        assert_eq!(menu.key(KeyCode::Char('j')), None);
+        assert_eq!(
+            menu.key(KeyCode::Char('v')),
+            None,
+            "an HTML mockup is not drawn here"
+        );
+        assert!(menu.content().contains("open it in the browser"));
+        assert_eq!(menu.key(KeyCode::Char('s')), None, "r2 has no answer yet");
+        assert!(menu.content().contains("1 left"), "{}", menu.content());
+        menu.key(KeyCode::Char('r'));
+        menu.key(KeyCode::Char('n'));
+        for character in "calmer".chars() {
+            menu.key(KeyCode::Char(character));
+        }
+        menu.key(KeyCode::Enter);
+        assert!(
+            menu.content().contains("Ready: s sends your answer"),
+            "{}",
+            menu.content()
+        );
+        assert_eq!(
+            menu.key(KeyCode::Char('s')),
+            Some(Action::SendReferences(
+                "G9".into(),
+                BTreeMap::from([
+                    (
+                        "r1".into(),
+                        (Verdict::Approved, Some("keep the grid".into()))
+                    ),
+                    ("r2".into(), (Verdict::Rejected, None))
+                ]),
+                Some("calmer".into())
+            ))
+        );
+        menu.key(KeyCode::Char('c'));
+        assert_eq!(
+            menu.key(KeyCode::Esc),
+            None,
+            "Esc drops the comment being typed"
+        );
+        assert_eq!(menu.key(KeyCode::Esc), Some(Action::None), "then closes");
     }
 }
