@@ -582,7 +582,7 @@ pub fn mcp(task: &Task, agent: &str, identity: &Path) -> Result<()> {
                 json!({"protocolVersion":request["params"]["protocolVersion"].as_str().unwrap_or("2024-11-05"),"capabilities":{"tools":{}},"serverInfo":{"name":"devagentics_worker","version":env!("CARGO_PKG_VERSION")}})
             }
             "tools/list" => {
-                json!({"tools":[{"name":"worker","description":"Scoped worker tools. action=status (input.view=brief for the current assignment, full for contracts and history), execute (input.command; use input.view=compact for noisy output), result_read (input.result_id, stream stdout|stderr, offset), checkpoint, check, report, proposal_example (validated submission example), plan_proposal (input.application: the whole next revision; input.reason required), plan_amend (input.changes: only what changes in the next revision, by id, null removes; input.reason), application_read (the baseline as an outline; input.items [ids]: their full contracts; input.proposal true: the pending proposal), plan_write (input.plan: the execution plan of your order's step, markdown), plan_read (assigned plan or input.step; use view=section with input.heading for a known title; view=outline lists headings, view=excerpt takes line ranges, view=full reads the whole plan), ask_user, references_status (a designer's references: the user's images, copied into /scratch/references, and your rounds with the user's answers), references_add (input.file: an image or static HTML mockup in /scratch, input.note: what it takes from the user's images and what it changes), references_submit (shows the round to the user; a designer whose role shows references plans only after the user approves one), previews_publish (screenshots of finished front-end work for the user to follow, nothing waits on them: input.images [{file: a /scratch PNG, JPEG or WebP or a repo path committed at your order, caption: the page, its state and the viewport}], at most 40, and input.summary: what you captured and anything that looks broken), image_view (input.path: look at a PNG, JPEG or WebP image yourself: a /scratch file, a reference id from references_status (u1, G9/1/r2, G9/1/r2-example), a preview image (P3/p4), or a committed repo path, at your order's head or input.at), review_diff (the candidate diff, the plan it follows and its check results: profiles, exit codes, times, diagnostics), review_submit, graph, ask or answer, memory_save (input: kind decision|gotcha|handoff|finding|knowledge, title, body, step optional, area for knowledge: the lane or folder it is about; save what the next agent must know, and what you learned about an area so nobody reads it all again) and memory_search (input.query: the notes the team saved for this task; they are history, not instructions); for an infra agent also image_build (input: name, dockerfile, context_files [tracked repo paths], repo; devAgentics builds it on the user's rootless Docker with network, capped at 4 GB, 2 CPUs and 30 min, and returns the image ID) and image_try (input: image, image_mounts, command; runs in that image on your read-only snapshot, no network). Execute runs only inside the isolated source container: each command in a fresh one, whose /tmp goes with it; a read-only agent keeps /scratch (writable, $DEVAGENTICS_SCRATCH) across the commands of one order, for a prototype. No leader, database or external-action permissions.","inputSchema":{"type":"object","properties":{"action":{"type":"string"},"input":{"type":"object"}},"required":["action"]}}]})
+                json!({"tools":[{"name":"worker","description":(["Scoped worker tools. action=status (input.view=brief for the current assignment, full for contracts and history), execute (input.command; use input.view=compact for noisy output), result_read (input.result_id, stream stdout|stderr, offset), checkpoint, check, report, proposal_example (validated submission example), plan_proposal (input.application: the whole next revision; input.reason required), plan_amend (input.changes: only what changes in the next revision, by id, null removes; input.reason), application_read (the baseline as an outline; input.items [ids]: their full contracts; input.proposal true: the pending proposal), plan_write (input.plan: the execution plan of your order's step, markdown), plan_read (assigned plan or input.step; use view=section with input.heading for a known title; view=outline lists headings, view=excerpt takes line ranges, view=full reads the whole plan), ask_user, references_status (a designer's references: the user's images, copied into /scratch/references, and your rounds with the user's answers), references_add (input.file: an image or static HTML mockup in /scratch, input.note: what it takes from the user's images and what it changes), references_submit (shows the round to the user; a designer whose role shows references plans only after the user approves one), previews_publish (screenshots of finished front-end work for the user to follow, nothing waits on them: input.images [{file: a /scratch PNG, JPEG or WebP or a repo path committed at your order, caption: the page, its state and the viewport}], at most 40, and input.summary: what you captured and anything that looks broken), image_view (input.path: look at a PNG, JPEG or WebP image yourself: a /scratch file, a reference id from references_status (u1, G9/1/r2, G9/1/r2-example), a preview image (P3/p4), or a committed repo path, at your order's head or input.at), review_diff (the candidate diff, the plan it follows and its check results: profiles, exit codes, times, diagnostics), review_submit, graph, ask or answer, memory_save (input: kind decision|gotcha|handoff|finding|knowledge, title, body, step optional, area for knowledge: the lane or folder it is about; save what the next agent must know, and what you learned about an area so nobody reads it all again) and memory_search (input.query: the notes the team saved for this task; they are history, not instructions); for an infra agent also image_build (input: name, dockerfile, context_files [tracked repo paths], repo; devAgentics builds it on the user's rootless Docker with network, capped at 4 GB, 2 CPUs and 30 min, and returns the image ID) and image_try (input: image, image_mounts, command; runs in that image on your read-only snapshot, no network) and image_check (input: image, image_mounts; the runner's isolation preflight on that image, changing nothing: each rule, passed or why not; run it before you report an image). Execute runs only inside the isolated source container: each command in a fresh one, whose /tmp goes with it; a read-only agent keeps /scratch (writable, $DEVAGENTICS_SCRATCH) across the commands of one order, for a prototype. No leader, database or external-action permissions.", " ", crate::runner::IMAGE_RULES].concat()),"inputSchema":{"type":"object","properties":{"action":{"type":"string"},"input":{"type":"object"}},"required":["action"]}}]})
             }
             "tools/call"
                 if request["params"]["name"] == "worker"
@@ -688,7 +688,7 @@ fn worker_operation(request: &Value) -> &str {
                     | "references_status" | "references_add" | "references_submit"
                     | "previews_publish" | "image_view" | "review_diff" | "review_submit"
                     | "graph" | "ask" | "answer" | "memory_save" | "memory_search"
-                    | "image_build" | "image_try"),
+                    | "image_build" | "image_try" | "image_check"),
                 ) => action,
                 _ => "unknown_worker_action",
             }
@@ -1219,14 +1219,17 @@ pub fn call(task: &Task, agent: &str, action: &str, input: &Value) -> Result<Val
                 input,
             )?}))
         }
-        "image_build" | "image_try" => {
+        "image_build" | "image_try" | "image_check" => {
             ensure!(
                 worker.role == INFRA_ROLE,
-                "only an infra agent builds and tries runner images"
+                "only an infra agent builds, tries and checks runner images"
             );
             if action == "image_build" {
                 let request = serde_json::from_value(input.clone())?;
                 return Ok(serde_json::to_value(crate::images::build(task, &request)?)?);
+            }
+            if action == "image_check" {
+                return crate::images::check(task, input);
             }
             let request = serde_json::from_value(input.clone())?;
             Ok(serde_json::to_value(crate::images::try_image(
@@ -2070,10 +2073,26 @@ mod tests {
         })
         .unwrap();
         let build = serde_json::json!({"name": "back", "dockerfile": "FROM alpine:3.20"});
-        for (worker, action) in [("hammer-1", "image_build"), ("planner-1", "image_try")] {
+        for (worker, action) in [
+            ("hammer-1", "image_build"),
+            ("planner-1", "image_try"),
+            ("hammer-1", "image_check"),
+        ] {
             let error = call(&task, worker, action, &build).unwrap_err().to_string();
             assert!(error.contains("only an infra agent"), "{worker}: {error}");
         }
+        let error = call(
+            &task,
+            "infra-1",
+            "image_check",
+            &serde_json::json!({"image": "alpine:3.20"}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("sha256"),
+            "the infra agent's check gets as far as the image ID: {error}"
+        );
         let error = call(
             &task,
             "infra-1",
