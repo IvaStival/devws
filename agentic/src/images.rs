@@ -137,6 +137,19 @@ pub fn try_image(task: &Task, agent: &str, request: &TryRequest) -> Result<runne
     runner::run_container(&config, &workspace.snapshot, true, &request.command)
 }
 
+/// The runner's isolation preflight on `input.image` (and its
+/// `input.image_mounts`), changing nothing: each rule, passed or why not.
+pub fn check(task: &Task, input: &serde_json::Value) -> Result<serde_json::Value> {
+    let image = input["image"]
+        .as_str()
+        .context("image required: a local sha256 image ID")?;
+    let image_mounts = match input.get("image_mounts") {
+        Some(mounts) => serde_json::from_value(mounts.clone())?,
+        None => Vec::new(),
+    };
+    runner::image_check(task, image, &image_mounts)
+}
+
 /// A repo name as a Docker repository path part: lowercase letters, digits
 /// and single dashes, starting and ending with a letter or digit.
 fn tag_part(name: &str) -> String {
