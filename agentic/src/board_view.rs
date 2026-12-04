@@ -688,6 +688,15 @@ fn step_entry(board: &Board, step: &StepRow) -> Entry {
     .toned(vec![
         (format!("{} ", step_mark(step.status)), Tone::Mark),
         (format!("{}  ", step.id), Tone::Muted),
+        (
+            board
+                .step_tries
+                .get(&step.id)
+                .map_or(String::new(), |(failed, allowed)| {
+                    format!("{failed}/{allowed}  ")
+                }),
+            Tone::Muted,
+        ),
         (step.title.clone(), Tone::Plain),
     ])
     .with_tail(match board.step_next.get(&step.id).copied() {
@@ -2359,7 +2368,7 @@ fn header(
             if nav.expanded { "hide" } else { "show" }
         )),
         View::Steps => Some(format!(
-            "Steps by state · c {} done and closed · + one more attempt",
+            "Steps by state · 3/9: failed of allowed tries · + one more · c {} done",
             if nav.expanded { "hide" } else { "show" }
         )),
         View::Plan => Some("The plan by part · Enter: what an item does".into()),

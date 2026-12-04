@@ -25,6 +25,7 @@ pub(crate) fn board() -> Board {
         previews: Vec::new(),
         details: Default::default(),
         step_next: Default::default(),
+        step_tries: Default::default(),
         phase: "Approved".into(),
         summary: "Plan approved. 1 working.".into(),
         accounts: vec![Account {
@@ -671,6 +672,7 @@ fn a_step_past_the_floor_says_who_takes_it_next() {
         step("o", StepStatus::Ordered),
     ];
     board.step_next.insert("f".into(), "expert");
+    board.step_tries.insert("f".into(), (2, 5));
     board.step_next.insert("x".into(), "ask the user");
     board.step_next.insert("o".into(), "expert");
     let rows = entries(&board, View::Steps, true, &[], None);
@@ -681,6 +683,11 @@ fn a_step_past_the_floor_says_who_takes_it_next() {
             .unwrap()
     };
     assert_eq!(tail("title of f"), "next: the expert");
+    assert!(
+        rows.iter()
+            .any(|entry| entry.label.contains("f  2/5  title of f")),
+        "a row shows its failed and allowed tries"
+    );
     assert_eq!(tail("title of x"), "the expert failed twice: your call");
     assert_eq!(tail("title of o"), "ordered", "the expert is on it already");
 }

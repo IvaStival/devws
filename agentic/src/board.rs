@@ -176,6 +176,9 @@ pub struct Board {
     /// Steps the floor no longer gets: `expert`, or `ask the user` once the
     /// expert failed too (failures::next_worker).
     pub step_next: BTreeMap<String, &'static str>,
+    /// Each open step's tries: `(failed, allowed)`, the failures that count
+    /// (failures::work_failures) and its attempt limit.
+    pub step_tries: BTreeMap<String, (u32, u32)>,
     pub accounts: Vec<Account>,
     /// Every registered account, and whether this task may start agents on
     /// it (the ACCOUNTS card).
@@ -857,8 +860,12 @@ impl Board {
         }
         for step in &state.steps {
             let mut text = format!(
-                "{} {}\nStatus: {:?} · Attempts: {}",
-                step.id, step.title, step.status, step.attempts
+                "{} {}\nStatus: {:?} · Orders: {}\n{}",
+                step.id,
+                step.title,
+                step.status,
+                step.attempts,
+                tries_line(&state, &step.id, config.max_attempts)
             );
             for order in state.orders.iter().filter(|order| order.step == step.id) {
                 text.push_str(&format!(
@@ -933,6 +940,20 @@ impl Board {
             permissions,
             progress: Progress::of(&state),
             steps: state.steps.iter().map(step_row).collect(),
+            step_tries: state
+                .steps
+                .iter()
+                .filter(|step| !matches!(step.status, StepStatus::Accepted | StepStatus::Closed))
+                .map(|step| {
+                    (
+                        step.id.clone(),
+                        (
+                            crate::failures::work_failures(&state, &step.id),
+                            crate::orders::attempt_limit(&state, &step.id, config.max_attempts),
+                        ),
+                    )
+                })
+                .collect(),
             step_next: state
                 .steps
                 .iter()
@@ -981,6 +1002,28 @@ fn step_row(step: &crate::state::Step) -> StepRow {
         status: step.status,
         attempts: step.attempts,
     }
+}
+
+/// A step's tries in words: what failed of what is allowed, and the
+/// factory floor's and the expert's share once an expert is involved.
+fn tries_line(state: &crate::state::State, step: &str, max_attempts: u32) -> String {
+    let failed = crate::failures::work_failures(state, step);
+    let allowed = crate::orders::attempt_limit(state, step, max_attempts);
+    let mut line = format!(
+        "Tries: {failed} failed of {allowed} allowed (stale checks, resets and the environment do not count)"
+    );
+    let expert = crate::failures::expert_failures(state, step);
+    if state.workflow == crate::execution::Workflow::Reviewed
+        && (expert > 0 || crate::failures::next_worker(state, step) != "floor")
+    {
+        line.push_str(&format!(
+            "\nFactory floor: {} failed · Expert: {expert} failed of {} allowed",
+            crate::failures::floor_failures(state, step),
+            crate::failures::expert_limit(state, step)
+        ));
+    }
+    line.push_str("\n+ on the step gives it one more try");
+    line
 }
 
 /// The leader's latest escalation while it waits on the user, but not a
@@ -1524,6 +1567,11 @@ pub(crate) mod tests {
         assert!(board.details["queue:o1"].contains("do it"));
         assert!(board.details["agent:planner-1"].contains("Delivered: false"));
         assert!(board.details["step:s1"].contains("Order o1"));
+        assert!(
+            board.details["step:s1"].contains("Tries: 0 failed of "),
+            "{}",
+            board.details["step:s1"]
+        );
     }
 
     #[test]
