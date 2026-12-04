@@ -239,6 +239,12 @@ unsupported versions or platforms fall back before work is claimed. Failed claim
 recovery. The leader stays on Claude or on Codex with the existing task opt-in;
 an OpenCode coordinator switch is refused.
 
+An account that failed devws's check (devws › Agent › Accounts: run when it
+is registered, and again with **✓ Check agent**) takes no agent: no worker
+starts on it, the leader neither moves to it nor falls back to it, and
+`devagentics leader choices` shows why ("not working: it failed devws's check
+(not logged in…)"). Accounts never checked count as working.
+
 Codex can run the read-only code reviewers, so a second model reviews what
 the first wrote. It is off by default, because Codex cannot turn its own shell
 off: in its read-only sandbox it cannot write, but it can read files on the
@@ -642,6 +648,31 @@ and allows one more attempt on its own. If that one fails too, the step is
 **failed** (a red ✕ under NEEDS YOU), orders and review requests are refused,
 and the leader escalates to you; `devagentics task attempts <task> <step>
 <limit>` allows that step more and starts the retry over.
+
+**The expert.** A step the factory floor fails twice (failed checks, reviews
+that ask for changes, failures the leader diagnosed as the work's) is no
+longer the floor's. Stale checks, resets and the environment don't count.
+The leader starts an **expert**: a senior that may change code, on the
+program and model you set for the Seniors on the board, in the step's lane.
+devAgentics adds to its order what was tried before (each attempt, why it
+failed, what changed after it), and the step's attempt limit does not hold
+it. The expert gets 2 tries. If it fails both, the step waits for you: the
+Steps tab shows "the expert failed twice: your call", and the leader must
+explain in plain words what was tried and the options. It cannot allow more
+itself. `devagentics task attempts <task> <step> <limit>` gives the expert 2
+more tries. The expert's role file is `~/.devagentics/roles/expert.md`.
+
+**Reviews ask for fixes, not for proof.** A review sends work back only with
+a blocking finding about the change: a bug, a missed requirement, or a test
+the change weakened (a changed line of a test file). What the reviewer wants
+proved or explained goes in its `questions`, which reach the leader and hold
+nothing back. A step that keeps failing goes to the expert, not to stricter
+reviews.
+
+**The leader never waits on a check.** `review_request` and `run_check`
+answer at once; the merge check or the order's checks run in the background,
+and the result comes to the leader's inbox. Its other tools keep answering
+meanwhile. The status shows what runs (`running_in_background`).
 
 Required checks run in the isolated source environment. Use image-local runtimes
 and dependencies; network downloads and host secret sources are unavailable.

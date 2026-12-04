@@ -117,6 +117,13 @@ default_limits() { :; }
 # <agent>: what `devws agent limits` answers; the limits by default.
 default_live_limits() { agent_hook "$1" limits "$2"; }
 default_default_model() { :; }
+# <agent>: whether the account is logged in, saying why not (register_agent.sh
+# check); 2 when the module cannot tell.
+default_logged_in() { return 2; }
+# <agent> <MCP config file>: one short headless turn that answers how many
+# tools it sees from that server (register_agent.sh check); 2 when the module
+# runs none.
+default_probe() { return 2; }
 default_models() { printf 'the %s module lists no models\n' "$1" >&2; return 2; }
 default_credit() { :; }
 # <pane>: a mark to compare after an interrupt; <pane> <mark>: whether the

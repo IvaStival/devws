@@ -12,6 +12,7 @@
 # missing; the caller then falls back on the status line's reading.
 #
 #   limits.sh <agent>
+#   limits.sh --logged-in <agent>   whether it has a login, asking nothing
 
 set -u
 
@@ -46,12 +47,18 @@ credentials() {
 }
 
 main() {
-  local agent="${1:-}" token answer
-  [ "$#" -eq 1 ] || { echo "usage: limits.sh <agent>" >&2; return 2; }
+  local agent="${1:-}" token answer logged_in=""
+  if [ "$agent" = --logged-in ]; then
+    logged_in=1
+    shift
+    agent="${1:-}"
+  fi
+  [ "$#" -eq 1 ] || { echo "usage: limits.sh [--logged-in] <agent>" >&2; return 2; }
   [ "$(agent_kind "$agent" 2>/dev/null)" = claude ] || { echo "not a Claude agent: $agent" >&2; return 1; }
 
   token="$(credentials "$agent" | jq -r '.claudeAiOauth.accessToken // empty' 2>/dev/null)"
   [ -n "$token" ] || return 1
+  [ -z "$logged_in" ] || return 0
   answer="$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
     curl --silent --fail --max-time 5 --config - \
       --header 'anthropic-beta: oauth-2025-04-20' "$usage_url" 2>/dev/null)" || return 1

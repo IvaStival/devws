@@ -292,6 +292,17 @@ change_agent_folder() {
   read -r -p 'Press Enter to return…'
 }
 
+# Checks a registered account again (register_agent.sh check): after logging
+# it in, say, so the team may start agents on it.
+check_agent() {
+  local agent
+  agent="$(printf '%s\n' ${DEVWS_AGENTS:-claude codex} |
+    pick Check 'Check that an agent account works')" || return
+  [ -n "$agent" ] || return
+  "$HOME/.tmuxinator/register_agent.sh" check "$agent"
+  read -r -p 'Press Enter to return…'
+}
+
 remove_agent() {
   local agent
   agent="$(printf '%s\n' ${DEVWS_AGENTS:-claude codex} |

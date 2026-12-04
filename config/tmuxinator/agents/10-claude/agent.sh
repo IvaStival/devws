@@ -9,18 +9,85 @@ claude_account_variables() { printf 'CLAUDE_CONFIG_DIR\n'; }
 claude_account_env() { export CLAUDE_CONFIG_DIR="$1"; }
 
 # <resume> <prompt file> <args…>: the editor prompt appended to its own.
+# Claude keeps only its last --settings: one in the arguments (devAgentics'
+# compact share) would drop devws's hooks and status line, so it is merged
+# into devws's and they go as one.
 claude_launch() {
-  local resume="$1" prompt_file="$2"
+  local resume="$1" prompt_file="$2" settings arguments=() extra
   shift 2
-  claude ${resume:+--continue} --settings "$(agent_module_dir claude)/settings.json" \
-    --append-system-prompt "$(cat "$prompt_file")" "$@"
+  settings="$(agent_module_dir claude)/settings.json"
+  while [ "$#" -gt 0 ]; do
+    if [ "$1" = --settings ] && [ "$#" -ge 2 ]; then
+      extra="$2"
+      [ -f "$extra" ] && extra="$(cat "$extra")"
+      [ -f "$settings" ] && settings="$(cat "$settings")"
+      if ! settings="$(jq -c -n --argjson own "$settings" --argjson extra "$extra" '$own * $extra')"; then
+        printf 'The Claude settings are not JSON.\n' >&2
+        return 2
+      fi
+      shift 2
+      continue
+    fi
+    arguments+=("$1")
+    shift
+  done
+  claude ${resume:+--continue} --settings "$settings" \
+    --append-system-prompt "$(cat "$prompt_file")" ${arguments[@]+"${arguments[@]}"}
 }
 
 # Ctrl-C stops a turn.
 claude_interrupt_keys() { printf 'C-c'; }
 
-# Its limits come from its status line (agent_statusline.sh).
-claude_limits() { tmux show-option -gqv "@devws_limits_$1" 2>/dev/null; }
+# Logged in: Claude Code's login for the account's folder, in the keychain or
+# the folder's .credentials.json (limits.sh reads it the same way).
+claude_logged_in() {
+  "$(agent_module_dir claude)/limits.sh" --logged-in "$1" && return 0
+  printf 'not logged in: run CLAUDE_CONFIG_DIR=%s claude, then /login' "$(agent_home "$1")"
+  return 1
+}
+
+# One headless turn on its cheapest model, in an empty folder, with only the
+# given tool server: what it answers is how many of that server's tools it
+# sees. Print mode waits for the server, as the leader's first turn does
+# with alwaysLoad.
+claude_probe() {
+  local agent="$1" config="$2" folder
+  folder="$(mktemp -d)" || return 1
+  (cd "$folder" && CLAUDE_CONFIG_DIR="$(agent_home "$agent")" claude -p --model haiku \
+    --strict-mcp-config --mcp-config "$config" --setting-sources "" --tools "" \
+    --disable-slash-commands --no-session-persistence \
+    "How many tools do you have whose names start with mcp__devws_probe__? Reply with only the number.")
+  local status=$?
+  rm -rf "$folder"
+  return "$status"
+}
+
+# Its limits come from its status line (agent_statusline.sh). An account
+# whose sessions draw none (devAgentics' workers run headless) would keep an
+# old reading, or none: one older than 5 minutes is asked of Anthropic in
+# the background, at most once a minute, and the header shows it next time.
+claude_limits() {
+  local agent="$1" reading at now
+  reading="$(tmux show-option -gqv "@devws_limits_$agent" 2>/dev/null)"
+  now="$(date +%s)"
+  read -r _ _ at <<< "$reading"
+  if ! [[ "${at:-}" =~ ^[0-9]+$ ]] || [ $((now - at)) -gt 300 ]; then
+    claude_ask_limits "$agent" "$now"
+  fi
+  printf '%s' "$reading"
+}
+
+claude_ask_limits() {
+  local agent="$1" now="$2" asked module
+  asked="$(tmux show-option -gqv "@devws_limits_asked_$agent" 2>/dev/null)"
+  [[ "${asked:-}" =~ ^[0-9]+$ ]] && [ $((now - asked)) -lt 60 ] && return 0
+  tmux set-option -g "@devws_limits_asked_$agent" "$now" 2>/dev/null || return 0
+  module="$(agent_module_dir claude)"
+  (
+    live="$("$module/limits.sh" "$agent")" &&
+      tmux set-option -g "@devws_limits_$agent" "$live $(date +%s)"
+  ) >/dev/null 2>&1 < /dev/null &
+}
 
 # Anthropic's own when it answers (recorded for the header too), else a
 # recent status line reading, else nothing. A reading stands in for 15

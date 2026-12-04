@@ -342,13 +342,13 @@ fn state_word(state: PaneState) -> &'static str {
 fn step_word(status: StepStatus) -> &'static str {
     match status {
         StepStatus::Ordered => "ordered",
-        StepStatus::Reported => "to review",
+        StepStatus::Reported => "waiting for review",
         StepStatus::Failed => "check failed",
         StepStatus::Blocked => "blocked",
         StepStatus::Rejected => "sent back",
         StepStatus::Accepted => "accepted",
         StepStatus::Exhausted => "failed",
-        StepStatus::Closed => "closed",
+        StepStatus::Closed => "closed, no code",
     }
 }
 
@@ -595,6 +595,79 @@ fn plan_item_entry(
         .with_tail(item_state(item.status, item.agent.as_deref()))
 }
 
+/// The steps tab: grouped by what each state means, each group with a line
+/// that says it in plain words (short: a note is one line, and the board is
+/// often narrow), the ones that need someone first. A narrow board cuts a
+/// row's end, where its state is: the heading says it instead.
+/// The done ones and the leader's closed side jobs (plans, checks, answers
+/// to workers: no code) wait behind `c`.
+fn steps_entries(board: &Board, expanded: bool) -> Vec<Entry> {
+    use StepStatus::*;
+    let groups: [(&str, &[StepStatus], &str, bool); 5] = [
+        (
+            "WAITING FOR REVIEW",
+            &[Reported],
+            "A worker finished; the leader checks, then accepts.",
+            true,
+        ),
+        (
+            "NEEDS ATTENTION",
+            &[Failed, Blocked, Rejected, Exhausted],
+            "Tests failed, worker stuck, or sent back to redo.",
+            true,
+        ),
+        (
+            "BEING WORKED ON",
+            &[Ordered],
+            "A worker is doing it now.",
+            true,
+        ),
+        (
+            "DONE",
+            &[Accepted],
+            "Checked and joined into the team's code.",
+            expanded,
+        ),
+        (
+            "SIDE JOBS, CLOSED",
+            &[Closed],
+            "Leader's helpers (plans, checks): no code changed.",
+            expanded,
+        ),
+    ];
+    let mut entries = Vec::new();
+    for (name, statuses, meaning, shown) in groups {
+        let steps: Vec<&StepRow> = board
+            .steps
+            .iter()
+            .filter(|step| statuses.contains(&step.status))
+            .collect();
+        if steps.is_empty() || !shown {
+            continue;
+        }
+        entries.push(Entry::section(name, Some(steps.len())));
+        entries.push(Entry::note(&format!("steps:{name}"), meaning));
+        entries.extend(steps.into_iter().map(|step| step_entry(board, step)));
+    }
+    if !expanded {
+        let count = |status| {
+            board
+                .steps
+                .iter()
+                .filter(|step| step.status == status)
+                .count()
+        };
+        let (done, closed) = (count(Accepted), count(Closed));
+        if done + closed > 0 {
+            entries.push(Entry::note(
+                "steps:hidden",
+                &format!("c: also show {done} done and {closed} closed side jobs"),
+            ));
+        }
+    }
+    entries
+}
+
 fn step_entry(board: &Board, step: &StepRow) -> Entry {
     let id = format!("step:{}", step.id);
     let detail = board.details.get(&id).cloned().unwrap_or_else(|| {
@@ -615,9 +688,22 @@ fn step_entry(board: &Board, step: &StepRow) -> Entry {
     .toned(vec![
         (format!("{} ", step_mark(step.status)), Tone::Mark),
         (format!("{}  ", step.id), Tone::Muted),
+        (
+            board
+                .step_tries
+                .get(&step.id)
+                .map_or(String::new(), |(failed, allowed)| {
+                    format!("{failed}/{allowed}  ")
+                }),
+            Tone::Muted,
+        ),
         (step.title.clone(), Tone::Plain),
     ])
-    .with_tail(step_word(step.status))
+    .with_tail(match board.step_next.get(&step.id).copied() {
+        Some("ask the user") => "the expert failed twice: your call",
+        Some("expert") if step.status != StepStatus::Ordered => "next: the expert",
+        _ => step_word(step.status),
+    })
 }
 
 /// A review the leader left, in LEADER BACKLOG: how long it has waited when
@@ -890,7 +976,7 @@ fn agent_entry(board: &Board, role: &RoleRow, agent: &AgentRow, label: String) -
             .cloned()
             .unwrap_or_else(|| agent.id.clone()),
         role.group.label(),
-        role.program,
+        agent.program,
         role.permissions,
         state_word(agent.state),
         agent.now.as_deref().unwrap_or("No delivered order"),
@@ -1371,8 +1457,8 @@ fn overview(board: &Board, problem: Option<&str>) -> Vec<Entry> {
                 .number
                 .map_or_else(|| " ".to_string(), |number| number.to_string());
             let program = match &agent.lane {
-                Some(lane) => format!("{} · {lane}", role.program),
-                None => role.program.clone(),
+                Some(lane) => format!("{} · {lane}", agent.program),
+                None => agent.program.clone(),
             };
             let row = agent_entry(board, role, agent, String::new())
                 .toned(member_label(&number, &agent.id, &program));
@@ -1559,13 +1645,7 @@ pub fn entries(
         entries.extend(plan_entries(board));
     }
     if view == View::Steps {
-        entries.extend(
-            board
-                .steps
-                .iter()
-                .filter(|step| expanded || step.status != StepStatus::Accepted)
-                .map(|step| step_entry(board, step)),
-        );
+        entries.extend(steps_entries(board, expanded));
     }
     if view == View::Activity {
         entries.extend(log.iter().enumerate().rev().map(|(index, line)| {
@@ -2288,7 +2368,7 @@ fn header(
             if nav.expanded { "hide" } else { "show" }
         )),
         View::Steps => Some(format!(
-            "Steps · c {} completed",
+            "Steps by state · 3/9: failed of allowed tries · + one more · c {} done",
             if nav.expanded { "hide" } else { "show" }
         )),
         View::Plan => Some("The plan by part · Enter: what an item does".into()),

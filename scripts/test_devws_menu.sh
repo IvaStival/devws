@@ -132,7 +132,7 @@ test_tabs_list_their_actions() {
     fail "Layout tab: $(actions_of layout)"
   [ "$(actions_of agent)" = "jump switch-agent restart-agent follow-mode initialize-agent team-roles agent-accounts agent-programs" ] ||
     fail "Agent tab: $(actions_of agent)"
-  [ "$(actions_of agent/accounts)" = "register-agent agent-folder remove-agent" ] ||
+  [ "$(actions_of agent/accounts)" = "register-agent check-agent agent-folder remove-agent" ] ||
     fail "Agent › Accounts: $(actions_of agent/accounts)"
   [ "$(actions_of agent/programs)" = "opencode antigravity" ] ||
     fail "Agent › Programs: $(actions_of agent/programs)"

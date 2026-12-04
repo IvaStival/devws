@@ -90,9 +90,16 @@ pub fn mcp_arguments(task_id: &str, leader_cli: bool) -> Vec<String> {
 }
 
 pub fn write_mcp_config(mcp: &McpServer) -> Result<()> {
+    // `alwaysLoad`: Claude connects the server before the leader's first
+    // turn. Without it, Claude Code 2.1.333 runs the opening prompt while the
+    // server still connects, and the leader starts with none of its tools.
     let config = serde_json::json!({
         "mcpServers": {
-            "devagentics": { "command": mcp.command, "args": mcp_arguments(&mcp.task_id, mcp.leader_cli) }
+            "devagentics": {
+                "command": mcp.command,
+                "args": mcp_arguments(&mcp.task_id, mcp.leader_cli),
+                "alwaysLoad": true,
+            }
         }
     });
     fs::write(&mcp.config_file, serde_json::to_string_pretty(&config)?)
@@ -450,6 +457,10 @@ mod tests {
         assert_eq!(
             config["mcpServers"]["devagentics"]["args"],
             serde_json::json!(["mcp", "feat-login"])
+        );
+        assert_eq!(
+            config["mcpServers"]["devagentics"]["alwaysLoad"], true,
+            "connected before the leader's first turn"
         );
     }
 

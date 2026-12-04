@@ -144,7 +144,7 @@ pub fn status(task: &Task) -> Result<Value> {
         }
     });
     Ok(
-        json!({"workflow":state.workflow,"attention":attention(&state),"proposal_approval":proposal_approval,"candidate_checks":candidate_checks,"application":state.application,"proposal":state.application_proposal,"interview_frontier":execution::question_frontier(state.application_proposal.as_ref().unwrap_or(&state.application)),"assumed_decisions":execution::assumed(state.application_proposal.as_ref().unwrap_or(&state.application)),"ready_work":items,"reviews":state.reviews,"performance":performance::update(task)?,"capacity":{"limit":config.max_agents,"writers":state.live_agents(true),"read_only":state.live_agents(false)},"runner":{"configured":state.runner.is_some(),"available":state.runner.is_some(),"adapter":if state.codex_team {"claude_mcp_only or opencode_mcp_only or codex_sandbox: the user put the whole team on Codex (task codex-team); Codex workers write only their snapshot, without network"} else {"claude_mcp_only or opencode_mcp_only"},"worker_programs":if state.codex_team {vec!["claude","opencode","codex"]} else {vec!["claude","opencode"]},"reviewer_adapter":if state.codex_reviewers || state.codex_team {"codex_read_only_sandbox: cannot write; its shell can read host files"} else {"claude_mcp_only or opencode_mcp_only"},"network":"none","live_project_mounts":false,"configuration":state.runner}}),
+        json!({"workflow":state.workflow,"attention":attention(&state),"proposal_approval":proposal_approval,"candidate_checks":candidate_checks,"running_in_background":crate::background::running(&state),"application":state.application,"proposal":state.application_proposal,"interview_frontier":execution::question_frontier(state.application_proposal.as_ref().unwrap_or(&state.application)),"assumed_decisions":execution::assumed(state.application_proposal.as_ref().unwrap_or(&state.application)),"ready_work":items,"reviews":state.reviews,"performance":performance::update(task)?,"capacity":{"limit":config.max_agents,"writers":state.live_agents(true),"read_only":state.live_agents(false)},"runner":{"configured":state.runner.is_some(),"available":state.runner.is_some(),"adapter":if state.codex_team {"claude_mcp_only or opencode_mcp_only or codex_sandbox: the user put the whole team on Codex (task codex-team); Codex workers write only their snapshot, without network"} else {"claude_mcp_only or opencode_mcp_only"},"worker_programs":if state.codex_team {vec!["claude","opencode","codex"]} else {vec!["claude","opencode"]},"reviewer_adapter":if state.codex_reviewers || state.codex_team {"codex_read_only_sandbox: cannot write; its shell can read host files"} else {"claude_mcp_only or opencode_mcp_only"},"network":"none","live_project_mounts":false,"configuration":state.runner}}),
     )
 }
 /// The status small enough to come back in one call: the baseline and the
@@ -158,7 +158,7 @@ pub fn compact(task: &Task) -> Result<Value> {
     }
     slim_growing_parts(&mut status, &state);
     status["read_more"] = json!(format!(
-        "status with section, one part in full: {}; section application or proposal with items [ids]: those items' full contracts",
+        "status with section, one part in full: {}; section application or proposal with items [ids]: those items' full contracts; section reviews with items [review ids]: those reviews in full",
         SECTIONS.join(", ")
     ));
     Ok(status)
@@ -178,15 +178,26 @@ const SECTIONS: [&str; 10] = [
     "attention",
 ];
 
-/// Reviews and accepted items only grow as the team works: keep each review's
-/// outcome and the work still to do; their sections have the rest.
+/// The newest reviews and attention lines a status shows; the sections have
+/// them all.
+const RECENT_REVIEWS: usize = 20;
+const RECENT_ATTENTION: usize = 15;
+
+/// Reviews, warnings and accepted items only grow as the team works: keep
+/// the newest reviews' outcomes, the newest warnings and the work still to
+/// do, each item in one line; their sections have the rest.
 fn slim_growing_parts(status: &mut Value, state: &crate::state::State) {
-    status["reviews"] = json!(state.reviews.iter().map(|review| json!({"id":review.id,"order":review.order,"author":review.author,"reviewer":review.reviewer,"verdict":review.verdict,"findings":review.findings.len(),"submitted_at":review.submitted_at})).collect::<Vec<_>>());
+    let skipped = state.reviews.len().saturating_sub(RECENT_REVIEWS);
+    status["reviews"] = json!(state.reviews[skipped..].iter().map(|review| json!({"id":review.id,"order":review.order,"author":review.author,"reviewer":review.reviewer,"verdict":review.verdict,"findings":review.findings.len(),"submitted_at":review.submitted_at})).collect::<Vec<_>>());
+    status["reviews_total"] = json!(state.reviews.len());
+    let attention = status["attention"].as_array().cloned().unwrap_or_default();
+    status["attention_total"] = json!(attention.len());
+    status["attention"] = json!(attention[attention.len().saturating_sub(RECENT_ATTENTION)..]);
     let ready_work = status["ready_work"].as_array().cloned().unwrap_or_default();
     let (accepted, open): (Vec<_>, Vec<_>) = ready_work
         .into_iter()
         .partition(|item| item["stage"] == "accepted");
-    status["ready_work"] = json!(open);
+    status["ready_work"] = json!(open.iter().map(|item| json!({"id":item["id"],"stage":item["stage"],"lane":item["lane"],"ready":item["ready"],"blocked":item["blocked"],"assigned":item["assigned"]})).collect::<Vec<_>>());
     status["accepted_items"] = json!(accepted.len());
 }
 
@@ -202,7 +213,7 @@ pub fn brief(task: &Task) -> Result<Value> {
     }
     slim_growing_parts(&mut status, &state);
     status["read_more"] = json!(
-        "application_workflow status: the baseline's outline; section (reviews, ready_work, runner, …) for the full part, and items for contracts"
+        "application_workflow status: the baseline's outline; section (reviews, ready_work, runner, …) for the full part, and items for contracts or for reviews by ID"
     );
     Ok(status)
 }
@@ -230,6 +241,11 @@ fn section(task: &Task, section: &str, input: &Value) -> Result<Value> {
             None => Ok(execution::outline(application)),
         };
     }
+    if section == "reviews"
+        && let Some(ids) = input.get("items")
+    {
+        return reviews(&state, &serde_json::from_value::<Vec<String>>(ids.clone())?);
+    }
     let status = status(task)?;
     let part = status.get(section).with_context(|| {
         format!(
@@ -238,6 +254,35 @@ fn section(task: &Task, section: &str, input: &Value) -> Result<Value> {
         )
     })?;
     Ok(json!({ section: part }))
+}
+
+/// Only the reviews `ids` names, in full: the whole history outgrows what
+/// the leader's tools take in long before a task ends.
+fn reviews(state: &crate::state::State, ids: &[String]) -> Result<Value> {
+    let missing: Vec<&str> = ids
+        .iter()
+        .filter(|id| !state.reviews.iter().any(|review| &review.id == *id))
+        .map(String::as_str)
+        .collect();
+    anyhow::ensure!(
+        missing.is_empty(),
+        "no review {}; the latest are {}",
+        missing.join(", "),
+        state
+            .reviews
+            .iter()
+            .rev()
+            .take(5)
+            .map(|review| review.id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let chosen: Vec<_> = state
+        .reviews
+        .iter()
+        .filter(|review| ids.contains(&review.id))
+        .collect();
+    Ok(json!({ "reviews": chosen }))
 }
 
 pub fn adoption(task: &Task) -> Result<Value> {
@@ -449,13 +494,61 @@ pub fn call(task: &Task, action: &str, input: &Value) -> Result<Value> {
         }
         "review_request" => {
             let order = input["order"].as_str().context("order required")?;
-            let review = reviews::request(
-                task,
-                order,
-                input["reviewer"].as_str().context("reviewer required")?,
-            )
-            .map_err(|error| crate::failures::note_stale(task, None, Some(order), error))?;
-            Ok(serde_json::to_value(review)?)
+            let reviewer = input["reviewer"].as_str().context("reviewer required")?;
+            if input["wait"] != true && input["background"] != true {
+                let command = crate::executable::own()?.display().to_string();
+                return reviews::start(task, order, reviewer, &command);
+            }
+            let outcome = reviews::request(task, order, reviewer)
+                .map_err(|error| crate::failures::note_stale(task, None, Some(order), error));
+            if input["background"] == true {
+                reviews::finish_background(task, order, &outcome)?;
+            }
+            Ok(serde_json::to_value(outcome?)?)
+        }
+        "run_check" => {
+            let order = input["order"].as_str().context("order required")?;
+            let key = format!("check {order}");
+            if input["background"] != true {
+                crate::check_profiles::precheck(task, order)?;
+                crate::background::start(
+                    task,
+                    &key,
+                    &format!("the checks of {order}"),
+                    "run_check",
+                    json!({"order": order}),
+                    &crate::executable::own()?.display().to_string(),
+                )?;
+                return Ok(json!({
+                    "started": order,
+                    "expected": crate::background::expected(&task.state()?, "checks"),
+                    "next": "the checks run in the background: their result comes to your inbox. Do not ask again; go on with other work."
+                }));
+            }
+            let outcome = crate::check_profiles::run(task, order, None);
+            let message = match &outcome {
+                Ok(evidence) => {
+                    let phases: Vec<String> = evidence
+                        .phases
+                        .iter()
+                        .map(|phase| {
+                            format!("{} {:?}", phase.profile, phase.outcome).to_lowercase()
+                        })
+                        .collect();
+                    format!(
+                        "The checks of {order} {}: {}. task_status view=order and read_check_log have the details.",
+                        if evidence.passed() {
+                            "passed"
+                        } else {
+                            "failed"
+                        },
+                        phases.join(", ")
+                    )
+                }
+                Err(error) => format!("The checks of {order} could not run: {error:#}"),
+            };
+            crate::background::finish(task, &key, message)?;
+            Ok(outcome?.response())
         }
         "validate_milestone" => Ok(serde_json::to_value(crate::milestones::validate(
             task,
@@ -1094,6 +1187,7 @@ mod tests {
         let brief = brief(&task).unwrap();
         assert_eq!(brief["reviews"][0]["id"], "r1");
         assert!(brief["reviews"][0].get("summary").is_none());
+        assert_eq!(brief["reviews_total"], 1);
         assert_eq!(brief["accepted_items"], 0);
         let reviews = call(&task, "status", &json!({"section":"reviews"})).unwrap();
         assert!(
@@ -1102,6 +1196,53 @@ mod tests {
                 .unwrap()
                 .starts_with("a long")
         );
+        let one = call(
+            &task,
+            "status",
+            &json!({"section":"reviews","items":["r1"]}),
+        )
+        .unwrap();
+        assert_eq!(one["reviews"].as_array().unwrap().len(), 1);
+        assert!(
+            one["reviews"][0]["summary"]
+                .as_str()
+                .unwrap()
+                .starts_with("a long")
+        );
+        let error = call(
+            &task,
+            "status",
+            &json!({"section":"reviews","items":["r9"]}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("no review r9; the latest are r1"), "{error}");
+    }
+
+    #[test]
+    fn the_brief_shows_only_the_newest_reviews_and_warnings() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, _repo) = crate::board::tests::started(&directory);
+        crate::execution::store(&task, baseline(), "first").unwrap();
+        task.transaction(|tx| {
+            for number in 0..RECENT_REVIEWS + 5 {
+                tx.state.reviews.push(crate::reviews::Review {
+                    id: format!("r{number}"),
+                    order: "o1".into(),
+                    ..Default::default()
+                });
+            }
+            Ok(())
+        })
+        .unwrap();
+        let brief = brief(&task).unwrap();
+        let reviews = brief["reviews"].as_array().unwrap();
+        assert_eq!(reviews.len(), RECENT_REVIEWS);
+        assert_eq!(reviews[0]["id"], "r5", "the newest ones");
+        assert_eq!(brief["reviews_total"], RECENT_REVIEWS + 5);
+        assert!(brief["attention"].as_array().unwrap().len() <= RECENT_ATTENTION);
+        let all = call(&task, "status", &json!({"section":"reviews"})).unwrap();
+        assert_eq!(all["reviews"].as_array().unwrap().len(), RECENT_REVIEWS + 5);
     }
 
     #[test]
@@ -1533,6 +1674,21 @@ mod tests {
         let infra = roles.get("infra").expect("an infra senior is provisioned");
         assert!(!infra.writes, "infra changes no repo file");
         assert!(infra.instructions.contains("image_build"));
+        let expert = roles
+            .get("expert")
+            .expect("an expert senior is provisioned");
+        assert!(
+            expert.writes && expert.group == crate::roles::Group::Senior,
+            "the expert is the senior that changes code"
+        );
+        assert!(
+            expert.model.is_none(),
+            "the seniors' model on the board applies"
+        );
+        assert!(
+            expert.instructions.contains("What was tried")
+                || expert.instructions.contains("what was tried")
+        );
         std::fs::write(&path, "customized").unwrap();
         crate::roles::provision_specialists(&home).unwrap();
         assert_eq!(std::fs::read_to_string(path).unwrap(), "customized");
