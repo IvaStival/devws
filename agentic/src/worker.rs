@@ -133,6 +133,13 @@ impl LaunchState {
                 ));
                 continue;
             }
+            if let Some(why) = devws.account_problem(&candidate.agent)? {
+                self.failures.push(format!(
+                    "{} failed its devws check: {why} (menu › Agent › Accounts › ✓ Check agent)",
+                    candidate.agent
+                ));
+                continue;
+            }
             if provider.prepaid() {
                 // A prepaid account takes no new agent once it is spent.
                 if let Some(credit) = devws.credit(&candidate.agent)?
@@ -410,6 +417,27 @@ mod tests {
             launch.failures
         );
         assert!(launch.blocked_accounts.contains(&"opencode".to_string()));
+    }
+
+    #[test]
+    fn an_account_that_failed_its_devws_check_is_skipped_with_why() {
+        let settings = opencode_on_for_the_floor();
+        let devws = devws().with_problem("opencode", "not logged in");
+        let mut launch = LaunchState::new(&codex_role(Group::Floor), Kind::Codex, &settings);
+        assert_eq!(
+            launch
+                .next_available(&devws, false, &Default::default(), &settings)
+                .unwrap()
+                .agent,
+            "codex"
+        );
+        assert!(
+            launch.failures[0].starts_with(
+                "opencode failed its devws check: not logged in (menu › Agent › Accounts"
+            ),
+            "{:?}",
+            launch.failures
+        );
     }
 
     #[test]

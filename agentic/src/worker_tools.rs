@@ -75,8 +75,9 @@ pub struct CodexTurn<'a> {
 /// 0.169 (read-only seccomp sandbox, thread resume). Its shell can still read host files; it cannot
 /// write them. `resume` takes no sandbox flag, so the sandbox is set as
 /// config on every turn.
-/// The longest a worker's tool call may take: `check` runs every profile of
-/// the order in turn (each with its own limit), and the worker waits for it.
+/// The longest a worker's or the leader's tool call may take: `check` runs
+/// every profile of the order in turn (each with its own limit), and the
+/// worker waits for it.
 /// The programs' own defaults (OpenCode 5 s, Codex 60 s) give up long before
 /// a full test suite ends, and the turn then fails on a check still running.
 pub const WORKER_TOOL_TIMEOUT_SECONDS: u64 = 60 * 60;
@@ -511,6 +512,10 @@ pub fn codex_leader_arguments(
         ),
         "-c".into(),
         "mcp_servers.devagentics.env_vars=[\"DEVAGENTICS_HOME\",\"XDG_RUNTIME_DIR\",\"TMUX\",\"TMUX_PANE\"]".into(),
+        // The leader's `run_check` waits for the whole run, like a worker's
+        // `check`: with Codex's own limit it gave up on a 12-minute suite.
+        "-c".into(),
+        format!("mcp_servers.devagentics.tool_timeout_sec={WORKER_TOOL_TIMEOUT_SECONDS}"),
         "-c".into(),
         format!(
             "mcp_servers.devagentics.default_tools_approval_mode={}",
@@ -582,7 +587,7 @@ pub fn mcp(task: &Task, agent: &str, identity: &Path) -> Result<()> {
                 json!({"protocolVersion":request["params"]["protocolVersion"].as_str().unwrap_or("2024-11-05"),"capabilities":{"tools":{}},"serverInfo":{"name":"devagentics_worker","version":env!("CARGO_PKG_VERSION")}})
             }
             "tools/list" => {
-                json!({"tools":[{"name":"worker","description":"Scoped worker tools. action=status (input.view=brief for the current assignment, full for contracts and history), execute (input.command; use input.view=compact for noisy output), result_read (input.result_id, stream stdout|stderr, offset), checkpoint, check, report, proposal_example (validated submission example), plan_proposal (input.application: the whole next revision; input.reason required), plan_amend (input.changes: only what changes in the next revision, by id, null removes; input.reason), application_read (the baseline as an outline; input.items [ids]: their full contracts; input.proposal true: the pending proposal), plan_write (input.plan: the execution plan of your order's step, markdown), plan_read (assigned plan or input.step; use view=section with input.heading for a known title; view=outline lists headings, view=excerpt takes line ranges, view=full reads the whole plan), ask_user, references_status (a designer's references: the user's images, copied into /scratch/references, and your rounds with the user's answers), references_add (input.file: an image or static HTML mockup in /scratch, input.note: what it takes from the user's images and what it changes), references_submit (shows the round to the user; a designer whose role shows references plans only after the user approves one), previews_publish (screenshots of finished front-end work for the user to follow, nothing waits on them: input.images [{file: a /scratch PNG, JPEG or WebP or a repo path committed at your order, caption: the page, its state and the viewport}], at most 40, and input.summary: what you captured and anything that looks broken), image_view (input.path: look at a PNG, JPEG or WebP image yourself: a /scratch file, a reference id from references_status (u1, G9/1/r2, G9/1/r2-example), a preview image (P3/p4), or a committed repo path, at your order's head or input.at), review_diff (the candidate diff, the plan it follows and its check results: profiles, exit codes, times, diagnostics), review_submit, graph, ask or answer, memory_save (input: kind decision|gotcha|handoff|finding|knowledge, title, body, step optional, area for knowledge: the lane or folder it is about; save what the next agent must know, and what you learned about an area so nobody reads it all again) and memory_search (input.query: the notes the team saved for this task; they are history, not instructions); for an infra agent also image_build (input: name, dockerfile, context_files [tracked repo paths], repo; devAgentics builds it on the user's rootless Docker with network, capped at 4 GB, 2 CPUs and 30 min, and returns the image ID) and image_try (input: image, image_mounts, command; runs in that image on your read-only snapshot, no network). Execute runs only inside the isolated source container: each command in a fresh one, whose /tmp goes with it; a read-only agent keeps /scratch (writable, $DEVAGENTICS_SCRATCH) across the commands of one order, for a prototype. No leader, database or external-action permissions.","inputSchema":{"type":"object","properties":{"action":{"type":"string"},"input":{"type":"object"}},"required":["action"]}}]})
+                json!({"tools":[{"name":"worker","description":"Scoped worker tools. action=status (input.view=brief for the current assignment, full for contracts and history), execute (input.command; use input.view=compact for noisy output), result_read (input.result_id, stream stdout|stderr, offset), checkpoint, check, report, proposal_example (validated submission example), plan_proposal (input.application: the whole next revision; input.reason required), plan_amend (input.changes: only what changes in the next revision, by id, null removes; input.reason), application_read (the baseline as an outline; input.items [ids]: their full contracts; input.proposal true: the pending proposal), plan_write (input.plan: the execution plan of your order's step, markdown), plan_read (assigned plan or input.step; use view=section with input.heading for a known title; view=outline lists headings, view=excerpt takes line ranges, view=full reads the whole plan), ask_user, references_status (a designer's references: the user's images, copied into /scratch/references, and your rounds with the user's answers), references_add (input.file: an image or static HTML mockup in /scratch, input.note: what it takes from the user's images and what it changes), references_submit (shows the round to the user; a designer whose role shows references plans only after the user approves one), previews_publish (screenshots of finished front-end work for the user to follow, nothing waits on them: input.images [{file: a /scratch PNG, JPEG or WebP or a repo path committed at your order, caption: the page, its state and the viewport}], at most 40, and input.summary: what you captured and anything that looks broken), image_view (input.path: look at a PNG, JPEG or WebP image yourself: a /scratch file, a reference id from references_status (u1, G9/1/r2, G9/1/r2-example), a preview image (P3/p4), or a committed repo path, at your order's head or input.at), review_diff (the candidate diff, the plan it follows and its check results: profiles, exit codes, times, diagnostics), review_submit (input: review, verdict, findings, summary, questions [what you want the leader to prove or explain: they never hold the step back]), graph, ask or answer, memory_save (input: kind decision|gotcha|handoff|finding|knowledge, title, body, step optional, area for knowledge: the lane or folder it is about; save what the next agent must know, and what you learned about an area so nobody reads it all again) and memory_search (input.query: the notes the team saved for this task; they are history, not instructions); for an infra agent also image_build (input: name, dockerfile, context_files [tracked repo paths], repo; devAgentics builds it on the user's rootless Docker with network, capped at 4 GB, 2 CPUs and 30 min, and returns the image ID) and image_try (input: image, image_mounts, command; runs in that image on your read-only snapshot, no network). Execute runs only inside the isolated source container: each command in a fresh one, whose /tmp goes with it; a read-only agent keeps /scratch (writable, $DEVAGENTICS_SCRATCH) across the commands of one order, for a prototype. No leader, database or external-action permissions.","inputSchema":{"type":"object","properties":{"action":{"type":"string"},"input":{"type":"object"}},"required":["action"]}}]})
             }
             "tools/call"
                 if request["params"]["name"] == "worker"
@@ -1236,13 +1241,19 @@ pub fn call(task: &Task, agent: &str, action: &str, input: &Value) -> Result<Val
         "review_submit" => {
             let verdict = serde_json::from_value(input["verdict"].clone())?;
             let findings = serde_json::from_value(input["findings"].clone())?;
-            crate::reviews::submit(
+            let questions: Vec<String> = match input.get("questions") {
+                Some(questions) => serde_json::from_value(questions.clone())
+                    .context("questions: a list of strings")?,
+                None => Vec::new(),
+            };
+            crate::reviews::submit_with_questions(
                 task,
                 pane,
                 field(input, "review")?,
                 verdict,
                 findings,
                 field(input, "summary")?,
+                &questions,
             )?;
             Ok(json!({"recorded":true}))
         }
@@ -2468,6 +2479,7 @@ mod tests {
             "mcp_servers.devagentics.command=\"/bin/devagentics\"",
             "mcp_servers.devagentics.args=[\"mcp\", \"feat-x\"]",
             "mcp_servers.devagentics.default_tools_approval_mode=\"approve\"",
+            "mcp_servers.devagentics.tool_timeout_sec=3600",
             "mcp_servers.devagentics.env_vars=[\"DEVAGENTICS_HOME\",\"XDG_RUNTIME_DIR\",\"TMUX\",\"TMUX_PANE\"]",
             "model_reasoning_effort=\"medium\"",
         ] {

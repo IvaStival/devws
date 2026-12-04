@@ -1,5 +1,6 @@
 mod accounts;
 mod agent_args;
+mod background;
 mod bench;
 mod board;
 mod board_plan;
@@ -35,6 +36,7 @@ mod opencode_worker;
 mod orders;
 mod panel_view;
 mod performance;
+mod plain_words;
 mod plans;
 mod preview;
 mod previews;

@@ -3143,15 +3143,33 @@ mod docker_tests {
             error.contains("every blocking finding is outside this change (src/elsewhere.rs:40)"),
             "{error}"
         );
-        crate::reviews::submit(
+        crate::reviews::submit_with_questions(
             &task,
             &reviewer.pane,
             &refreshed.id,
             crate::reviews::Verdict::ChangesRequested,
-            vec![],
+            vec![crate::reviews::Finding {
+                file: "src/new.rs".into(),
+                line: 1,
+                severity: "high".into(),
+                blocking: true,
+                rationale: "the new file breaks the contract".into(),
+                category: Some(crate::reviews::Category::ImplementationDefect),
+                ..crate::reviews::Finding::default()
+            }],
             "Review correction required",
+            &["Which run proved the old file is unused?".to_string()],
         )
         .unwrap();
+        assert!(
+            task.state().unwrap().queue.iter().any(|message| {
+                message.to == crate::state::LEADER
+                    && message
+                        .text
+                        .contains("- Which run proved the old file is unused?")
+            }),
+            "the reviewer's question reaches the leader"
+        );
         assert!(crate::orders::accept_step(&task, "S01-B01").is_err());
         let final_review = crate::reviews::request(&task, &order, &reviewer.id).unwrap();
         crate::checks::tests::commit_file(

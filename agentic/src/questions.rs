@@ -25,8 +25,8 @@ pub fn ask(task: &Task, pane: &str, text: &str) -> Result<String> {
             .agent_in_pane(pane)
             .with_context(|| format!("{pane} is not a team agent's pane"))?
             .clone();
-        if agent.group() != Group::Floor {
-            bail!("only the factory floor asks; a senior asks the leader in its report");
+        if agent.group() != Group::Floor && !agent.is_expert() {
+            bail!("only the factory floor and experts ask; a senior asks the leader in its report");
         }
         let order = tx
             .state

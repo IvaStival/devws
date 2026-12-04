@@ -273,6 +273,9 @@ struct FrontMatter {
 
 const FENCE: &str = "+++";
 
+/// The senior that changes code (roles/samples/expert.md).
+pub const EXPERT: &str = "expert";
+
 /// A role file: a TOML block between `+++` lines, then the instructions.
 pub(crate) fn parse(name: &str, text: &str, source: Source, origin: &str) -> Result<Role> {
     let rest = text
@@ -298,8 +301,10 @@ pub(crate) fn parse(name: &str, text: &str, source: Source, origin: &str) -> Res
         Group::Senior
     });
     match group {
-        Group::Senior if front.writes => bail!(
-            "{origin}: a senior plans and answers but never writes the repo (writes = false, or group = \"floor\")"
+        // The expert is the one senior that changes code: it takes over the
+        // steps the floor keeps failing (failures::ensure_may_take).
+        Group::Senior if front.writes && name != EXPERT => bail!(
+            "{origin}: a senior plans and answers but never writes the repo (writes = false, or group = \"floor\"); only the {EXPERT} role is a senior that writes"
         ),
         Group::Floor if !front.writes => bail!(
             "{origin}: the factory floor writes the repo (writes = true, or group = \"senior\")"
@@ -545,6 +550,11 @@ pub fn provision_specialists(home: &Home) -> Result<()> {
             reviewer_standards.as_str(),
         ),
         ("infra", include_str!("../roles/samples/infra.md"), ""),
+        (
+            "expert",
+            include_str!("../roles/samples/expert.md"),
+            reviewer_standards.as_str(),
+        ),
     ] {
         let path = folder.join(format!("{name}.md"));
         match fs::OpenOptions::new()

@@ -48,6 +48,17 @@ fn run_out(devws: &dyn Devws, agent: &str) -> Result<Option<RunOut>> {
         .max_by_key(|out| out.used))
 }
 
+/// Why the leader may not run on `agent`, as "<agent> is …" says it: the
+/// user switched it off, or it failed devws's check of the account.
+fn unusable(state: &State, devws: &dyn Devws, agent: &str) -> Result<Option<String>> {
+    if let Some(off) = crate::accounts::off_for(state, agent, Group::Cto) {
+        return Ok(Some(off));
+    }
+    Ok(devws
+        .account_problem(agent)?
+        .map(|why| format!("not working: it failed devws's check ({why})")))
+}
+
 fn past_limit(used: Option<u32>) -> Option<u32> {
     used.filter(|used| *used >= LIMIT_PERCENT)
 }
@@ -250,8 +261,9 @@ pub fn choose(role: &Role, devws: &dyn Devws, state: &State) -> Result<(Role, Op
         }
         return Ok((role.clone(), None));
     };
-    // The user turned that account off: run out or not, the leader stays.
-    if let Some(off) = crate::accounts::off_for(state, &fallback.agent, Group::Cto) {
+    // The user turned that account off, or it failed its check: run out or
+    // not, the leader stays.
+    if let Some(off) = unusable(state, devws, &fallback.agent)? {
         return Ok((
             role.clone(),
             Some(format!(
@@ -296,7 +308,7 @@ pub fn request_switch(
         "the leader cannot move to {}: that program does not lead this task",
         other.agent
     );
-    if let Some(off) = crate::accounts::off_for(&task.state()?, &other.agent, Group::Cto) {
+    if let Some(off) = unusable(&task.state()?, devws, &other.agent)? {
         bail!(
             "{} is {off}: the leader stays on {}",
             other.agent,
@@ -385,6 +397,11 @@ pub fn request_lead(
     if let Some(off) = crate::accounts::off_for(&state, agent, Group::Cto) {
         bail!("{agent} is {off}: turn it on on the board first");
     }
+    if let Some(why) = devws.account_problem(agent)? {
+        bail!(
+            "{agent} failed devws's check: {why}. Fix it, then menu › Agent › Accounts › ✓ Check agent"
+        );
+    }
     if let Some(out) = run_out(devws, agent)? {
         bail!("{agent} has used {out}: pick another account");
     }
@@ -450,7 +467,7 @@ pub fn choices(task: &Task, devws: &dyn Devws) -> Result<Vec<String>> {
         }
         let stands = if state.leader_agent.as_deref() == Some(agent.as_str()) {
             "leads now".to_string()
-        } else if let Some(off) = crate::accounts::off_for(&state, &agent, Group::Cto) {
+        } else if let Some(off) = unusable(&state, devws, &agent)? {
             off
         } else if let Some(out) = run_out(devws, &agent)? {
             format!("has used {out}")
@@ -617,15 +634,22 @@ pub fn hand_over(
     ) {
         return Ok(None);
     }
-    if waits_for_handoff(task, devws, &state, &other)? {
+    // An account with a window used up answers nothing: asking it for a
+    // handoff would only hold the move for the whole wait.
+    let spent = used_up(devws.limits(&now.agent)?);
+    if spent.is_none() && waits_for_handoff(task, devws, &state, &other)? {
         return Ok(None);
     }
-    let handoff = match &state.leader_handoff {
-        Some(request) if request.saved => "with its handoff",
-        Some(_) if state.paused => "without a handoff: the team is paused",
-        Some(_) => "without a handoff: none was saved in time",
-        None if state.paused => "without a handoff: the team is paused",
-        None => "without a handoff: there is no memory",
+    let handoff = match (&state.leader_handoff, spent) {
+        (Some(request), _) if request.saved => "with its handoff".to_string(),
+        (_, Some(window)) => format!(
+            "without a handoff: {} has used all of its {window}",
+            now.agent
+        ),
+        (Some(_), None) if state.paused => "without a handoff: the team is paused".to_string(),
+        (Some(_), None) => "without a handoff: none was saved in time".to_string(),
+        (None, None) if state.paused => "without a handoff: the team is paused".to_string(),
+        (None, None) => "without a handoff: there is no memory".to_string(),
     };
     let memory = handed_memory(task, devws, &why)?;
     let first = format!("{}\n\n{memory}", take_over(&now, &why));
@@ -672,7 +696,8 @@ fn next_leader(
                     || reviewed_leader_allowed(
                         devws.agent_kind(&candidate.agent)?,
                         state.codex_team,
-                    )),
+                    ))
+                && devws.account_problem(&candidate.agent)?.is_none(),
         )
     };
     // A restart: the picked account is the one that runs.
@@ -783,6 +808,15 @@ fn run_out_of(limits: Limits) -> Option<RunOut> {
                 used,
             })
         })
+}
+
+/// The window an account has used all of, the week first: it cannot answer
+/// until that window resets.
+fn used_up(limits: Limits) -> Option<&'static str> {
+    [("week", limits.week), ("5-hour window", limits.five_hour)]
+        .into_iter()
+        .find(|(_, used)| used.is_some_and(|used| used >= 100))
+        .map(|(window, _)| window)
 }
 
 /// How long a move waits for the outgoing leader's handoff note.
@@ -1413,6 +1447,29 @@ mod tests {
     }
 
     #[test]
+    fn the_leader_never_moves_to_an_account_that_failed_its_devws_check() {
+        let dir = TempDir::new().unwrap();
+        let (home, devws, task, _repo) = team(&dir, 40, 14);
+        let devws = devws
+            .with_kind("claude_work", Program::Claude)
+            .with_problem("claude_work", "not logged in");
+        let error = request_lead(&home, &task, &devws, "claude_work", None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with("claude_work failed devws's check: not logged in."),
+            "{error}"
+        );
+        let stands = choices(&task, &devws).unwrap();
+        assert!(
+            stands.iter().any(|line| line
+                == "claude_work\tclaude\tnot working: it failed devws's check (not logged in)"),
+            "{stands:?}"
+        );
+        assert_eq!(task.state().unwrap().leader_switch, None);
+    }
+
+    #[test]
     fn the_user_picks_any_account_to_lead_and_it_takes_over_after_the_turn() {
         let dir = TempDir::new().unwrap();
         let (home, devws, task, _repo) = team(&dir, 40, 14);
@@ -1570,6 +1627,32 @@ mod tests {
                 .iter()
                 .any(|line| line.contains("(with its handoff)"))
         );
+    }
+
+    #[test]
+    fn a_leader_out_of_usage_moves_at_once_without_being_asked_for_a_handoff() {
+        let dir = TempDir::new().unwrap();
+        let (home, devws, task, _repo) = team(&dir, 40, 14);
+        let devws = devws.with_memory();
+        devws.set_limits(
+            "claude",
+            Limits {
+                five_hour: Some(100),
+                week: Some(40),
+            },
+        );
+        idle_leader(&devws, &task);
+        request_switch(&home, &task, &devws, Some("the user asked")).unwrap();
+        hand_over(&home, &task, &devws, "d")
+            .unwrap()
+            .expect("moved at once: an account out of usage cannot answer");
+        assert_eq!(leader_agent(&task).as_deref(), Some("codex"));
+        let log = task.log_lines().unwrap().join("\n");
+        assert!(
+            log.contains("without a handoff: claude has used all of its 5-hour window"),
+            "{log}"
+        );
+        assert!(!log.contains("asked for its handoff"), "{log}");
     }
 
     #[test]

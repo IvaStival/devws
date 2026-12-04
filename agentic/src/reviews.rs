@@ -316,6 +316,71 @@ fn integration_failure(step: &str, phases: &[crate::check_profiles::Phase], full
     message
 }
 
+/// What `request` refuses at once, checked before a background run starts,
+/// so the leader hears it in the same call and not minutes later.
+fn precheck(state: &crate::state::State, order_id: &str, reviewer: &str) -> Result<()> {
+    let order = state
+        .orders
+        .iter()
+        .find(|order| order.id == order_id)
+        .context("unknown order")?;
+    ensure!(
+        state
+            .steps
+            .iter()
+            .any(|step| step.id == order.step && step.status == StepStatus::Reported),
+        "implementation must report passing checks first"
+    );
+    ensure!(
+        order.agent != reviewer,
+        "reviewer cannot review own implementation"
+    );
+    let reviewer_agent = state.agent(reviewer).context("unknown reviewer")?;
+    ensure!(
+        reviewer_agent.live && !reviewer_agent.writes && reviewer_agent.role == "code-reviewer",
+        "assigned reviewer must be a live read-only code-reviewer"
+    );
+    Ok(())
+}
+
+/// The merge check before a review takes minutes (a full suite): it runs in
+/// the background (background.rs), and `request` ends in `finish_background`.
+pub fn start(
+    task: &Task,
+    order_id: &str,
+    reviewer: &str,
+    command: &str,
+) -> Result<serde_json::Value> {
+    let state = task.state()?;
+    precheck(&state, order_id, reviewer)?;
+    crate::background::start(
+        task,
+        &format!("review {order_id}"),
+        &format!("merge check of {order_id}, then review by {reviewer}"),
+        "review_request",
+        serde_json::json!({"order": order_id, "reviewer": reviewer}),
+        command,
+    )?;
+    Ok(serde_json::json!({
+        "started": order_id,
+        "reviewer": reviewer,
+        "expected": crate::background::expected(&state, "candidate_checks"),
+        "next": "the merge check runs in the background: its result comes to your inbox (the review handed to the reviewer, or why it did not go through). Do not ask again; go on with other work."
+    }))
+}
+
+/// The end of a background review request: the leader hears what came of it.
+pub fn finish_background(task: &Task, order_id: &str, outcome: &Result<Review>) -> Result<()> {
+    let message = match outcome {
+        Ok(review) => format!(
+            "Merge check for {order_id} passed; review {} handed to {}. Wait for its verdict.",
+            review.id, review.reviewer
+        ),
+        Err(error) => format!("The review request for {order_id} did not go through: {error:#}"),
+    };
+    crate::background::finish(task, &format!("review {order_id}"), message)
+}
+
 pub fn request(task: &Task, order_id: &str, reviewer: &str) -> Result<Review> {
     let checked = check_candidate_first(task, order_id)?;
     let _control = task.control_lock()?;
@@ -332,12 +397,19 @@ pub fn request(task: &Task, order_id: &str, reviewer: &str) -> Result<Review> {
             .any(|step| step.id == order.step && step.status == StepStatus::Reported),
         "implementation must report passing checks first"
     );
-    crate::orders::ensure_attempt_left(
-        &state,
-        crate::failures::work_failures(&state, &order.step),
-        &order.step,
-        task.config()?.max_attempts,
-    )?;
+    // An expert's work is past the step's attempts by design: its own
+    // limit holds it (failures::ensure_may_take).
+    if !state
+        .agent(&order.agent)
+        .is_some_and(crate::state::Agent::is_expert)
+    {
+        crate::orders::ensure_attempt_left(
+            &state,
+            crate::failures::work_failures(&state, &order.step),
+            &order.step,
+            task.config()?.max_attempts,
+        )?;
+    }
     ensure!(
         order.agent != reviewer,
         "reviewer cannot review own implementation"
@@ -397,7 +469,7 @@ pub fn request(task: &Task, order_id: &str, reviewer: &str) -> Result<Review> {
                 review.automatic.iter().map(|finding| finding.file.as_str()).collect::<Vec<_>>().join(", ")
             )
         };
-        tx.state.say(reviewer,format!("Independently review {} for order {} using review_diff, inspect surrounding source through execute, then review_submit. Try to break each acceptance line; report a bug or a regression, not style. Say in your summary the one fact the change is safe because of, and how you know it (a run beats a line you point at, which beats your word). A line the change did not touch is the base's problem: name it in one line, never block on it, unless the change breaks it (a caller, a config it forgot): then set caused_by_change and say how.{automatic} Source {}, target {}, integration tree {}. Do not modify code.",review.id,review.order,review.source,review.target,review.candidate.tree));
+        tx.state.say(reviewer,format!("Independently review {} for order {} using review_diff, inspect surrounding source through execute, then review_submit. Try to break each acceptance line; report a bug or a regression, not style. Say in your summary the one fact the change is safe because of, and how you know it (a run beats a line you point at, which beats your word). A line the change did not touch is the base's problem: name it in one line, never block on it, unless the change breaks it (a caller, a config it forgot): then set caused_by_change and say how. Request changes only for a blocking finding about the change (a bug, a missed requirement, a test it weakened); what you want proved or explained goes in questions, for the leader, and holds nothing back.{automatic} Source {}, target {}, integration tree {}. Do not modify code.",review.id,review.order,review.source,review.target,review.candidate.tree));
         tx.log(
             Kind::Review,
             Some(reviewer),
@@ -766,6 +838,39 @@ fn in_change(touched: &BTreeMap<String, Vec<(u64, u64)>>, finding: &Finding) -> 
     })
 }
 
+/// What may send work back: a blocking finding about the change itself. A
+/// weakened test is a changed line of a test file; a wish for more proof is
+/// a question for the leader, never a reason to run everything again.
+fn holds_back_only_for_the_change(
+    verdict: &Verdict,
+    findings: &[Finding],
+    changed: &BTreeMap<String, Vec<(u64, u64)>>,
+    automatic: bool,
+) -> Result<()> {
+    if let Some(finding) = findings.iter().find(|finding| {
+        finding.blocking
+            && finding.category == Some(Category::TestWeakening)
+            && !(is_test_file(&finding.file) && in_change(changed, finding))
+    }) {
+        anyhow::bail!(
+            "a test_weakening finding must point at the assertion the change removed or relaxed: \
+             a changed line of a test file, and {}:{} is not one. Point at that line, or ask the \
+             leader in questions (what you want proved) and judge the change on what it does",
+            finding.file,
+            finding.line
+        );
+    }
+    ensure!(
+        *verdict != Verdict::ChangesRequested
+            || automatic
+            || findings.iter().any(|finding| finding.blocking),
+        "changes_requested needs a blocking finding about this change: a bug, a missed \
+         requirement or a weakened test. A request for evidence, history or another run is not \
+         one: put it in questions, and approve or block on what the change does"
+    );
+    Ok(())
+}
+
 pub fn validate(task: &Task, review: &Review) -> Result<()> {
     let state = task.state()?;
     let order = state
@@ -861,6 +966,21 @@ pub fn submit(
     findings: Vec<Finding>,
     summary: &str,
 ) -> Result<()> {
+    submit_with_questions(task, pane, id, verdict, findings, summary, &[])
+}
+
+/// A review's verdict, its findings and the reviewer's `questions` to the
+/// leader: what it wants to know or see proved. A question never holds the
+/// step back; only a blocking finding about the change does.
+pub fn submit_with_questions(
+    task: &Task,
+    pane: &str,
+    id: &str,
+    verdict: Verdict,
+    findings: Vec<Finding>,
+    summary: &str,
+    questions: &[String],
+) -> Result<()> {
     let _control = task.control_lock()?;
     let state = task.state()?;
     let agent = state
@@ -919,6 +1039,7 @@ pub fn submit(
             .collect::<Vec<_>>()
             .join(", ")
     );
+    holds_back_only_for_the_change(&verdict, &findings, &changed, !review.automatic.is_empty())?;
     for automatic in &review.automatic {
         let resolved = findings.iter().any(|finding| {
             finding.file == automatic.file
@@ -959,6 +1080,17 @@ pub fn submit(
     // The leader may have ended its turn waiting for this review: the inbox
     // message is what starts its next one.
     let mut message = submitted_message(id, &agent.id, &step, &verdict, &findings, summary);
+    let questions: Vec<&str> = questions
+        .iter()
+        .map(|question| question.trim())
+        .filter(|question| !question.is_empty())
+        .collect();
+    if !questions.is_empty() {
+        message.push_str(&format!(
+            "\nThe reviewer also asks (answer from what you know; these do not hold the step back, and need no new run):\n- {}",
+            questions.join("\n- ")
+        ));
+    }
     if verdict == Verdict::Approved
         && let Some(why) = second_opinion(&state, &step)?
     {
@@ -1059,10 +1191,6 @@ fn second_opinion(state: &crate::state::State, step: &str) -> Result<Option<Stri
         .routing(step, crate::failures::work_failures(state, step))?;
     if routing.rigor == crate::execution::Rigor::Critical {
         return Ok(Some("its rigor is critical".into()));
-    }
-    let rounds = changes_requested(state, step);
-    if rounds >= 2 {
-        return Ok(Some(format!("reviews asked for changes {rounds} times")));
     }
     let integration = state
         .step_failures
@@ -1572,10 +1700,9 @@ diff --git a/web/list.test.ts b/web/list.test.ts
                 ..Review::default()
             });
         }
-        assert_eq!(
-            second_opinion(&rounds, "S01-B01").unwrap().as_deref(),
-            Some("reviews asked for changes 2 times")
-        );
+        // Rounds of changes alone no longer ask for a second reviewer: a step
+        // that keeps failing goes to an expert instead.
+        assert_eq!(second_opinion(&rounds, "S01-B01").unwrap(), None);
     }
 
     #[test]
@@ -1807,5 +1934,155 @@ diff --git a/web/list.test.ts b/web/list.test.ts
             .is_err()
         );
         assert!(task.state().unwrap().reviews.is_empty());
+    }
+
+    #[test]
+    fn a_review_request_answers_at_once_and_its_merge_check_reports_to_the_inbox() {
+        let root = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, repo) = crate::board::tests::started(&root);
+        let head = checks::head(repo.path()).unwrap();
+        task.transaction(|tx| {
+            tx.state.workflow = Workflow::Reviewed;
+            tx.state.steps.push(
+                serde_json::from_value(serde_json::json!({
+                    "id": "S01-B01", "title": "t", "status": "reported", "attempts": 1
+                }))
+                .unwrap(),
+            );
+            tx.state.orders.push(crate::state::Order {
+                read: Vec::new(),
+                targets: Vec::new(),
+                id: "o1".into(),
+                step: "S01-B01".into(),
+                agent: "executor-1".into(),
+                text: "work".into(),
+                allowed: vec![],
+                forbidden: vec![],
+                check: None,
+                base: head.clone(),
+                status: crate::state::OrderStatus::Closed,
+                delivered: true,
+                stalled: false,
+                plan: None,
+            });
+            tx.state.agents.push(
+                serde_json::from_value(serde_json::json!({
+                    "id": "reviewer-1", "role": "code-reviewer", "agent": "codex",
+                    "repo": "r", "session": "s", "pane": "%1", "writes": false,
+                    "live": true, "ready": true
+                }))
+                .unwrap(),
+            );
+            Ok(())
+        })
+        .unwrap();
+        let leader_messages = |task: &Task| -> Vec<String> {
+            task.state()
+                .unwrap()
+                .queue
+                .iter()
+                .filter(|message| message.to == crate::state::LEADER)
+                .map(|message| message.text.clone())
+                .collect()
+        };
+
+        // A reviewer that cannot review is refused in the same call.
+        let error = start(&task, "o1", "executor-1", "true")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("own implementation"), "{error}");
+
+        let started = start(&task, "o1", "reviewer-1", "true").unwrap();
+        assert_eq!(started["started"], "o1");
+        assert!(started["next"].as_str().unwrap().contains("inbox"));
+        assert!(
+            task.state()
+                .unwrap()
+                .background_runs
+                .contains_key("review o1")
+        );
+        let again = start(&task, "o1", "reviewer-1", "true")
+            .unwrap_err()
+            .to_string();
+        assert!(again.contains("already running"), "{again}");
+
+        // Its process went without a word: the leader may ask again.
+        crate::background::forget_lost(&task, |_| false).unwrap();
+        assert!(task.state().unwrap().background_runs.is_empty());
+        assert!(
+            leader_messages(&task)
+                .iter()
+                .any(|text| text.contains("stopped without a result")),
+            "{:?}",
+            leader_messages(&task)
+        );
+
+        // A finished run tells the leader what came of it.
+        start(&task, "o1", "reviewer-1", "true").unwrap();
+        finish_background(
+            &task,
+            "o1",
+            &Err(anyhow::anyhow!("the merge candidate fails")),
+        )
+        .unwrap();
+        assert!(task.state().unwrap().background_runs.is_empty());
+        assert!(
+            leader_messages(&task)
+                .iter()
+                .any(|text| text.contains("did not go through: the merge candidate fails"))
+        );
+    }
+
+    #[test]
+    fn only_a_blocking_finding_about_the_change_sends_work_back() {
+        let changed = touched(
+            "--- a/tests/test_api.py\n+++ b/tests/test_api.py\n@@ -28,3 +28,2 @@\n-    assert a\n \n--- a/src/api.rs\n+++ b/src/api.rs\n@@ -10,1 +10,2 @@\n+fn f() {}\n",
+        );
+        let finding = |file: &str, line: u64, category: Category| Finding {
+            file: file.into(),
+            line,
+            severity: "high".into(),
+            blocking: true,
+            rationale: "why".into(),
+            category: Some(category),
+            ..Finding::default()
+        };
+        let changes = Verdict::ChangesRequested;
+        // A weakened test the change did not touch is a wish for proof.
+        let error = holds_back_only_for_the_change(
+            &changes,
+            &[finding("src/api.rs", 10, Category::TestWeakening)],
+            &changed,
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("src/api.rs:10 is not one"), "{error}");
+        assert!(
+            holds_back_only_for_the_change(
+                &changes,
+                &[finding("tests/test_api.py", 28, Category::TestWeakening)],
+                &changed,
+                false,
+            )
+            .is_ok()
+        );
+        // Changes need a blocking finding; a bug in the change is one.
+        let error = holds_back_only_for_the_change(&changes, &[], &changed, false)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("put it in questions"), "{error}");
+        assert!(
+            holds_back_only_for_the_change(
+                &changes,
+                &[finding("src/api.rs", 10, Category::ImplementationDefect)],
+                &changed,
+                false,
+            )
+            .is_ok()
+        );
+        // What devAgentics found itself, and an approval, need nothing more.
+        assert!(holds_back_only_for_the_change(&changes, &[], &changed, true).is_ok());
+        assert!(holds_back_only_for_the_change(&Verdict::Approved, &[], &changed, false).is_ok());
     }
 }

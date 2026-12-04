@@ -185,6 +185,10 @@ pub trait Devws: Send + Sync {
     /// The credit of a prepaid account (opencode Zen); `None` when devws does
     /// not know it.
     fn credit(&self, agent: &str) -> Result<Option<Credit>>;
+    /// Why the account failed devws's check (register_agent.sh check: its
+    /// login, usage, or a test turn that must see a tool server's tools);
+    /// `None` when it passed or was never checked.
+    fn account_problem(&self, agent: &str) -> Result<Option<String>>;
     /// The models an opencode account can run (`provider/model`), as
     /// `opencode models` lists them with its logins, or an Antigravity one
     /// (`agy models`' ids).
@@ -478,6 +482,16 @@ impl Devws for CommandDevws {
         Ok(Credit::parse(&self.devws(&["agent", "credit", agent])?))
     }
 
+    fn account_problem(&self, agent: &str) -> Result<Option<String>> {
+        // A devws from before the check answers nothing here: its accounts
+        // are taken as working, as devws takes the ones it never checked.
+        Ok(self
+            .devws(&["agent", "check-status", agent])
+            .ok()
+            .map(|said| said.trim().to_string())
+            .filter(|said| !said.is_empty()))
+    }
+
     fn models(&self, agent: &str) -> Result<Vec<String>> {
         Ok(self
             .devws(&["agent", "models", agent])?
@@ -588,6 +602,7 @@ pub mod fake {
         unlisted: std::collections::HashSet<String>,
         limits: HashMap<String, Limits>,
         credits: HashMap<String, Credit>,
+        problems: HashMap<String, String>,
         default_models: BTreeMap<String, String>,
         versions: HashMap<Kind, Option<String>>,
         usages: HashMap<String, Usage>,
@@ -654,6 +669,16 @@ pub mod fake {
                 .unwrap()
                 .limits
                 .insert(agent.to_string(), limits);
+            self
+        }
+
+        /// The account failed devws's check, for `why`.
+        pub fn with_problem(self, agent: &str, why: &str) -> Self {
+            self.inner
+                .lock()
+                .unwrap()
+                .problems
+                .insert(agent.to_string(), why.to_string());
             self
         }
 
@@ -967,6 +992,10 @@ pub mod fake {
         fn credit(&self, agent: &str) -> Result<Option<Credit>> {
             let inner = self.record(format!("credit {agent}"));
             Ok(inner.credits.get(agent).copied())
+        }
+
+        fn account_problem(&self, agent: &str) -> Result<Option<String>> {
+            Ok(self.inner.lock().unwrap().problems.get(agent).cloned())
         }
 
         fn models(&self, agent: &str) -> Result<Vec<String>> {
