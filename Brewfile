@@ -15,6 +15,8 @@ brew "tree"
 brew "tree-sitter-cli"
 brew "uv"
 brew "zsh"
+# Codex compresses finished session logs (token_cache.pl reads them).
+brew "zstd"
 
 if OS.mac?
   # Clickable agent alerts (agent_status.sh).

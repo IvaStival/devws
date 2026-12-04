@@ -88,9 +88,23 @@ sub compact_record {
     return $result;
 }
 
+# A compressed log (Codex's finished sessions) is read through zstd; without
+# zstd it yields no records rather than an error in the header.
+sub open_log {
+    my ($path) = @_;
+    if ($path =~ /\.zst\z/) {
+        no warnings 'exec';
+        open my $source, '-|', 'zstd', '-dcq', '--', $path or return undef;
+        binmode $source;
+        return $source;
+    }
+    open my $source, '<:raw', $path or return undef;
+    return $source;
+}
+
 sub parse_records {
     my ($path) = @_;
-    open my $source, '<:raw', $path or return undef;
+    my $source = open_log($path) or return undef;
     my ($records, $bytes) = ('', 0);
     while (my $line = <$source>) {
         $bytes += length $line;
@@ -101,7 +115,8 @@ sub parse_records {
         my $compact = compact_record($record);
         $records .= $json->encode($compact) . "\n" if $compact;
     }
-    close $source;
+    # A failed decompression is not cached as a log without usage.
+    close $source or $path !~ /\.zst\z/ or return undef;
     if (my $metrics = $ENV{DEVWS_TOKEN_CACHE_METRICS}) {
         if (open my $output, '>>', $metrics) {
             print {$output} "parse $bytes\n";
