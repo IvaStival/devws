@@ -13,6 +13,15 @@ opencode_account_variables() { printf 'DEVWS_OPENCODE_DB\n'; }
 # and conversations (and those of the agent's own commands).
 opencode_account_env() { export XDG_DATA_HOME="$1"; }
 
+# Logged in: its login file in the folder (opencode auth login writes it).
+opencode_logged_in() {
+  local home
+  home="$(agent_home "$1")"
+  [ -s "$home/opencode/auth.json" ] && return 0
+  printf 'not logged in: run XDG_DATA_HOME=%s opencode auth login' "$home"
+  return 1
+}
+
 # <agent>: its database, where its conversations and their cost are.
 opencode_db() {
   local home

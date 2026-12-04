@@ -9,6 +9,35 @@ codex_default_home() { printf '%s' "$HOME/.codex"; }
 codex_account_variables() { printf 'CODEX_HOME\n'; }
 codex_account_env() { export CODEX_HOME="$1"; }
 
+# Logged in: its folder has the login codex writes (auth.json).
+codex_logged_in() {
+  local home
+  home="$(agent_home "$1")"
+  [ -s "$home/auth.json" ] && return 0
+  printf 'not logged in: run CODEX_HOME=%s codex login' "$home"
+  return 1
+}
+
+# One headless turn in an empty folder, read-only, without the user's own
+# config, with only the given tool server (its tools approved): what it
+# answers is how many of that server's tools it sees.
+codex_probe() {
+  local agent="$1" config="$2" folder command answer status
+  folder="$(mktemp -d)" || return 1
+  command="$(jq -r '.mcpServers.devws_probe.command' "$config")"
+  (cd "$folder" && CODEX_HOME="$(agent_home "$agent")" codex exec --skip-git-repo-check \
+    --ignore-user-config --ephemeral -s read-only -o "$folder/answer" \
+    -c "mcp_servers.devws_probe.command=\"$command\"" \
+    -c 'mcp_servers.devws_probe.default_tools_approval_mode="approve"' \
+    "How many tools do you have from the MCP server named devws_probe? Reply with only the number." \
+    >/dev/null 2>&1)
+  status=$?
+  answer="$(cat "$folder/answer" 2>/dev/null)"
+  rm -rf "$folder"
+  printf '%s' "$answer"
+  return "$status"
+}
+
 # Codex stops at "Trust this folder?" in a folder its config does not trust,
 # and every task gets new lane folders: trust the folders devAgentics made for
 # its tasks, as answering the question would, and no others. Trusting the

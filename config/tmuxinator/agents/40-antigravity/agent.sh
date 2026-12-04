@@ -11,6 +11,15 @@ antigravity_default_home() { printf '%s' "$HOME/.gemini/antigravity-cli"; }
 antigravity_account_variables() { printf 'DEVWS_AGY_MCP_CONFIG\nDEVWS_AGY_PROMPT_FILE\n'; }
 
 # <home>: only its own folder.
+# Logged in: the token agy keeps in its folder after its sign-in.
+antigravity_logged_in() {
+  local home
+  home="$(agent_home "$1")"
+  [ -s "$home/antigravity-oauth-token" ] && return 0
+  printf 'not logged in: run agy and sign in'
+  return 1
+}
+
 antigravity_account_env() {
   [ "$1" = "$(antigravity_default_home)" ] && return 0
   printf 'Antigravity runs only its own account, in %s\n' "$(antigravity_default_home)" >&2

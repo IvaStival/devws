@@ -30,7 +30,19 @@ the menu finds them too):
   `~/.codex*` folders not registered yet (or a path you type) and suggests a
   name (`work` for `~/.claude-work`). It edits `.env` and the header shows
   it at once. Log the account in once in its folder first, e.g.
-  `CLAUDE_CONFIG_DIR=~/.claude-work claude`.
+  `CLAUDE_CONFIG_DIR=~/.claude-work claude`. Then it checks the account:
+  - the program is installed and the folder exists;
+  - the account is logged in;
+  - its usage can be read (what the header's bars show);
+  - one short headless turn on a cheap model sees a test tool server's
+    tool, as an agent team's leader must see its tools. Claude and Codex
+    run it; OpenCode and Antigravity are not checked there yet.
+
+  Each part prints ✓ or ✗ with what to do. An account that fails stays
+  registered, but an agent team starts no agent on it until it passes.
+- **✓ Check agent** checks a registered account again: after logging it in,
+  or when its agents fail to start. Accounts registered before the check
+  existed count as working until checked.
 - **⌂ Change agent folder** picks a registered agent, then one of its
   program's folders (or a path you type), and writes its line in `.env`.
   Its running agents keep the old folder until restarted.

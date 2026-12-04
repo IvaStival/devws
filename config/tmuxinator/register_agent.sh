@@ -6,6 +6,7 @@
 #                                                     module (agents/*/agent.sh)
 #   register_agent.sh remove <name>
 #   register_agent.sh folder <name> <folder>
+#   register_agent.sh check <name>
 #
 # add lists the name in DEVWS_AGENTS and writes DEVWS_AGENT_<name>="<kind>
 # <folder>", the folder under ~ when it is in the home folder. remove drops
@@ -13,6 +14,14 @@
 # default. folder writes a registered name's entry with another folder (a bare
 # name too, so it runs with that folder set, agents.sh). The header is
 # restarted so its rows follow at once.
+#
+# check makes sure an account works before the team uses it: its program is
+# installed, its folder exists, it is logged in, its usage can be read, and
+# one short headless turn sees a test tool server's tool (probe_mcp.sh), as
+# the leader must see devAgentics'. add and folder run it. The result is
+# kept in ~/.devws-state/agent-checks/<name> ("ok <epoch>" or "failed <epoch>
+# <why>"): devAgentics starts no agent on an account that failed
+# (devws agent check-status).
 # DEVWS_ENV_FILE replaces ~/.tmuxinator/.env, for tests.
 
 set -u
@@ -42,9 +51,12 @@ resolve() {
 [ -r "$env_file" ] || die "no devws settings at $env_file"
 target="$(resolve "$env_file")"
 
-# The registry as it stands (agents.sh's view of it).
+# The registry as it stands (agents.sh's view of it), exported for the
+# programs the check runs (limits.sh reads it too).
+set -a
 # shellcheck source=/dev/null
 . "$env_file"
+set +a
 # shellcheck source=agents.sh
 . "$scripts_dir/agents.sh"
 agents=" ${DEVWS_AGENTS:-claude codex} "
@@ -124,6 +136,104 @@ wire_memory() {
   fi
 }
 
+checks_dir="$HOME/.devws-state/agent-checks"
+# The longest a check's test turn may take.
+probe_seconds="${DEVWS_PROBE_SECONDS:-180}"
+
+# <mark> <part> <text>: one line of the check.
+part() {
+  printf '  %s %-9s %s\n' "$1" "$2" "$3"
+}
+
+# The account's check, every part in order; a failed part skips the ones that
+# need it. Records the result and returns 1 when it failed.
+check() {
+  local name="$1" kind program home why="" said usage config answer status
+  listed "$name" || agent_kind "$name" >/dev/null 2>&1 || die "$name is not registered"
+  kind="$(agent_kind "$name")" || die "$name is not registered"
+  program="$(agent_program "$kind")"
+  home="$(agent_home "$name")"
+  printf 'Checking %s…\n' "$name"
+
+  if command -v "$program" >/dev/null 2>&1; then
+    part ✓ program "$program ($(command -v "$program"))"
+  else
+    part ✗ program "$program is not installed"
+    why="$program is not installed"
+  fi
+  if [ -d "$home" ]; then
+    part ✓ folder "$home"
+  else
+    part ✗ folder "$home does not exist"
+    why="${why:-its folder $home does not exist}"
+  fi
+
+  if [ -n "$why" ]; then
+    part – login "skipped"
+  else
+    said="$(agent_hook "$kind" logged_in "$name")"
+    status=$?
+    case "$status" in
+      0) part ✓ login "logged in" ;;
+      2) part – login "not checked for $kind" ;;
+      *) part ✗ login "$said"; why="$said" ;;
+    esac
+  fi
+
+  if [ -n "$why" ]; then
+    part – usage "skipped"
+  else
+    usage="$(agent_hook "$kind" live_limits "$name" 2>/dev/null)"
+    if [[ "$usage" =~ [0-9] ]]; then
+      part ✓ usage "$(printf '%s' "$usage" | awk '{printf "5h %s%% · week %s%%", $1, $2}')"
+    elif agent_defines "$kind" live_limits; then
+      part ✗ usage "its usage could not be read"
+      why="its usage could not be read"
+    else
+      part – usage "none yet: $kind reads it from its logs, after its first turn"
+    fi
+  fi
+
+  if [ -n "$why" ]; then
+    part – "test turn" "skipped"
+  else
+    config="$(mktemp)"
+    jq -n --arg command "$scripts_dir/agents/probe_mcp.sh" \
+      '{mcpServers: {devws_probe: {command: $command, args: []}}}' > "$config"
+    answer="$(timeout "$probe_seconds" bash -c '
+      . "$1/agents.sh"
+      agent_hook "$2" probe "$3" "$4"' _ "$scripts_dir" "$kind" "$name" "$config" 2>/dev/null)"
+    status=$?
+    rm -f "$config"
+    answer="$(printf '%s' "$answer" | tr -d '[:space:]')"
+    if [ "$status" -eq 2 ]; then
+      part – "test turn" "not checked for $kind"
+    elif [ "$status" -eq 124 ]; then
+      part ✗ "test turn" "no answer in ${probe_seconds}s"
+      why="its test turn did not answer in ${probe_seconds}s"
+    elif [ "$status" -ne 0 ]; then
+      part ✗ "test turn" "$program failed (exit $status)"
+      why="its test turn failed (exit $status)"
+    elif [[ "$answer" =~ ^1[.]?$ ]]; then
+      part ✓ "test turn" "answered and saw the test tool"
+    else
+      part ✗ "test turn" "it does not see a tool server's tools (answered: ${answer:-nothing})"
+      why="it does not see a tool server's tools"
+    fi
+  fi
+
+  mkdir -p "$checks_dir"
+  if [ -z "$why" ]; then
+    printf 'ok %s\n' "$(date +%s)" > "$checks_dir/$name"
+    printf '%s works.\n' "$name"
+    return 0
+  fi
+  printf 'failed %s %s\n' "$(date +%s)" "$why" > "$checks_dir/$name"
+  printf '%s failed its check: the team will not start agents on it.\n' "$name"
+  printf 'Fix it, then menu › Agent › Accounts › ✓ Check agent.\n'
+  return 1
+}
+
 add() {
   local name="$1" kind="$2" folder="$3" written
   agent_valid_name "$name" || die "an agent name uses only letters, digits and _: $name"
@@ -134,6 +244,8 @@ add() {
   restart_header
   printf 'Registered %s (%s, %s)\n' "$name" "$kind" "$written"
   wire_memory "$name" "$kind"
+  # A new process: this one read the registry before the change.
+  "$0" check "$name" || true
 }
 
 # The agents already running keep their folder until restarted.
@@ -146,6 +258,8 @@ folder() {
   restart_header
   printf '%s now runs in %s (restart its agents to use it)\n' "$name" "$written"
   wire_memory "$name" "$kind"
+  # A new process: this one read the registry before the change.
+  "$0" check "$name" || true
 }
 
 remove() {
@@ -161,6 +275,7 @@ remove() {
     /^DEVWS_AGENTS=/ { print "DEVWS_AGENTS=\"" list "\""; next }
     /^DEVWS_DEFAULT_AGENT=/ && default != "" { print "DEVWS_DEFAULT_AGENT=\"" default "\""; next }
     { print }'
+  rm -f "$checks_dir/$name"
   restart_header
   printf 'Removed %s\n' "$name"
 }
@@ -178,5 +293,9 @@ case "${1:-}" in
     [ "$#" -eq 3 ] || die "usage: register_agent.sh folder <name> <folder>"
     folder "$2" "$3"
     ;;
-  *) die "usage: register_agent.sh add <name> <kind> <folder> | remove <name> | folder <name> <folder>" ;;
+  check)
+    [ "$#" -eq 2 ] || die "usage: register_agent.sh check <name>"
+    check "$2"
+    ;;
+  *) die "usage: register_agent.sh add <name> <kind> <folder> | remove <name> | folder <name> <folder> | check <name>" ;;
 esac
