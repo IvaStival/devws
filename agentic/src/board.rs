@@ -173,8 +173,9 @@ pub struct Board {
     pub previews: Vec<PreviewsRow>,
     /// Full context keyed by stable row identity; presentation never truncates this.
     pub details: BTreeMap<String, String>,
-    /// Steps the floor no longer gets: `expert`, or `ask the user` once the
-    /// expert failed too (failures::next_worker).
+    /// Steps the floor no longer gets: `expert`, `pair with the user` once
+    /// every try is used, or `pairing` while the user and the leader work on
+    /// it (failures::next_worker).
     pub step_next: BTreeMap<String, &'static str>,
     /// Each open step's tries: `(failed, allowed)`, the failures that count
     /// (failures::work_failures) and its attempt limit.
@@ -557,13 +558,16 @@ impl Board {
         let asked: Vec<String> = state
             .agents
             .iter()
-            .filter(|agent| agent.live && !agent.lost)
+            .filter(|agent| agent.live && !agent.lost && !agent.paired)
             .map(|agent| agent.pane.clone())
             .collect();
         let mut pane_states = devws.pane_states(&asked)?.into_iter();
         for agent in state.agents.iter().filter(|agent| agent.live) {
             let pane_state = if agent.lost {
                 PaneState::Gone
+            } else if agent.paired {
+                // No panel: the leader works through it with the user.
+                PaneState::Working
             } else {
                 pane_states.next().context("a pane's state is missing")?
             };
@@ -959,10 +963,18 @@ impl Board {
                 .iter()
                 .filter(|step| !matches!(step.status, StepStatus::Accepted | StepStatus::Closed))
                 .map(|step| {
-                    (
-                        step.id.clone(),
-                        crate::failures::next_worker(&state, &step.id),
-                    )
+                    let paired = state.orders.iter().any(|order| {
+                        order.step == step.id
+                            && state
+                                .agent(&order.agent)
+                                .is_some_and(|agent| agent.live && agent.paired)
+                    });
+                    let next = if paired {
+                        "pairing"
+                    } else {
+                        crate::failures::next_worker(&state, &step.id, config.max_attempts)
+                    };
+                    (step.id.clone(), next)
                 })
                 .filter(|(_, next)| *next != "floor")
                 .collect(),
@@ -1012,15 +1024,19 @@ fn tries_line(state: &crate::state::State, step: &str, max_attempts: u32) -> Str
     let mut line = format!(
         "Tries: {failed} failed of {allowed} allowed (stale checks, resets and the environment do not count)"
     );
-    let expert = crate::failures::expert_failures(state, step);
-    if state.workflow == crate::execution::Workflow::Reviewed
-        && (expert > 0 || crate::failures::next_worker(state, step) != "floor")
-    {
+    let next = crate::failures::next_worker(state, step, max_attempts);
+    if next != "floor" {
         line.push_str(&format!(
-            "\nFactory floor: {} failed · Expert: {expert} failed of {} allowed",
+            "\nFactory floor: {} failed of {} · Expert: {} failed (it has the rest)",
             crate::failures::floor_failures(state, step),
-            crate::failures::expert_limit(state, step)
+            crate::failures::FLOOR_TRIES,
+            crate::failures::expert_failures(state, step)
         ));
+    }
+    if next == crate::failures::PAIR {
+        line.push_str(
+            "\nEvery try is used: you pair with the leader. It shows you what was tried, you agree on a fix, it edits while you watch in its pane",
+        );
     }
     line.push_str("\n+ on the step gives it one more try");
     line

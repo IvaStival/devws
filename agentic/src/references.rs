@@ -1097,6 +1097,7 @@ pub(crate) mod tests {
             lost: false,
             usage: None,
             shows_references: true,
+            paired: false,
         }
     }
 

@@ -208,6 +208,8 @@ pub fn members(home: &Home, task: &Task, devws: &dyn Devws) -> Result<Vec<Member
             "lost".to_string()
         } else if references::waits_for_user(&state, &agent.id) {
             "waits for you".to_string()
+        } else if agent.paired {
+            "pairing with you".to_string()
         } else {
             devws
                 .pane_state(&agent.pane)
@@ -966,6 +968,7 @@ mod tests {
                 lost: false,
                 usage: None,
                 shows_references: true,
+                paired: false,
             });
             tx.state.orders.push(Order {
                 id: "o1".into(),

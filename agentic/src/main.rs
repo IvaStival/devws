@@ -34,6 +34,7 @@ mod notes;
 mod opencode;
 mod opencode_worker;
 mod orders;
+mod pairing;
 mod panel_view;
 mod performance;
 mod plain_words;
@@ -378,10 +379,11 @@ enum TaskAction {
     /// folder, never in the project
     Graph { task: String, switch: Switch },
     /// You allow a step more attempts than the task's limit (orders and
-    /// reviews asking for changes): `limit` in all, and the expert two more
-    /// tries once it failed twice; the leader is told. The leader can raise
-    /// the limit itself (allow_attempts), but not after the expert failed
-    /// twice. On the board: `+` on a step gives it one more.
+    /// reviews asking for changes): `limit` in all; the leader is told. The
+    /// leader can raise the limit itself (allow_attempts) only while the
+    /// factory floor has the step; the expert's tries are yours to give.
+    /// With every try used, you pair with the leader instead. On the board:
+    /// `+` on a step gives it one more.
     Attempts {
         task: String,
         step: String,

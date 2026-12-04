@@ -71,7 +71,7 @@ impl UsageReader {
             state
                 .agents
                 .iter()
-                .filter(|agent| agent.live && !agent.lost)
+                .filter(|agent| agent.live && !agent.lost && !agent.paired)
                 .map(|agent| (agent.id.clone(), agent.pane.clone())),
         );
         self.refresh(devws, &wanted)?;

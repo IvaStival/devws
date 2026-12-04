@@ -111,7 +111,8 @@ impl<'a> Dispatcher<'a> {
         for agent in state
             .agents
             .iter()
-            .filter(|agent| agent.live && !agent.lost)
+            // The pair agent has no panel: the leader is its worker.
+            .filter(|agent| agent.live && !agent.lost && !agent.paired)
         {
             let pane_state = self.devws.pane_state(&agent.pane)?;
             if pane_state != PaneState::Gone
@@ -184,7 +185,7 @@ impl<'a> Dispatcher<'a> {
         let live: Vec<&crate::state::Agent> = state
             .agents
             .iter()
-            .filter(|agent| agent.live && !agent.lost && agent.ready)
+            .filter(|agent| agent.live && !agent.lost && agent.ready && !agent.paired)
             .collect();
         self.idle_since
             .retain(|id, _| live.iter().any(|agent| &agent.id == id));

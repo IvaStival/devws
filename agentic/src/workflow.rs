@@ -1135,6 +1135,7 @@ mod tests {
                 lost: false,
                 usage: None,
                 shows_references: false,
+                paired: false,
             });
             Ok(())
         })

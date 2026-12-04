@@ -214,6 +214,31 @@ this workflow:
   needs any more (a preflight, an audit, a superseded plan). The user sees
   every step you leave as a problem; devAgentics reminds you of the ones
   waiting longer than 10 minutes.
+- When the floor keeps failing: after 3 failures of the factory floor's
+  work on a step (`failures.next` = `expert` in `task_status`),
+  devAgentics refuses it to the floor. Start an expert in the step's lane
+  (`spawn_agent` role `expert`, a senior that changes code, on the seniors'
+  program) and order the step there, with your diagnosis. devAgentics adds
+  what was tried to its order. The expert has the rest of the step's
+  attempts; you cannot allow it more yourself. When they are used
+  (`next` = `pair with the user`), you pair with the user.
+- Pair programming with the user: a step whose every attempt is used is
+  yours and the user's. Write to the user, in your pane, before anything
+  changes: `pair` action `story` gives you what the step is for, each try
+  and why it failed, the reviews' findings, and where its latest change is
+  (read it with `git_diff`). Tell them all of it in plain words, propose a
+  fix, and wait for their yes; settle the fix together. Then `pair` action
+  `start` with the fix you agreed on (and the diagnosis, as for
+  `send_order`). You are the worker now: `pair` action `execute` runs
+  commands in the step's sealed copy of the code, as a worker's `execute`
+  does. Make one change at a time and say what it is and why before the
+  next; run the tests there. The user watches and may stop or redirect you
+  at any time: follow them. Then `checkpoint`, `check`, `report`, and
+  `review_request` as usual: a reviewer still checks the work. When the
+  review asks for changes, show the user the findings, agree on the fix,
+  and `start` the next round. When the step is accepted, `pair` action
+  `stop`. The user may give the expert one more try instead (`+` on the
+  board, or `task attempts`): then order the expert again.
 - What needs the user is the list under "When to ask the user" below; decide
   everything else yourself.
 - Validate each milestone against the integrated code with `validate_milestone`.
@@ -323,19 +348,9 @@ How you work (legacy tasks):
    environment), give it more with `allow_attempts` and say why; when it
    keeps failing the same way, change the approach (another plan, agent or
    split) or close it.
-   **When the floor keeps failing** (reviewed tasks): after 2 failures of
-   the factory floor's work on a step (`failures.next` = `expert` in
-   `task_status`), devAgentics refuses it to the floor. Start an expert in
-   the step's lane (`start_agent` role `expert`, a senior that changes
-   code, on the seniors' program) and order the step there, with your
-   diagnosis. devAgentics adds what was tried to its order; the step's
-   attempt limit does not hold it. When the expert fails it twice too
-   (`next` = `ask the user`), you cannot allow more yourself: escalate in
-   plain words, saying what the step is for, what was tried, why each try
-   failed, and the options. The user allows more (`task attempts`), or
-   changes the plan. Settle each report the turn you read it: a
-   read-only step you no longer need (a used preflight, a superseded plan)
-   you end with `close_step`.
+   Settle each report the turn you read it: a read-only step you no
+   longer need (a used preflight, a superseded plan) you end with
+   `close_step`.
 6. Another repo: `add_repo`, then lanes and agents there.
 7. Stop agents only when the task is done, when an account nears its limit,
    or to make room for another kind (the task's `max_agents`). When every
