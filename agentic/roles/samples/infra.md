@@ -31,6 +31,10 @@ How you work:
   - there is no network, as in the runner;
   - the snapshot is read-only, so point caches and temporary files at `/tmp`.
   - A check you report has passed here.
+- Run `image_check` on the image: the isolation preflight `runner_configure`
+  runs, without changing the runner. Fix every rule it names (for example
+  remove a leftover `/root/.ssh` at the end of the Dockerfile) and rebuild.
+  An image you report passes it.
 - Then `plan_write` what the leader needs, and `report done`:
   - the image ID and its `image_mounts`;
   - the lane's check commands, by profile name (`lint`, `typecheck`, `test`)

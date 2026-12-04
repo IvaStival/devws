@@ -469,6 +469,22 @@ pub fn validate_configuration(config: &Configuration) -> Result<()> {
 }
 pub fn probe(config: &Configuration) -> Result<()> {
     validate_configuration(config)?;
+    let endpoint = probe_daemon(config)?;
+    for image in std::iter::once(&config.image).chain(config.lanes.values().map(|own| &own.image)) {
+        let result = docker(&endpoint)
+            .args(["image", "inspect", "--format", "{{.Id}}", image])
+            .output()
+            .context("Docker must be installed and running")?;
+        ensure!(
+            result.status.success() && String::from_utf8_lossy(&result.stdout).trim() == image,
+            "configured local Docker image {image} is unavailable; no pull or daemon changes were attempted"
+        );
+    }
+    Ok(())
+}
+
+/// `config`'s Docker endpoint, once its daemon is running and trusted.
+fn probe_daemon(config: &Configuration) -> Result<String> {
     let platform = Platform::current();
     let endpoint = endpoint(config, &platform)?;
     let Some(socket) = endpoint.strip_prefix("unix://") else {
@@ -513,17 +529,7 @@ pub fn probe(config: &Configuration) -> Result<()> {
         trusted_daemon(&platform, &daemon, unsafe { libc::geteuid() }),
         "the Docker daemon at {endpoint} is {required}"
     );
-    for image in std::iter::once(&config.image).chain(config.lanes.values().map(|own| &own.image)) {
-        let result = docker(&endpoint)
-            .args(["image", "inspect", "--format", "{{.Id}}", image])
-            .output()
-            .context("Docker must be installed and running")?;
-        ensure!(
-            result.status.success() && String::from_utf8_lossy(&result.stdout).trim() == image,
-            "configured local Docker image {image} is unavailable; no pull or daemon changes were attempted"
-        );
-    }
-    Ok(())
+    Ok(endpoint)
 }
 pub fn available(task: &Task) -> Result<()> {
     if task.state()?.workflow == Workflow::Legacy {
@@ -566,6 +572,156 @@ fn mount_points(workspace: &Path, config: &Configuration) -> Result<()> {
     Ok(())
 }
 
+/// One rule of the isolation preflight: a shell test that passes in a
+/// container fit for reviewed work, and what a failure means and how to fix it.
+pub struct IsolationCheck {
+    pub id: &'static str,
+    test: &'static str,
+    pub reason: &'static str,
+}
+
+pub const ISOLATION_CHECKS: &[IsolationCheck] = &[
+    IsolationCheck {
+        id: "docker_socket",
+        test: "test ! -e /var/run/docker.sock",
+        reason: "/var/run/docker.sock exists: a container must never reach a Docker daemon; do not create or mount it in the image",
+    },
+    IsolationCheck {
+        id: "host_folder",
+        test: "test ! -e /host",
+        reason: "/host exists: an image must not carry a host folder; remove it in the Dockerfile",
+    },
+    IsolationCheck {
+        id: "root_ssh",
+        test: "test ! -e /root/.ssh",
+        reason: "/root/.ssh exists: an image must not carry SSH keys or their folder, even empty; remove it at the end of the Dockerfile (rm -rf /root/.ssh)",
+    },
+    // A real write: `test -w` answers yes for uid 0 whatever the mount.
+    IsolationCheck {
+        id: "read_only_root",
+        test: "! touch /etc/.devagentics-probe 2>/dev/null",
+        reason: "/etc is writable: the container's root filesystem must be read-only; do not declare a VOLUME over /etc or other system folders",
+    },
+    IsolationCheck {
+        id: "proc_readable",
+        test: "test -r /proc/net/route",
+        reason: "/proc/net/route is unreadable: the image does not run as an ordinary Linux container; start from an official base image",
+    },
+];
+
+/// `ISOLATION_CHECKS` in a sentence, for the agents' tool descriptions.
+pub const IMAGE_RULES: &str = "Image rules (the isolation preflight runner_configure runs; image_check runs it alone and names each rule an image breaks): no /var/run/docker.sock, no /host, no /root/.ssh even empty, a read-only root filesystem (no VOLUME over /etc) and a readable /proc/net/route.";
+
+/// What the preflight script prints to stderr before a failed check's id.
+const CHECK_FAILED: &str = "devagentics-check-failed";
+
+/// Every check, each reported on its own: a failed one does not hide the
+/// ones after it.
+fn isolation_script() -> String {
+    let mut script = String::from("failed=0");
+    for check in ISOLATION_CHECKS {
+        script.push_str(&format!(
+            "; if ! {{ {}; }}; then echo '{CHECK_FAILED} {}' >&2; failed=1; fi",
+            check.test, check.id
+        ));
+    }
+    script.push_str("; exit $failed");
+    script
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CheckResult {
+    pub check: &'static str,
+    pub passed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
+}
+
+/// Each check's result from the preflight container's output; an error when
+/// the container failed without reaching its checks (it could not start, or
+/// timed out), with what it printed.
+fn isolation_results(output: &Output) -> Result<Vec<CheckResult>> {
+    let failed: Vec<&str> = output
+        .stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix(CHECK_FAILED))
+        .map(str::trim)
+        .collect();
+    ensure!(
+        output.success || !failed.is_empty(),
+        "the isolation preflight container failed before its checks (exit code {}, timed out: {}): {}",
+        output
+            .exit_code
+            .map_or_else(|| "none".to_string(), |code| code.to_string()),
+        output.timed_out,
+        preview(&format!("{}\n{}", output.stdout, output.stderr))
+    );
+    Ok(ISOLATION_CHECKS
+        .iter()
+        .map(|check| {
+            let passed = !failed.contains(&check.id);
+            CheckResult {
+                check: check.id,
+                passed,
+                reason: (!passed).then_some(check.reason),
+            }
+        })
+        .collect())
+}
+
+/// The failed checks with their reasons, `None` when every check passed.
+fn refusal(results: &[CheckResult]) -> Option<String> {
+    let failed: Vec<String> = results
+        .iter()
+        .filter_map(|result| Some(format!("{}: {}", result.check, result.reason?)))
+        .collect();
+    (!failed.is_empty()).then(|| failed.join("; "))
+}
+
+/// Runs the isolation checks in a real disposable container of `config`'s
+/// image, on an empty workspace at `root`.
+fn isolation_preflight(config: &Configuration, root: &Path) -> Result<Vec<CheckResult>> {
+    fs::create_dir_all(root)?;
+    mount_points(root, config)?;
+    isolation_results(&run_container(config, root, true, &isolation_script())?)
+}
+
+/// The isolation preflight of `image` without changing the runner: how the
+/// leader and the infra agent see which rules an image breaks before they
+/// configure it. Before the first runner configuration it runs under
+/// devAgentics' default limits.
+pub fn image_check(
+    task: &Task,
+    image: &str,
+    image_mounts: &[ImageMount],
+) -> Result<serde_json::Value> {
+    validate_image(image)?;
+    validate_mounts(image_mounts)?;
+    let mut config = match task.state()?.runner {
+        Some(runner) => runner.for_lane(None),
+        None => Configuration {
+            image: String::new(),
+            source_paths: Vec::new(),
+            protected_paths: Vec::new(),
+            timeout_seconds: 120,
+            docker_host: None,
+            image_mounts: Vec::new(),
+            memory_mb: None,
+            cpus: None,
+            lanes: BTreeMap::new(),
+        },
+    };
+    config.image = image.to_string();
+    config.image_mounts = image_mounts.to_vec();
+    probe_daemon(&config)?;
+    let checks = isolation_preflight(&config, &task.dir().join("runner-probe").join("check"))?;
+    Ok(serde_json::json!({
+        "image": image,
+        "passed": checks.iter().all(|check| check.passed),
+        "checks": checks,
+    }))
+}
+
 pub fn configure(task: &Task, config: Configuration) -> Result<()> {
     probe(&config)?;
     let lanes = task.config()?.lanes;
@@ -580,20 +736,12 @@ pub fn configure(task: &Task, config: Configuration) -> Result<()> {
     for lane in std::iter::once(None).chain(config.lanes.keys().map(|lane| Some(lane.as_str()))) {
         let own = config.for_lane(lane);
         let root = task.dir().join("runner-probe").join(lane.unwrap_or("main"));
-        fs::create_dir_all(&root)?;
-        mount_points(&root, &own)?;
-        let result = run_container(
-            &own,
-            &root,
-            true,
-            // A real write: `test -w` answers yes for uid 0 whatever the mount.
-            "test ! -e /var/run/docker.sock && test ! -e /host && test ! -e /root/.ssh && ! touch /etc/.devagentics-probe 2>/dev/null && test -r /proc/net/route",
-        )?;
-        ensure!(
-            result.success,
-            "container isolation preflight failed: {}",
-            result.stderr
-        );
+        if let Some(failed) = refusal(&isolation_preflight(&own, &root)?) {
+            bail!(
+                "container isolation preflight failed for {}: {failed}",
+                own.image
+            );
+        }
     }
     let _control = task.control_lock()?;
     task.transaction(|tx| {
@@ -2691,6 +2839,85 @@ pub mod tests {
             ..macos()
         };
         assert!(endpoint(&config, &homeless).is_err());
+    }
+
+    #[test]
+    fn the_isolation_preflight_runs_every_check_and_names_each_failure() {
+        let script = isolation_script();
+        for check in ISOLATION_CHECKS {
+            assert!(script.contains(check.test), "{} is run", check.id);
+            assert!(script.contains(&format!("{CHECK_FAILED} {}", check.id)));
+        }
+        assert!(
+            !script.contains("&&"),
+            "a failed check does not stop the next"
+        );
+        let checks = ISOLATION_CHECKS.iter().map(|check| check.id);
+        let unique: std::collections::BTreeSet<_> = checks.clone().collect();
+        assert_eq!(unique.len(), checks.count(), "ids are unique");
+        for path in [
+            "/var/run/docker.sock",
+            "/host",
+            "/root/.ssh",
+            "/etc",
+            "/proc/net/route",
+        ] {
+            assert!(
+                ISOLATION_CHECKS
+                    .iter()
+                    .any(|check| check.test.contains(path)),
+                "{path} is checked"
+            );
+            assert!(IMAGE_RULES.contains(path), "the agents read {path}");
+        }
+    }
+
+    fn container_output(success: bool, stderr: &str, exit_code: Option<i32>) -> Output {
+        Output {
+            success,
+            stdout: String::new(),
+            stderr: stderr.into(),
+            timed_out: false,
+            exit_code,
+        }
+    }
+
+    #[test]
+    fn a_refused_image_says_which_check_failed_and_how_to_fix_it() {
+        let output = container_output(false, &format!("{CHECK_FAILED} root_ssh\n"), Some(1));
+        let results = isolation_results(&output).unwrap();
+        assert_eq!(results.len(), ISOLATION_CHECKS.len());
+        let failed: Vec<_> = results.iter().filter(|result| !result.passed).collect();
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].check, "root_ssh");
+        assert!(failed[0].reason.unwrap().contains("rm -rf /root/.ssh"));
+        assert!(
+            results
+                .iter()
+                .filter(|result| result.passed)
+                .all(|result| result.reason.is_none())
+        );
+        assert_eq!(
+            refusal(&results).unwrap(),
+            format!("root_ssh: {}", failed[0].reason.unwrap())
+        );
+
+        let passed = isolation_results(&container_output(true, "", Some(0))).unwrap();
+        assert!(passed.iter().all(|result| result.passed));
+        assert!(refusal(&passed).is_none());
+    }
+
+    #[test]
+    fn a_container_that_fails_before_its_checks_shows_why() {
+        let error = isolation_results(&container_output(
+            false,
+            "exec /bin/sh: no such file or directory",
+            Some(127),
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("exit code 127"), "{error}");
+        assert!(error.contains("no such file or directory"), "{error}");
     }
 
     #[test]

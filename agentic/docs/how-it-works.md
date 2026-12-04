@@ -56,6 +56,13 @@ covered briefly at the end.
   runs as root, but in a VM only your socket reaches, so reviewed work still
   shares no daemon with anyone else's containers. Any other root daemon is
   refused.
+- **Image rules.** Before the runner uses an image, `runner_configure` runs
+  an isolation preflight in a real container of it: no
+  `/var/run/docker.sock`, no `/host`, no `/root/.ssh` (even empty), a
+  read-only root filesystem and a readable `/proc/net/route`. A refusal names
+  each rule the image breaks and how to fix it. `image_check` runs the same
+  preflight alone, changing nothing, so the leader and the infra agent see
+  what to fix before they configure an image. Nothing skips it.
 
 ## Who is on the team
 
@@ -126,7 +133,8 @@ a container on its own snapshot. Its edits become real only through
 2. **Runner and checks.** The leader configures the runner
    (`runner_configure`) and the named checks (`configure_checks`): lint,
    typecheck, test, per repo, and per lane where a lane needs its own. An
-   infra agent builds lane images when needed (`image_build`, `image_try`).
+   infra agent builds lane images when needed (`image_build`, `image_try`,
+   `image_check`).
 3. **Lanes.** `add_lane` gives each area (back, front, docs…) its own
    worktree and branch. Lanes never share files, so hammers build side by
    side.
@@ -190,7 +198,7 @@ leader which way a pending revision goes.
 | Tool | What it does | When the leader uses it |
 |---|---|---|
 | `task_status` | The plan, repos, agents and states, steps, accounts and limits, what waits for you, the recent log | First, after a pause, whenever unsure |
-| `application_workflow` | The reviewed workflow, by `action`: `status`, `propose`/`amend` a revision, `answer`, `confirm`/`approve`, `milestones`, `review_request`, `runner_configure`, `image_build`, `runner_images`, `leader_inbox`/`inbox_ack`, `recover_turn`, `validate_milestone`, `project_overview`, `preflight_retry`, `provision_roles`, `preview_adoption`/`adopt` | Planning, revisions, its inbox, reviews, the runner |
+| `application_workflow` | The reviewed workflow, by `action`: `status`, `propose`/`amend` a revision, `answer`, `confirm`/`approve`, `milestones`, `review_request`, `runner_configure`, `image_build`, `image_check`, `runner_images`, `leader_inbox`/`inbox_ack`, `recover_turn`, `validate_milestone`, `project_overview`, `preflight_retry`, `provision_roles`, `preview_adoption`/`adopt` | Planning, revisions, its inbox, reviews, the runner |
 | `approve_plan` | Records your approval of the plan | Only after your yes |
 | `spawn_agent` | Starts a role in a repo or lane | When a lane or a review needs an agent |
 | `stop_agent` | Ends an agent; its worktree is free | When its work is done, or to replace it |
@@ -241,7 +249,7 @@ Every worker has one MCP tool, `worker`, with an `action`:
 | `review_diff`, `review_submit` | code reviewers | Reads the candidate: every changed file with its line counts, the diff (over 48 KB in pages, by `offset`, or one file or folder by `path`), its plan and check results; submits the verdict |
 | `graph` | all | The code graph, when on |
 | `memory_save`, `memory_search` | all | The team's notes; knowledge of an area (`kind: knowledge`, `area`) |
-| `image_build`, `image_try` | infra | Builds an image (with network, capped); tries a command in an image on its read-only snapshot |
+| `image_build`, `image_try`, `image_check` | infra | Builds an image (with network, capped); tries a command in an image on its read-only snapshot; runs the image rules' isolation preflight on an image |
 
 No worker has the leader's tools, task state, databases or outside actions.
 

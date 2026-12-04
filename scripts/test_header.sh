@@ -276,6 +276,24 @@ test_codex_limits() {
   [ -z "$output" ] || fail "no Codex logs printed limits: $output"
 }
 
+# Codex compresses a finished session's log (rollout-*.jsonl.zst): its limits
+# and costs still count.
+test_codex_compressed_logs() {
+  local output home="$TEST_ROOT/compressed"
+  local log="$home/.codex/sessions/2026/10/12/rollout-done.jsonl"
+  mkdir -p "$(dirname "$log")"
+  {
+    codex_tokens "$TODAY" 1000 1000 42 "$LATER" 7 "$LATER"
+    printf '{"timestamp":"%s","type":"turn_context","payload":{"turn_id":"turn-sol","model":"gpt-5.6-sol"}}\n' "$TODAY"
+    printf '{"timestamp":"%s","type":"token_usage_record","payload":{"turn_id":"turn-sol","usage":{"input_tokens":1000000,"cached_input_tokens":500000,"cache_write_input_tokens":0,"output_tokens":100000,"total_tokens":1100000}}}\n' "$TODAY"
+  } > "$log"
+  zstd -q --rm "$log" || fail "zstd could not compress the test log"
+  output="$(HOME="$home" "$SCRIPTS/header_tokens.sh" limits codex)"
+  [ "$output" = "42 7" ] || fail "unexpected limits from a compressed Codex log: $output"
+  output="$(HOME="$home" DEVWS_TOKENS_NOW="$NOW" DEVWS_AGENTS="codex" "$SCRIPTS/header_tokens.sh" costs)"
+  [ "$output" = "codex 4.2 0" ] || fail "unexpected costs from a compressed Codex log: $output"
+}
+
 test_tokens_of_the_current_conversation() {
   local output
   output="$("$SCRIPTS/header_tokens.sh" session "$CLAUDE_LOG")"
@@ -1108,6 +1126,7 @@ test_the_bar
 test_month_costs_per_agent
 test_month_costs_per_account
 test_codex_limits
+test_codex_compressed_logs
 test_tokens_of_the_current_conversation
 test_claude_limits_come_from_its_status_line
 test_usage_bar_shows_what_was_used
