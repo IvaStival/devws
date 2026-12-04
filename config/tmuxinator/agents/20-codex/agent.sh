@@ -199,6 +199,8 @@ codex_model() {
       | if $timed == "timed" then [(.at // 0), .model] | @tsv else .model end'
 }
 
+# A running session logs to rollout-*.jsonl; a finished one is compressed to
+# rollout-*.jsonl.zst (token_cache.pl reads both): its logs are *.jsonl*.
 # Each response logs its usage (token_usage_record) under its turn, whose
 # turn_context names the model. Input counts cached and written tokens.
 #   codex_month <since> <home>: "<US$> <unpriced>"
@@ -206,7 +208,7 @@ codex_month() {
   local logs=() log
   while IFS= read -r -d '' log; do
     logs+=("$log")
-  done < <(recent_logs "$2/sessions" 32)
+  done < <(recent_logs "$2/sessions" 32 '*.jsonl*')
   if [ "${#logs[@]}" -eq 0 ]; then
     printf '0 0\n'
     return
@@ -234,7 +236,7 @@ codex_log_limits() {
   local logs=() log
   while IFS= read -r -d '' log; do
     logs+=("$log")
-  done < <(recent_logs "$1/sessions" 8)
+  done < <(recent_logs "$1/sessions" 8 '*.jsonl*')
   [ "${#logs[@]}" -gt 0 ] || return 0
   printf '%s\0' "${logs[@]}" | token_records |
     jq -nRr --argjson now "$now" "$epoch [inputs | fromjson? | select(.payload.rate_limits.primary)
@@ -243,7 +245,7 @@ codex_log_limits() {
       | join(\" \")"
 }
 
-codex_usage_logs() { printf '%s\t%s\n' "$1/sessions" '*.jsonl'; }
+codex_usage_logs() { printf '%s\t%s\n' "$1/sessions" '*.jsonl*'; }
 
 # ---- project, memory
 

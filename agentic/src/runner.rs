@@ -97,18 +97,45 @@ pub struct ImageMount {
     pub target: String,
 }
 
-/// The Docker endpoint of `config`: its pinned one, or the user's rootless
-/// socket in `runtime_dir` (their `$XDG_RUNTIME_DIR`).
-pub fn endpoint(config: &Configuration, runtime_dir: Option<&str>) -> Result<String> {
-    match &config.docker_host {
-        Some(host) => Ok(host.clone()),
-        None => user_endpoint(runtime_dir),
+/// Where the user's own Docker daemon listens on this machine.
+pub struct Platform {
+    pub macos: bool,
+    /// Their `$XDG_RUNTIME_DIR`, which holds the rootless socket on Linux.
+    pub runtime_dir: Option<String>,
+    pub home: Option<String>,
+}
+
+impl Platform {
+    pub fn current() -> Self {
+        Self {
+            macos: cfg!(target_os = "macos"),
+            runtime_dir: runtime_dir(),
+            home: std::env::var("HOME").ok().filter(|home| !home.is_empty()),
+        }
     }
 }
 
-/// The user's rootless Docker socket in `runtime_dir`.
-fn user_endpoint(runtime_dir: Option<&str>) -> Result<String> {
-    let runtime_dir = runtime_dir
+/// The Docker endpoint of `config`: its pinned one, or the user's own.
+pub fn endpoint(config: &Configuration, platform: &Platform) -> Result<String> {
+    match &config.docker_host {
+        Some(host) => Ok(host.clone()),
+        None => user_endpoint(platform),
+    }
+}
+
+/// The user's own Docker socket: the rootless one in their runtime folder, or
+/// on macOS Docker Desktop's, in their home.
+fn user_endpoint(platform: &Platform) -> Result<String> {
+    if platform.macos {
+        let home = platform
+            .home
+            .as_deref()
+            .context("no HOME: name the Docker socket in docker_host")?;
+        return Ok(format!("unix://{home}/.docker/run/docker.sock"));
+    }
+    let runtime_dir = platform
+        .runtime_dir
+        .as_deref()
         .filter(|folder| !folder.is_empty())
         .context("no XDG_RUNTIME_DIR: name the rootless Docker socket in docker_host")?;
     Ok(format!("unix://{runtime_dir}/docker.sock"))
@@ -135,11 +162,11 @@ fn runtime_dir_from(variable: Option<String>, standard: &Path) -> Option<String>
 
 /// The user's own rootless Docker socket, never a pinned or shared one.
 pub(crate) fn user_docker_endpoint() -> Result<String> {
-    user_endpoint(runtime_dir().as_deref())
+    user_endpoint(&Platform::current())
 }
 
 fn configured_endpoint(config: &Configuration) -> Result<String> {
-    endpoint(config, runtime_dir().as_deref())
+    endpoint(config, &Platform::current())
 }
 
 /// A `docker` command bound to `endpoint`, whatever the environment or the
@@ -157,6 +184,29 @@ pub fn rootless(security_options: &str) -> bool {
     security_options
         .split([' ', '[', ']'])
         .any(|option| option == "name=rootless")
+}
+
+/// What `probe` learns about the daemon behind an endpoint.
+struct Daemon<'a> {
+    endpoint: &'a str,
+    operating_system: &'a str,
+    security_options: &'a str,
+    /// The uid owning the endpoint's socket file, when it could be read.
+    socket_owner: Option<u32>,
+}
+
+/// Whether reviewed work may run on `daemon` for the user `uid`: a rootless
+/// one, or on macOS their own Docker Desktop. Its engine runs as root, but in
+/// a VM only this user's socket reaches, so it shares no daemon with anyone
+/// else's containers, which is what the rootless rule guards against.
+fn trusted_daemon(platform: &Platform, daemon: &Daemon, uid: u32) -> bool {
+    if rootless(daemon.security_options) {
+        return true;
+    }
+    platform.macos
+        && daemon.operating_system == "Docker Desktop"
+        && user_endpoint(platform).is_ok_and(|own| own == daemon.endpoint)
+        && daemon.socket_owner == Some(uid)
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Workspace {
@@ -419,25 +469,7 @@ pub fn validate_configuration(config: &Configuration) -> Result<()> {
 }
 pub fn probe(config: &Configuration) -> Result<()> {
     validate_configuration(config)?;
-    let endpoint = configured_endpoint(config)?;
-    ensure!(
-        endpoint.starts_with("unix://"),
-        "reviewed execution requires a local Unix-socket Docker endpoint"
-    );
-    // A root daemon may run other people's containers (production): reviewed
-    // source never goes there.
-    let info = docker(&endpoint)
-        .args(["info", "--format", "{{.SecurityOptions}}"])
-        .output()
-        .context("Docker must be installed")?;
-    ensure!(
-        info.status.success(),
-        "the rootless Docker daemon at {endpoint} is not running (systemctl --user start docker)"
-    );
-    ensure!(
-        rootless(&String::from_utf8_lossy(&info.stdout)),
-        "the Docker daemon at {endpoint} is not rootless: reviewed work runs only on your own rootless daemon"
-    );
+    let endpoint = probe_daemon(config)?;
     for image in std::iter::once(&config.image).chain(config.lanes.values().map(|own| &own.image)) {
         let result = docker(&endpoint)
             .args(["image", "inspect", "--format", "{{.Id}}", image])
@@ -449,6 +481,55 @@ pub fn probe(config: &Configuration) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// `config`'s Docker endpoint, once its daemon is running and trusted.
+fn probe_daemon(config: &Configuration) -> Result<String> {
+    let platform = Platform::current();
+    let endpoint = endpoint(config, &platform)?;
+    let Some(socket) = endpoint.strip_prefix("unix://") else {
+        bail!("reviewed execution requires a local Unix-socket Docker endpoint");
+    };
+    // A root daemon may run other people's containers (production): reviewed
+    // source never goes there.
+    let info = docker(&endpoint)
+        .args([
+            "info",
+            "--format",
+            "{{.OperatingSystem}}\n{{.SecurityOptions}}",
+        ])
+        .output()
+        .context("Docker must be installed")?;
+    let start_hint = if platform.macos {
+        "start Docker Desktop"
+    } else {
+        "systemctl --user start docker"
+    };
+    ensure!(
+        info.status.success(),
+        "the Docker daemon at {endpoint} is not running ({start_hint})"
+    );
+    let info = String::from_utf8_lossy(&info.stdout);
+    let (operating_system, security_options) = info.split_once('\n').unwrap_or((&info, ""));
+    let daemon = Daemon {
+        endpoint: &endpoint,
+        operating_system: operating_system.trim(),
+        security_options,
+        socket_owner: fs::metadata(socket).ok().map(|metadata| {
+            use std::os::unix::fs::MetadataExt;
+            metadata.uid()
+        }),
+    };
+    let required = if platform.macos {
+        "neither rootless nor your own Docker Desktop: reviewed work runs only on one of those"
+    } else {
+        "not rootless: reviewed work runs only on your own rootless daemon"
+    };
+    ensure!(
+        trusted_daemon(&platform, &daemon, unsafe { libc::geteuid() }),
+        "the Docker daemon at {endpoint} is {required}"
+    );
+    Ok(endpoint)
 }
 pub fn available(task: &Task) -> Result<()> {
     if task.state()?.workflow == Workflow::Legacy {
@@ -491,6 +572,156 @@ fn mount_points(workspace: &Path, config: &Configuration) -> Result<()> {
     Ok(())
 }
 
+/// One rule of the isolation preflight: a shell test that passes in a
+/// container fit for reviewed work, and what a failure means and how to fix it.
+pub struct IsolationCheck {
+    pub id: &'static str,
+    test: &'static str,
+    pub reason: &'static str,
+}
+
+pub const ISOLATION_CHECKS: &[IsolationCheck] = &[
+    IsolationCheck {
+        id: "docker_socket",
+        test: "test ! -e /var/run/docker.sock",
+        reason: "/var/run/docker.sock exists: a container must never reach a Docker daemon; do not create or mount it in the image",
+    },
+    IsolationCheck {
+        id: "host_folder",
+        test: "test ! -e /host",
+        reason: "/host exists: an image must not carry a host folder; remove it in the Dockerfile",
+    },
+    IsolationCheck {
+        id: "root_ssh",
+        test: "test ! -e /root/.ssh",
+        reason: "/root/.ssh exists: an image must not carry SSH keys or their folder, even empty; remove it at the end of the Dockerfile (rm -rf /root/.ssh)",
+    },
+    // A real write: `test -w` answers yes for uid 0 whatever the mount.
+    IsolationCheck {
+        id: "read_only_root",
+        test: "! touch /etc/.devagentics-probe 2>/dev/null",
+        reason: "/etc is writable: the container's root filesystem must be read-only; do not declare a VOLUME over /etc or other system folders",
+    },
+    IsolationCheck {
+        id: "proc_readable",
+        test: "test -r /proc/net/route",
+        reason: "/proc/net/route is unreadable: the image does not run as an ordinary Linux container; start from an official base image",
+    },
+];
+
+/// `ISOLATION_CHECKS` in a sentence, for the agents' tool descriptions.
+pub const IMAGE_RULES: &str = "Image rules (the isolation preflight runner_configure runs; image_check runs it alone and names each rule an image breaks): no /var/run/docker.sock, no /host, no /root/.ssh even empty, a read-only root filesystem (no VOLUME over /etc) and a readable /proc/net/route.";
+
+/// What the preflight script prints to stderr before a failed check's id.
+const CHECK_FAILED: &str = "devagentics-check-failed";
+
+/// Every check, each reported on its own: a failed one does not hide the
+/// ones after it.
+fn isolation_script() -> String {
+    let mut script = String::from("failed=0");
+    for check in ISOLATION_CHECKS {
+        script.push_str(&format!(
+            "; if ! {{ {}; }}; then echo '{CHECK_FAILED} {}' >&2; failed=1; fi",
+            check.test, check.id
+        ));
+    }
+    script.push_str("; exit $failed");
+    script
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CheckResult {
+    pub check: &'static str,
+    pub passed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
+}
+
+/// Each check's result from the preflight container's output; an error when
+/// the container failed without reaching its checks (it could not start, or
+/// timed out), with what it printed.
+fn isolation_results(output: &Output) -> Result<Vec<CheckResult>> {
+    let failed: Vec<&str> = output
+        .stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix(CHECK_FAILED))
+        .map(str::trim)
+        .collect();
+    ensure!(
+        output.success || !failed.is_empty(),
+        "the isolation preflight container failed before its checks (exit code {}, timed out: {}): {}",
+        output
+            .exit_code
+            .map_or_else(|| "none".to_string(), |code| code.to_string()),
+        output.timed_out,
+        preview(&format!("{}\n{}", output.stdout, output.stderr))
+    );
+    Ok(ISOLATION_CHECKS
+        .iter()
+        .map(|check| {
+            let passed = !failed.contains(&check.id);
+            CheckResult {
+                check: check.id,
+                passed,
+                reason: (!passed).then_some(check.reason),
+            }
+        })
+        .collect())
+}
+
+/// The failed checks with their reasons, `None` when every check passed.
+fn refusal(results: &[CheckResult]) -> Option<String> {
+    let failed: Vec<String> = results
+        .iter()
+        .filter_map(|result| Some(format!("{}: {}", result.check, result.reason?)))
+        .collect();
+    (!failed.is_empty()).then(|| failed.join("; "))
+}
+
+/// Runs the isolation checks in a real disposable container of `config`'s
+/// image, on an empty workspace at `root`.
+fn isolation_preflight(config: &Configuration, root: &Path) -> Result<Vec<CheckResult>> {
+    fs::create_dir_all(root)?;
+    mount_points(root, config)?;
+    isolation_results(&run_container(config, root, true, &isolation_script())?)
+}
+
+/// The isolation preflight of `image` without changing the runner: how the
+/// leader and the infra agent see which rules an image breaks before they
+/// configure it. Before the first runner configuration it runs under
+/// devAgentics' default limits.
+pub fn image_check(
+    task: &Task,
+    image: &str,
+    image_mounts: &[ImageMount],
+) -> Result<serde_json::Value> {
+    validate_image(image)?;
+    validate_mounts(image_mounts)?;
+    let mut config = match task.state()?.runner {
+        Some(runner) => runner.for_lane(None),
+        None => Configuration {
+            image: String::new(),
+            source_paths: Vec::new(),
+            protected_paths: Vec::new(),
+            timeout_seconds: 120,
+            docker_host: None,
+            image_mounts: Vec::new(),
+            memory_mb: None,
+            cpus: None,
+            lanes: BTreeMap::new(),
+        },
+    };
+    config.image = image.to_string();
+    config.image_mounts = image_mounts.to_vec();
+    probe_daemon(&config)?;
+    let checks = isolation_preflight(&config, &task.dir().join("runner-probe").join("check"))?;
+    Ok(serde_json::json!({
+        "image": image,
+        "passed": checks.iter().all(|check| check.passed),
+        "checks": checks,
+    }))
+}
+
 pub fn configure(task: &Task, config: Configuration) -> Result<()> {
     probe(&config)?;
     let lanes = task.config()?.lanes;
@@ -505,20 +736,12 @@ pub fn configure(task: &Task, config: Configuration) -> Result<()> {
     for lane in std::iter::once(None).chain(config.lanes.keys().map(|lane| Some(lane.as_str()))) {
         let own = config.for_lane(lane);
         let root = task.dir().join("runner-probe").join(lane.unwrap_or("main"));
-        fs::create_dir_all(&root)?;
-        mount_points(&root, &own)?;
-        let result = run_container(
-            &own,
-            &root,
-            true,
-            // A real write: `test -w` answers yes for uid 0 whatever the mount.
-            "test ! -e /var/run/docker.sock && test ! -e /host && test ! -e /root/.ssh && ! touch /etc/.devagentics-probe 2>/dev/null && test -r /proc/net/route",
-        )?;
-        ensure!(
-            result.success,
-            "container isolation preflight failed: {}",
-            result.stderr
-        );
+        if let Some(failed) = refusal(&isolation_preflight(&own, &root)?) {
+            bail!(
+                "container isolation preflight failed for {}: {failed}",
+                own.image
+            );
+        }
     }
     let _control = task.control_lock()?;
     task.transaction(|tx| {
@@ -1267,10 +1490,11 @@ fn docker_arguments(
         "type=bind,src={source},dst=/workspace{}",
         if readonly { ",readonly" } else { "" }
     );
-    // The daemon is rootless (`probe` refuses any other): its container root
-    // is the user who owns the snapshot, without capabilities or a way to
-    // gain any. A container uid of the user's own would map to one of their
-    // subordinate ids instead, which cannot write the snapshot.
+    // The daemon is rootless or the user's Docker Desktop (`probe` refuses
+    // any other): its container root writes the snapshot as the user who owns
+    // it, without capabilities or a way to gain any. A container uid of the
+    // user's own would map to one of their subordinate ids instead, which
+    // cannot write the snapshot.
     let user = "0:0".to_string();
     let memory_mb = config.memory_mb.unwrap_or(MEMORY_LIMIT_MB);
     let mut arguments: Vec<String> = vec![
@@ -1942,7 +2166,7 @@ pub struct Preflight {
 
 /// Coordinator discovery is read-only and never invokes project scripts.
 pub fn images() -> Result<serde_json::Value> {
-    let endpoint = user_endpoint(runtime_dir().as_deref())?;
+    let endpoint = user_docker_endpoint()?;
     let output = docker(&endpoint)
         .args(["image", "ls", "--no-trunc", "--format", "{{json .}} "])
         .output()?;
@@ -2141,16 +2365,16 @@ pub mod tests {
     fn the_runner_uses_the_pinned_daemon_or_the_users_rootless_one() {
         let mut config = configuration();
         assert_eq!(
-            endpoint(&config, Some("/run/user/1001")).unwrap(),
+            endpoint(&config, &linux(Some("/run/user/1001"))).unwrap(),
             "unix:///run/user/1001/docker.sock"
         );
         assert!(
-            endpoint(&config, None).is_err(),
+            endpoint(&config, &linux(None)).is_err(),
             "no runtime folder: no rootless socket to default to"
         );
         config.docker_host = Some("unix:///home/iva/docker.sock".into());
         assert_eq!(
-            endpoint(&config, Some("/run/user/1001")).unwrap(),
+            endpoint(&config, &linux(Some("/run/user/1001"))).unwrap(),
             "unix:///home/iva/docker.sock"
         );
         config.docker_host = Some("tcp://10.0.0.5:2375".into());
@@ -2584,6 +2808,204 @@ pub mod tests {
             "[name=apparmor name=seccomp,profile=builtin name=cgroupns]"
         ));
         assert!(!rootless(""));
+    }
+
+    fn linux(runtime_dir: Option<&str>) -> Platform {
+        Platform {
+            macos: false,
+            runtime_dir: runtime_dir.map(String::from),
+            home: Some("/home/iva".into()),
+        }
+    }
+
+    fn macos() -> Platform {
+        Platform {
+            macos: true,
+            runtime_dir: None,
+            home: Some("/Users/iva".into()),
+        }
+    }
+
+    #[test]
+    fn on_macos_the_users_docker_desktop_socket_is_the_default() {
+        let config = configuration();
+        assert_eq!(
+            endpoint(&config, &macos()).unwrap(),
+            "unix:///Users/iva/.docker/run/docker.sock",
+            "macOS has no runtime folder to need"
+        );
+        let homeless = Platform {
+            home: None,
+            ..macos()
+        };
+        assert!(endpoint(&config, &homeless).is_err());
+    }
+
+    #[test]
+    fn the_isolation_preflight_runs_every_check_and_names_each_failure() {
+        let script = isolation_script();
+        for check in ISOLATION_CHECKS {
+            assert!(script.contains(check.test), "{} is run", check.id);
+            assert!(script.contains(&format!("{CHECK_FAILED} {}", check.id)));
+        }
+        assert!(
+            !script.contains("&&"),
+            "a failed check does not stop the next"
+        );
+        let checks = ISOLATION_CHECKS.iter().map(|check| check.id);
+        let unique: std::collections::BTreeSet<_> = checks.clone().collect();
+        assert_eq!(unique.len(), checks.count(), "ids are unique");
+        for path in [
+            "/var/run/docker.sock",
+            "/host",
+            "/root/.ssh",
+            "/etc",
+            "/proc/net/route",
+        ] {
+            assert!(
+                ISOLATION_CHECKS
+                    .iter()
+                    .any(|check| check.test.contains(path)),
+                "{path} is checked"
+            );
+            assert!(IMAGE_RULES.contains(path), "the agents read {path}");
+        }
+    }
+
+    fn container_output(success: bool, stderr: &str, exit_code: Option<i32>) -> Output {
+        Output {
+            success,
+            stdout: String::new(),
+            stderr: stderr.into(),
+            timed_out: false,
+            exit_code,
+        }
+    }
+
+    #[test]
+    fn a_refused_image_says_which_check_failed_and_how_to_fix_it() {
+        let output = container_output(false, &format!("{CHECK_FAILED} root_ssh\n"), Some(1));
+        let results = isolation_results(&output).unwrap();
+        assert_eq!(results.len(), ISOLATION_CHECKS.len());
+        let failed: Vec<_> = results.iter().filter(|result| !result.passed).collect();
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].check, "root_ssh");
+        assert!(failed[0].reason.unwrap().contains("rm -rf /root/.ssh"));
+        assert!(
+            results
+                .iter()
+                .filter(|result| result.passed)
+                .all(|result| result.reason.is_none())
+        );
+        assert_eq!(
+            refusal(&results).unwrap(),
+            format!("root_ssh: {}", failed[0].reason.unwrap())
+        );
+
+        let passed = isolation_results(&container_output(true, "", Some(0))).unwrap();
+        assert!(passed.iter().all(|result| result.passed));
+        assert!(refusal(&passed).is_none());
+    }
+
+    #[test]
+    fn a_container_that_fails_before_its_checks_shows_why() {
+        let error = isolation_results(&container_output(
+            false,
+            "exec /bin/sh: no such file or directory",
+            Some(127),
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("exit code 127"), "{error}");
+        assert!(error.contains("no such file or directory"), "{error}");
+    }
+
+    #[test]
+    fn only_a_rootless_daemon_or_the_users_own_docker_desktop_is_trusted() {
+        let rootless_options = "[name=seccomp,profile=builtin name=rootless]";
+        let desktop_options = "[name=seccomp,profile=builtin name=cgroupns]";
+        let desktop_socket = "unix:///Users/iva/.docker/run/docker.sock";
+        let daemon = |platform: &Platform, endpoint, system, options, owner| {
+            trusted_daemon(
+                platform,
+                &Daemon {
+                    endpoint,
+                    operating_system: system,
+                    security_options: options,
+                    socket_owner: owner,
+                },
+                501,
+            )
+        };
+        let linux = linux(Some("/run/user/501"));
+        assert!(daemon(
+            &linux,
+            "unix:///run/user/501/docker.sock",
+            "Ubuntu",
+            rootless_options,
+            Some(501)
+        ));
+        assert!(daemon(
+            &macos(),
+            "unix:///Users/iva/.lima/docker.sock",
+            "Ubuntu",
+            rootless_options,
+            None
+        ));
+        assert!(daemon(
+            &macos(),
+            desktop_socket,
+            "Docker Desktop",
+            desktop_options,
+            Some(501)
+        ));
+        assert!(
+            !daemon(
+                &linux,
+                "unix:///home/iva/.docker/desktop/docker.sock",
+                "Docker Desktop",
+                desktop_options,
+                Some(501)
+            ),
+            "Linux keeps the rootless-only rule"
+        );
+        assert!(
+            !daemon(
+                &macos(),
+                "unix:///var/run/docker.sock",
+                "Docker Desktop",
+                desktop_options,
+                Some(501)
+            ),
+            "a shared socket, not the user's own"
+        );
+        assert!(
+            !daemon(
+                &macos(),
+                desktop_socket,
+                "Docker Desktop",
+                desktop_options,
+                Some(0)
+            ),
+            "someone else's socket"
+        );
+        assert!(!daemon(
+            &macos(),
+            desktop_socket,
+            "Docker Desktop",
+            desktop_options,
+            None
+        ));
+        assert!(
+            !daemon(
+                &macos(),
+                desktop_socket,
+                "Ubuntu 24.04",
+                desktop_options,
+                Some(501)
+            ),
+            "a root daemon that is not Docker Desktop"
+        );
     }
 
     pub fn configuration() -> Configuration {

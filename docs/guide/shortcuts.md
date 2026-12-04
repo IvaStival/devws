@@ -50,6 +50,7 @@ one click runs or picks a row too (a multi-select ticks it).
 | `←` / `→` | Collapse / expand the selected workspace or team group |
 | Typing | Find workspaces and agents, including collapsed descendants |
 | `Enter` | Go to the workspace or agent |
+| `Space` | The selected workspace's actions ([Workspaces](workspaces.md#the-sidebar)); a space while you type a search |
 
 ## In the team board
 

@@ -389,6 +389,7 @@ pub fn call(task: &Task, action: &str, input: &Value) -> Result<Value> {
             task,
             &serde_json::from_value(input.clone())?,
         )?)?),
+        "image_check" => crate::images::check(task, input),
         "recover_turn" => {
             let agent = input["agent"].as_str().context("agent required")?;
             ensure!(
@@ -979,6 +980,16 @@ mod tests {
             staffing(&overlapping, 6, 3, Some(8))["suggested_writers"],
             1
         );
+    }
+
+    #[test]
+    fn the_leader_checks_an_image_against_the_isolation_rules() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, _repo) = crate::board::tests::started(&directory);
+        let missing = call(&task, "image_check", &json!({})).unwrap_err();
+        assert!(missing.to_string().contains("image required"), "{missing}");
+        let tag = call(&task, "image_check", &json!({"image": "php:8.3"})).unwrap_err();
+        assert!(tag.to_string().contains("sha256"), "{tag}");
     }
 
     #[test]

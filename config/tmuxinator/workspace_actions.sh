@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The devws workspace actions, shared by the sidebar (session_picker.sh) and
 # the tabbed menu (devws_menu.sh). Source this file; each action works on the
-# client's current workspace and asks what it needs with fzf or a prompt.
+# client's current workspace (current_workspace) and asks what it needs with
+# fzf or a prompt.
 
 # A tmux server started before installation may still have its old PATH.
 PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
@@ -13,6 +14,17 @@ config="$HOME/.tmuxinator/.env"
 . "$HOME/.tmuxinator/agents.sh"
 # shellcheck source=workspace_panes.sh
 . "$HOME/.tmuxinator/workspace_panes.sh"
+
+# The workspace an action works on: the sidebar row's when its Space menu
+# runs it (DEVWS_ACTION_WORKSPACE, devws_menu.sh --row-run), else the
+# client's current one.
+current_workspace() {
+  if [ -n "${DEVWS_ACTION_WORKSPACE:-}" ]; then
+    printf '%s\n' "$DEVWS_ACTION_WORKSPACE"
+    return
+  fi
+  tmux display-message -p '#S'
+}
 
 dev_sessions() {
   tmux list-sessions -F '#{session_name}' 2>/dev/null |
@@ -141,7 +153,7 @@ is_team_workspace() {
 
 switch_agent() {
   local session agent root
-  session="$(tmux display-message -p '#S')"
+  session="$(current_workspace)"
   if is_team_workspace; then
     agent="$(choose_agent 'The agent for a new panel: the leader stays (Change leader moves it)')" || return
     [ -n "$agent" ] || return
@@ -163,7 +175,7 @@ switch_agent() {
 
 switch_editor() {
   local session pane editor root
-  session="$(tmux display-message -p '#S')"
+  session="$(current_workspace)"
   pane="$(editor_pane "$session")" || return
   editor="$(choose_editor)" || return
   [ -n "$editor" ] || return
@@ -180,7 +192,7 @@ switch_editor() {
 
 restart_agent() {
   local session agent
-  session="$(tmux display-message -p '#S')"
+  session="$(current_workspace)"
   if is_team_workspace; then
     printf '\033c'
     printf 'This agent is the team leader: devAgentics restarts it. Use Team › Change leader to move it.\n'
@@ -198,7 +210,7 @@ restart_agent() {
 
 initialize_agent() {
   local session agent kind root message
-  session="$(tmux display-message -p '#S')"
+  session="$(current_workspace)"
   agent="$(tmux show-options -t "$session" -v @devws_agent 2>/dev/null)"
   root="$(tmux show-options -t "$session" -v @devws_root 2>/dev/null)"
   agent="${agent:-${DEVWS_DEFAULT_AGENT:-claude}}"
@@ -310,11 +322,11 @@ search_memory() {
   local question
   read -e -r -p 'Search memory for: ' question || return
   [ -n "$question" ] || return
-  memory ask "$(tmux display-message -p '#S')" "$question" || pause
+  memory ask "$(current_workspace)" "$question" || pause
 }
 
 recent_memory() {
-  memory recent "$(tmux show-options -t "$(tmux display-message -p '#S')" -v @devws_root 2>/dev/null)"
+  memory recent "$(tmux show-options -t "$(current_workspace)" -v @devws_root 2>/dev/null)"
   pause
 }
 
@@ -331,7 +343,7 @@ memory_doctor() {
 # focused pane (new_panel.sh).
 new_panel() {
   local session kind program agent place position
-  session="$(tmux display-message -p '#S')"
+  session="$(current_workspace)"
   # Esc on a later question goes back to the one before.
   while :; do
     kind="$(printf '%s\n' Agent Terminal Neovim | pick 'New panel' 'What to open in the new panel')" || return 0
@@ -371,11 +383,11 @@ move_panel() {
     Above) direction=above ;;
     *) return 0 ;;
   esac
-  "$HOME/.tmuxinator/move_panel.sh" "$(tmux display-message -p '#S')" "$direction"
+  "$HOME/.tmuxinator/move_panel.sh" "$(current_workspace)" "$direction"
 }
 
 toggle_layout() {
-  "$HOME/.tmuxinator/toggle_layout.sh" "$(tmux display-message -p '#S')"
+  "$HOME/.tmuxinator/toggle_layout.sh" "$(current_workspace)"
 }
 
 jump_agent() {
@@ -383,7 +395,7 @@ jump_agent() {
 }
 
 minimize_agents() {
-  "$HOME/.tmuxinator/minimize_panes.sh" "$(tmux display-message -p '#S')" toggle agents
+  "$HOME/.tmuxinator/minimize_panes.sh" "$(current_workspace)" toggle agents
 }
 
 toggle_header() {
@@ -399,18 +411,18 @@ apply_ghostty_theme() {
 }
 
 choose_follow_mode() {
-  "$HOME/.tmuxinator/follow_mode.sh" "$(tmux display-message -p '#S')"
+  "$HOME/.tmuxinator/follow_mode.sh" "$(current_workspace)"
 }
 
 open_database() {
-  "$HOME/.tmuxinator/open_database.sh" "$(tmux display-message -p '#S')"
+  "$HOME/.tmuxinator/open_database.sh" "$(current_workspace)"
 }
 
 # Picks the folder whose .env the database pane connects to, for projects
 # that keep their app in a subfolder or have several.
 choose_database_folder() {
   local session root choices choice folder
-  session="$(tmux display-message -p '#S')"
+  session="$(current_workspace)"
   root="$(tmux show-options -t "$session" -v @devws_root 2>/dev/null)"
   [ -d "$root" ] || return
   . "$HOME/.tmuxinator/database_url.sh"
@@ -431,7 +443,7 @@ choose_database_folder() {
 
 open_folder() {
   local session root choice
-  session="$(tmux display-message -p '#S')"
+  session="$(current_workspace)"
   root="$(tmux show-options -t "$session" -v @devws_root 2>/dev/null)"
   [ -d "$root" ] || return
 
@@ -741,7 +753,7 @@ menu_group() {
 team_roles() {
   local agentic="${DEVWS_AGENTIC_COMMAND:-devagentics}" root listing role setting value
   local -a repo=()
-  root="$(tmux show-options -t "$(tmux display-message -p '#S')" -v @devws_root 2>/dev/null)"
+  root="$(tmux show-options -t "$(current_workspace)" -v @devws_root 2>/dev/null)"
   [ -z "$root" ] || repo=(--repo "$root")
   printf '\033c'
   if ! listing="$("$agentic" role list "${repo[@]}" 2>&1)"; then
@@ -784,7 +796,7 @@ agent_screen() {
 # existing branch, or a new one off its HEAD (worktree.sh).
 new_worktree_workspace() {
   local session root branch folder agent editor new_branch='+ New branch…'
-  session="$(tmux display-message -p '#S')"
+  session="$(current_workspace)"
   root="$(tmux show-options -t "$session" -v @devws_root 2>/dev/null)"
 
   printf '\033c'
@@ -877,7 +889,7 @@ jungleforge() {
 }
 
 workspace_root() {
-  tmux show-options -t "$(tmux display-message -p '#S')" -v @devws_root 2>/dev/null
+  tmux show-options -t "$(current_workspace)" -v @devws_root 2>/dev/null
 }
 
 setup_jungleforge() {
@@ -894,8 +906,8 @@ known_apps() {
   error="$(jungleforge apps "$root" 2>&1 >/dev/null)"
   printf '%s\n' "$error" >&2
   case "$error" in
-    *'Not a jungleforge project'*)
-      printf 'Register it in jungleforge now? [Y/n] ' >&2
+    *'Not configured to run'*)
+      printf 'Configure it to run now? It is set once for the whole repo. [Y/n] ' >&2
       read -r answer || return 1
       case "$answer" in n | N | no) return 1 ;; esac
       register_repo "$root" >&2 || { pause >&2; return 1; }
@@ -970,33 +982,69 @@ register_repo() {
           --delimiter=$'\t' --with-nth=1)" || return 1
       [ -n "$template" ] || return 1
       port="$(jungleforge scaffold "$app_folder" "${template##*$'\t'}" "$app")" || return 1
-      share_docker_env "$root" "$registry" "${subfolder:+$subfolder/}deploy/.docker-env"
       printf 'Made %s/deploy from jungleforge'"'"'s %s template%s.\n' \
         "${subfolder:-.}" "${template##*$'\t'}" "${port:+, on port $port}"
     fi
+    share_deploy "$root" "$registry" "${subfolder:+$subfolder/}deploy" || return 1
     jungleforge register "$app" "$registry${subfolder:+/$subfolder}" || return 1
+    record_app "$root" "$app" "$subfolder"
     printf 'Registered %s: %s\n' "$app" "$registry${subfolder:+/$subfolder}"
     count=$((count + 1))
     read -r -p 'Register another app of this repo? [y/N] ' answer || break
     case "$answer" in y | Y | yes) ;; *) break ;; esac
   done
-  printf '\nLeft to you: commit the new deploy/ folders (main runs them once merged; Run this branch\n'
-  printf 'works now), and point the app'"'"'s own .env at the shared services: DB_HOST=postgres,\n'
+  if managed_repo_dir "$root" >/dev/null; then
+    printf '\nEvery branch of this repo can run now: deploy/ is kept in %s/.shared\n' "$(managed_repo_dir "$root")"
+    printf 'and linked into each branch folder. '
+  else
+    printf '\nLeft to you: commit the new deploy/ folders (main runs them once merged; Run this branch\n'
+    printf 'works now). '
+  fi
+  printf 'Point the app'"'"'s own .env at the shared services: DB_HOST=postgres,\n'
   printf 'REDIS_HOST=redis, RABBITMQ_HOST=rabbitmq.\n'
 }
 
-# A .docker-env git ignores goes to the repo's .shared, linked into this
-# branch and the registry's checkout, like the other ignored files.
-share_docker_env() {
-  local root="$1" registry="$2" file="$3" repo_dir common
-  git -C "$root" check-ignore -q "$file" 2>/dev/null || return 0
-  common="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)"
-  [ "$(basename "$common")" = .bare ] || return 0
-  repo_dir="$(dirname "$common")"
-  "$HOME/.tmuxinator/shared_files.sh" seed "$repo_dir" "$root" "$file" &&
-    rm "$root/$file" &&
-    "$HOME/.tmuxinator/shared_files.sh" link "$repo_dir" "$root" &&
+# The folder holding a devws GitHub repo's .bare (github_repo.sh): its run
+# configuration and .shared are there. Fails for any other repo.
+managed_repo_dir() {
+  local common
+  common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  [ "$(basename "$common")" = .bare ] || return 1
+  dirname "$common"
+}
+
+# In a devws GitHub repo, the files of <deploy> git does not track (a new
+# deploy/, an ignored .docker-env) move to the repo's .shared, linked into
+# this branch and the registry's checkout: every branch has them without a
+# commit. A file already linked from .shared stays as it is.
+share_deploy() {
+  local root="$1" registry="$2" deploy="$3" repo_dir file
+  local -a files=()
+  repo_dir="$(managed_repo_dir "$root")" || return 0
+  while IFS= read -r file; do
+    [ -L "$root/$file" ] || files+=("$file")
+  done < <({
+    git -C "$root" ls-files --others --exclude-standard -- "$deploy"
+    git -C "$root" ls-files --others --ignored --exclude-standard -- "$deploy"
+  } | LC_ALL=C sort -u)
+  if [ "${#files[@]}" -gt 0 ]; then
+    "$HOME/.tmuxinator/shared_files.sh" seed "$repo_dir" "$root" "${files[@]}" || return 1
+    (cd "$root" && rm -f -- "${files[@]}") || return 1
+  fi
+  "$HOME/.tmuxinator/shared_files.sh" link "$repo_dir" "$root" &&
     "$HOME/.tmuxinator/shared_files.sh" link "$repo_dir" "$registry"
+}
+
+# A devws GitHub repo's run configuration (jungleforge.sh apps reads it):
+# "<app><TAB><subfolder>", the app's earlier line replaced.
+record_app() {
+  local root="$1" app="$2" subfolder="$3" repo_dir file
+  repo_dir="$(managed_repo_dir "$root")" || return 0
+  file="$repo_dir/.devws-apps.tsv"
+  {
+    awk -F '\t' -v app="$app" '$1 != app' "$file" 2>/dev/null
+    printf '%s\t%s\n' "$app" "$subfolder"
+  } > "$file.new" && mv "$file.new" "$file"
 }
 
 # The apps to move, one per line: all ticked, Tab unticks one; a repo with a
@@ -1165,7 +1213,7 @@ open_app_panel() {
   root="$(workspace_root)"
   app="$(choose_app "$root")" || return
   [ -n "$app" ] || return
-  session="$(tmux display-message -p '#S')"
+  session="$(current_workspace)"
   pane="$("$HOME/.tmuxinator/new_panel.sh" "$session" below terminal)" || return
   tmux send-keys -t "$pane" "$(printf '%q ' "$HOME/.tmuxinator/jungleforge.sh" "$command" "$root" "$app")" Enter
 }
@@ -1374,19 +1422,25 @@ closable_workspaces() {
 }
 
 close_workspace() {
-  local current selected target quoted_target root quoted_root remove_worktree="" move_apps="" move_clients
-  local group closing="" kill_groups=""
-  # Set by ask_to_remove_worktree when the untracked files go too.
-  local remove_untracked=""
+  local current selected target
   current="$(tmux display-message -p '#S' 2>/dev/null)"
   selected="$(
     closable_workspaces "$current" |
       pick Close 'Close a workspace (* the one you are in; a team closes with its groups)' --height=100%
   )"
   [ -n "$selected" ] || return
-
   target="${selected#??}"
-  target="${target%% *}"
+  close_workspace_named "${target%% *}"
+}
+
+# [workspace]: closes it (the action's workspace by default), asking first
+# about its worktree's folder and the apps running from it.
+close_workspace_named() {
+  local target="${1:-$(current_workspace)}" quoted_target root quoted_root remove_worktree="" move_apps="" move_clients
+  local group closing="" kill_groups=""
+  # Set by ask_to_remove_worktree when the untracked files go too.
+  local remove_untracked=""
+  tmux has-session -t "=$target" 2>/dev/null || { printf 'No workspace %s\n' "$target" >&2; return 1; }
   printf -v quoted_target '%q' "$target"
   # A team's group workspaces close with it, before it: their agents are its.
   while IFS="$(printf '\t')" read -r group _ _; do
