@@ -2359,7 +2359,7 @@ fn header(
             if nav.expanded { "hide" } else { "show" }
         )),
         View::Steps => Some(format!(
-            "Steps by state · c {} done and closed",
+            "Steps by state · c {} done and closed · + one more attempt",
             if nav.expanded { "hide" } else { "show" }
         )),
         View::Plan => Some("The plan by part · Enter: what an item does".into()),

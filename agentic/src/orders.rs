@@ -91,8 +91,27 @@ pub fn allow_attempts(task: &Task, step: &str, limit: u32) -> Result<()> {
                 .expert_allowed
                 .insert(step.to_string(), failed + crate::failures::EXPERT_TRIES);
         }
+        // The leader may have ended its turn waiting for this answer.
+        tx.state.say(
+            crate::state::LEADER,
+            format!(
+                "The user allowed {step} {limit} attempts in all{}: order it again when you are ready.",
+                if failed > 0 { ", and the expert two more tries" } else { "" }
+            ),
+        );
         Ok(())
     })
+}
+
+/// The user's `+` on a step (the board): one attempt more than it has now,
+/// whether it used them or not. Returns the new limit.
+pub fn allow_one_more(task: &Task, step: &str) -> Result<u32> {
+    let state = task.state()?;
+    let limit = attempt_limit(&state, step, task.config()?.max_attempts)
+        .max(crate::failures::work_failures(&state, step))
+        + 1;
+    allow_attempts(task, step, limit)?;
+    Ok(limit)
 }
 
 /// The leader gives a step `limit` attempts in all, more than it has had,
@@ -2321,6 +2340,29 @@ mod tests {
         send_back(&f, "src/d.rs");
         assert!(send_order(&f.task, diagnosed("s1", Cause::MissingContext)).is_err());
         assert!(allow_attempts(&f.task, "nope", 9).is_err());
+    }
+
+    // The board's `+`: one more than the step has, and the leader hears it.
+    #[test]
+    fn one_more_attempt_raises_the_limit_and_tells_the_leader() {
+        let f = fixture(None);
+        send_order(&f.task, request("s1")).unwrap();
+        assert_eq!(
+            allow_one_more(&f.task, "s1").unwrap(),
+            4,
+            "the task allows 3"
+        );
+        assert_eq!(allow_one_more(&f.task, "s1").unwrap(), 5);
+        assert!(
+            f.task.state().unwrap().queue.iter().any(|message| {
+                message.to == crate::state::LEADER
+                    && message
+                        .text
+                        .contains("The user allowed s1 5 attempts in all")
+            }),
+            "the leader is told"
+        );
+        assert!(allow_one_more(&f.task, "nope").is_err());
     }
 
     // An expert takes a step over with what was tried, may change code, and
