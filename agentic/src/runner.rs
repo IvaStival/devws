@@ -2598,6 +2598,7 @@ pub mod tests {
             lost,
             usage: None,
             shows_references: false,
+            paired: false,
         };
         task.transaction(|tx| {
             tx.state.agents = vec![
@@ -3257,6 +3258,194 @@ mod docker_tests {
     #[ignore = "requires explicit local Docker image and isolated containers"]
     fn reviewed_opencode_workers_checkpoint_check_and_submit_independent_review() {
         reviewed_source_lifecycle(true, false);
+    }
+
+    // A step past all its attempts: the leader pairs with the user. It edits
+    // in the step's sealed copy of the code through a pair agent with no
+    // panel, and the work goes through checks and review like any other.
+    #[test]
+    #[ignore = "requires explicit local Docker image and isolated containers"]
+    fn the_leader_pairs_on_a_step_past_its_attempts() {
+        let root = tempfile::TempDir::new().unwrap();
+        let (home, devws, task, repo) = crate::board::tests::started(&root);
+        crate::checks::tests::run(repo.path(), &["config", "user.name", "Test Developer"]);
+        crate::checks::tests::run(
+            repo.path(),
+            &["config", "user.email", "test@example.invalid"],
+        );
+        crate::checks::tests::commit_file(repo.path(), "src/old.rs", "old\n", "initial source");
+        let repo_name = task.config().unwrap().repos[0].name.clone();
+        crate::lanes::add(&task, "back", &["src/**".into()], None).unwrap();
+        crate::roles::provision_specialists(&home).unwrap();
+        configure(&task, config()).unwrap();
+        crate::check_profiles::configure(
+            &task,
+            &repo_name,
+            serde_json::from_value(serde_json::json!({"environments":{"testing":{}},"checks":{"unit":{"command":"test -f src/new.rs && printf '{\"tests\":1,\"failures\":0,\"required_skipped\":0}' > \"$DEVAGENTICS_RESULT\"","environment":"testing","test_evidence":true}},"selected":["unit"]})).unwrap(),
+        )
+        .unwrap();
+        let mut application = crate::execution::tests::baseline();
+        let item = application.items.get_mut("S01-B01").unwrap();
+        item.repo = repo_name.clone();
+        item.allowed = vec!["src/**".into()];
+        item.profiles = vec!["unit".into()];
+        crate::execution::store(&task, application, "complete baseline").unwrap();
+        crate::execution::confirm(&task, 1, false).unwrap();
+        crate::execution::confirm(&task, 1, true).unwrap();
+        task.transaction(|tx| {
+            tx.state.workflow = Workflow::Reviewed;
+            Ok(())
+        })
+        .unwrap();
+        let team = Team {
+            task: &task,
+            home: &home,
+            devws: &devws,
+        };
+        let author = team
+            .spawn_agent_in("backend-data", None, Some("back"))
+            .unwrap();
+        let reviewer = team.spawn_agent_in("code-reviewer", None, None).unwrap();
+        let order = crate::orders::send_order(
+            &task,
+            OrderRequest {
+                read_lane: None,
+                diagnosis: None,
+                read: Vec::new(),
+                targets: Vec::new(),
+                agent: author.id.clone(),
+                step: "S01-B01".into(),
+                title: "Replace source".into(),
+                text: "Replace old source with new".into(),
+                allowed: vec![],
+                forbidden: vec![],
+                check: None,
+                profiles: vec![],
+                plan: None,
+                spec: Some("S01".into()),
+            },
+        )
+        .unwrap();
+        let pair = |action: &str, input: serde_json::Value| {
+            let mut input = input;
+            input["action"] = action.into();
+            crate::pairing::call(&team, action, &input)
+        };
+        let error = pair(
+            "start",
+            serde_json::json!({"step":"S01-B01","text":"keep it simple"}),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("still has attempts"), "{error}");
+
+        // The step's one attempt failed.
+        task.transaction(|tx| {
+            tx.state.attempt_limits.insert("S01-B01".into(), 1);
+            let failed = tx
+                .state
+                .orders
+                .iter_mut()
+                .find(|found| found.id == order)
+                .unwrap();
+            failed.status = crate::state::OrderStatus::Closed;
+            tx.state
+                .step_mut("S01-B01")
+                .unwrap()
+                .set_status(crate::state::StepStatus::Failed, crate::log::now());
+            crate::failures::record(
+                &mut tx.state,
+                "S01-B01",
+                Some(&order),
+                crate::failures::FailureKind::CheckFailed,
+                "src/new.rs is missing",
+                crate::log::now(),
+            );
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            crate::failures::next_worker(&task.state().unwrap(), "S01-B01", 5),
+            crate::failures::PAIR
+        );
+        let story = pair("story", serde_json::json!({"step":"S01-B01"})).unwrap();
+        assert!(
+            story["tries"]
+                .as_str()
+                .unwrap()
+                .contains("src/new.rs is missing"),
+            "{story}"
+        );
+        assert_eq!(story["latest_change"], format!("git_diff at={order}"));
+
+        let started = pair("start", serde_json::json!({"step":"S01-B01","text":"write src/new.rs","diagnosis":{"cause":"implementation_defect","evidence":"the unit check found no src/new.rs at all","change":"the leader writes src/new.rs with the user"}})).unwrap();
+        assert!(started.as_str().unwrap().contains("pair-1"), "{started}");
+        let state = task.state().unwrap();
+        let agent = state.agent("pair-1").unwrap();
+        assert!(agent.paired && agent.live && agent.pane.is_empty());
+        assert_eq!(agent.lane.as_deref(), Some("back"));
+        let paired_order = state.open_order_of("pair-1").unwrap();
+        assert!(paired_order.delivered, "the leader is its worker");
+        assert!(!state.queue.iter().any(|message| message.to == "pair-1"));
+        assert_eq!(
+            state.runner_workspaces["pair-1"].order.as_deref(),
+            Some(paired_order.id.as_str())
+        );
+        let paired_order = paired_order.id.clone();
+        drop(state);
+
+        // The dispatcher leaves the panel-less agent alone.
+        crate::watch::Dispatcher::new(&task, &devws, &home, Duration::from_secs(1))
+            .tick()
+            .unwrap();
+        assert!(task.state().unwrap().agent("pair-1").unwrap().live);
+
+        // Only the step's files are kept.
+        pair(
+            "execute",
+            serde_json::json!({"command":"mkdir -p tests && printf x > tests/x.rs"}),
+        )
+        .unwrap();
+        assert!(pair("checkpoint", serde_json::json!({"summary":"outside"})).is_err());
+        pair("execute", serde_json::json!({"command":"rm tests/x.rs"})).unwrap();
+
+        let edited = pair(
+            "execute",
+            serde_json::json!({"command":"printf 'new\\n' > src/new.rs"}),
+        )
+        .unwrap();
+        assert_eq!(edited["exit_code"], 0, "{edited}");
+        let changed = pair("checkpoint", serde_json::json!({"summary":"write new.rs"})).unwrap();
+        assert_eq!(changed["changed"].as_array().unwrap().len(), 1, "{changed}");
+        let checked = pair("check", serde_json::json!({})).unwrap();
+        assert_eq!(checked["passed"], true, "{checked}");
+        pair(
+            "report",
+            serde_json::json!({"summary":"new.rs written with the user"}),
+        )
+        .unwrap();
+
+        // Past the step's attempts, its review is still asked for.
+        let review = crate::reviews::request(&task, &paired_order, &reviewer.id).unwrap();
+        crate::reviews::submit(
+            &task,
+            &reviewer.pane,
+            &review.id,
+            crate::reviews::Verdict::Approved,
+            vec![],
+            "new.rs as agreed",
+        )
+        .unwrap();
+
+        let stopped = pair("stop", serde_json::json!({})).unwrap();
+        assert!(stopped.as_str().unwrap().contains("pair-1"), "{stopped}");
+        let state = task.state().unwrap();
+        assert!(!state.agent("pair-1").unwrap().live);
+        assert!(!state.runner_workspaces.contains_key("pair-1"));
+        assert!(
+            !state.agent(&author.id).unwrap().live,
+            "its seat, with the step's work, went to the pairing"
+        );
     }
 
     fn reviewed_source_lifecycle(opencode: bool, light: bool) {

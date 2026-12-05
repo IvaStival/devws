@@ -700,7 +700,8 @@ fn step_entry(board: &Board, step: &StepRow) -> Entry {
         (step.title.clone(), Tone::Plain),
     ])
     .with_tail(match board.step_next.get(&step.id).copied() {
-        Some("ask the user") => "the expert failed twice: your call",
+        Some(crate::failures::PAIR) => "needs you: pair with the leader",
+        Some("pairing") => "pairing with you",
         Some("expert") if step.status != StepStatus::Ordered => "next: the expert",
         _ => step_word(step.status),
     })

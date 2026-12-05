@@ -518,6 +518,7 @@ pub fn call(task: &Task, action: &str, input: &Value) -> Result<Value> {
                     "run_check",
                     json!({"order": order}),
                     &crate::executable::own()?.display().to_string(),
+                    None,
                 )?;
                 return Ok(json!({
                     "started": order,
@@ -1135,6 +1136,7 @@ mod tests {
                 lost: false,
                 usage: None,
                 shows_references: false,
+                paired: false,
             });
             Ok(())
         })

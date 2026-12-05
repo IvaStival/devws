@@ -34,6 +34,7 @@ mod notes;
 mod opencode;
 mod opencode_worker;
 mod orders;
+mod pairing;
 mod panel_view;
 mod performance;
 mod plain_words;
@@ -378,10 +379,11 @@ enum TaskAction {
     /// folder, never in the project
     Graph { task: String, switch: Switch },
     /// You allow a step more attempts than the task's limit (orders and
-    /// reviews asking for changes): `limit` in all, and the expert two more
-    /// tries once it failed twice; the leader is told. The leader can raise
-    /// the limit itself (allow_attempts), but not after the expert failed
-    /// twice. On the board: `+` on a step gives it one more.
+    /// reviews asking for changes): `limit` in all; the leader is told. The
+    /// leader can raise the limit itself (allow_attempts) only while the
+    /// factory floor has the step; the expert's tries are yours to give.
+    /// With every try used, you pair with the leader instead. On the board:
+    /// `+` on a step gives it one more.
     Attempts {
         task: String,
         step: String,
@@ -481,15 +483,15 @@ impl From<SettingArg> for roles::Setting {
 #[derive(Subcommand)]
 enum LeaderAction {
     /// Move the leader to its other program (its role's or its fallback's)
-    /// once its turn is over; the board does it
+    /// now, even in the middle of its turn; the board does it
     Switch {
         task: String,
         /// Why, for the log and the new leader
         #[arg(long)]
         reason: Option<String>,
     },
-    /// Move the leader to an account you pick, any that can lead, once its
-    /// turn is over; it starts there from then on
+    /// Move the leader to an account you pick, any that can lead, now, even
+    /// in the middle of its turn; it starts there from then on
     Use {
         task: String,
         /// The devws account (`leader choices` lists them)
@@ -498,8 +500,8 @@ enum LeaderAction {
         #[arg(long)]
         reason: Option<String>,
     },
-    /// Start the leader again on its account once its turn is over, with its
-    /// handoff: it loads its tools and role as installed now
+    /// Start the leader again on its account now, even in the middle of its
+    /// turn: it loads its tools and role as installed now
     Restart {
         task: String,
         /// Why, for the log and the new session
@@ -1068,7 +1070,10 @@ fn run() -> Result<()> {
             action: LeaderAction::Switch { task, reason },
         } => println!(
             "{}",
-            leader::request_switch(&home, &open(&task)?, &devws, reason.as_deref())?
+            leader::right_away(
+                &open(&task)?,
+                leader::request_switch(&home, &open(&task)?, &devws, reason.as_deref())?
+            )?
         ),
         Command::Leader {
             action:
@@ -1079,13 +1084,19 @@ fn run() -> Result<()> {
                 },
         } => println!(
             "{}",
-            leader::request_lead(&home, &open(&task)?, &devws, &agent, reason.as_deref())?
+            leader::right_away(
+                &open(&task)?,
+                leader::request_lead(&home, &open(&task)?, &devws, &agent, reason.as_deref())?
+            )?
         ),
         Command::Leader {
             action: LeaderAction::Restart { task, reason },
         } => println!(
             "{}",
-            leader::request_restart(&open(&task)?, reason.as_deref())?
+            leader::right_away(
+                &open(&task)?,
+                leader::request_restart(&open(&task)?, reason.as_deref())?
+            )?
         ),
         Command::Leader {
             action: LeaderAction::Choices { task },
