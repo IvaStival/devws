@@ -13,6 +13,10 @@ pub struct Run {
     pub what: String,
     pub started_at: u64,
     pub pid: u32,
+    /// The agent whose work comes when it ends: the reviewer of a review
+    /// whose merge check runs. It is not idle while it waits (idle.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_for: Option<String>,
 }
 
 /// Starts `command workflow <task> <action>` with `input` and `background`
@@ -25,6 +29,7 @@ pub fn start(
     action: &str,
     input: serde_json::Value,
     command: &str,
+    waits_for: Option<&str>,
 ) -> Result<()> {
     use std::os::unix::process::CommandExt;
     if let Some(run) = task.state()?.background_runs.get(key) {
@@ -66,6 +71,7 @@ pub fn start(
                 what: what.to_string(),
                 started_at: crate::log::now(),
                 pid,
+                waits_for: waits_for.map(str::to_string),
             },
         );
         tx.log(
@@ -191,6 +197,7 @@ mod tests {
             "run_check",
             serde_json::json!({"order": "o1"}),
             "true",
+            None,
         )
         .unwrap();
         assert!(
@@ -207,6 +214,7 @@ mod tests {
             "run_check",
             serde_json::json!({}),
             "true",
+            None,
         )
         .unwrap_err()
         .to_string();
@@ -227,6 +235,7 @@ mod tests {
             "run_check",
             serde_json::json!({}),
             "true",
+            None,
         )
         .unwrap();
         finish(&task, "check o1", "Checks of o1 passed.".into()).unwrap();

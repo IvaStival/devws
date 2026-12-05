@@ -358,7 +358,7 @@ pub fn set_leader_account(
     let leads_on_it = task.state()?.leader_agent.as_deref() == Some(account);
     if !on && leads_on_it {
         let reason = format!("the user turned {account} off for the leader");
-        request_switch(home, task, devws, Some(&reason))?;
+        right_away(task, request_switch(home, task, devws, Some(&reason))?)?;
     }
     crate::accounts::set_group_enabled_among(task, leading, account, Group::Cto, on)
 }
@@ -454,6 +454,20 @@ pub fn request_restart(task: &Task, reason: Option<&str>) -> Result<String> {
             "The leader starts again on {running} once its turn is over."
         ))
     })
+}
+
+/// The user asked for the move that `said` describes (the menu, the CLI,
+/// the board): it is made at once, even in the middle of the leader's turn,
+/// since a leader that ran out of tokens never ends it. The leader's own
+/// requests still wait for its turn to end.
+pub fn right_away(task: &Task, said: String) -> Result<String> {
+    task.transaction(|tx| {
+        if tx.state.leader_switch.is_some() {
+            tx.state.leader_switch_now = true;
+        }
+        Ok(())
+    })?;
+    Ok(said.replace("once its turn is over", "now"))
 }
 
 /// Every account that can lead, as "name<TAB>program<TAB>how it stands":
@@ -628,16 +642,17 @@ pub fn hand_over(
     let Some(pane) = devws.pane_with_role(&workspace, "agent")? else {
         return Ok(None);
     };
-    if matches!(
-        devws.pane_state(&pane)?,
-        PaneState::Working | PaneState::Gone
-    ) {
-        return Ok(None);
+    let right_away = state.leader_switch_now;
+    match devws.pane_state(&pane)? {
+        PaneState::Gone => return Ok(None),
+        PaneState::Working if !right_away => return Ok(None),
+        _ => {}
     }
     // An account with a window used up answers nothing: asking it for a
-    // handoff would only hold the move for the whole wait.
+    // handoff would only hold the move for the whole wait. Nor does the
+    // user's move wait for one.
     let spent = used_up(devws.limits(&now.agent)?);
-    if spent.is_none() && waits_for_handoff(task, devws, &state, &other)? {
+    if spent.is_none() && !right_away && waits_for_handoff(task, devws, &state, &other)? {
         return Ok(None);
     }
     let handoff = match (&state.leader_handoff, spent) {
@@ -646,6 +661,7 @@ pub fn hand_over(
             "without a handoff: {} has used all of its {window}",
             now.agent
         ),
+        (_, None) if right_away => "without a handoff: the user asked for it now".to_string(),
         (Some(_), None) if state.paused => "without a handoff: the team is paused".to_string(),
         (Some(_), None) => "without a handoff: none was saved in time".to_string(),
         (None, None) if state.paused => "without a handoff: the team is paused".to_string(),
@@ -659,6 +675,7 @@ pub fn hand_over(
     task.transaction(|tx| {
         tx.state.leader_agent = Some(other.agent.clone());
         tx.state.leader_switch = None;
+        tx.state.leader_switch_now = false;
         tx.state.leader_restart = false;
         tx.state.leader_handoff = None;
         tx.log(Kind::Leader, None, None, &format!("{what} ({handoff})"));
@@ -1013,6 +1030,29 @@ mod tests {
             "{:?}",
             task.log_lines()
         );
+    }
+
+    // The user's move does not wait for a turn that may never end (a
+    // leader out of tokens); the leader's own request does.
+    #[test]
+    fn the_users_move_happens_mid_turn() {
+        let dir = TempDir::new().unwrap();
+        let (home, devws, task, _repo) = team(&dir, 80, 14);
+        idle_leader(&devws, &task);
+        devws.set_state("%1", PaneState::Working);
+        request_switch(&home, &task, &devws, None).unwrap();
+        assert_eq!(
+            hand_over(&home, &task, &devws, "d").unwrap(),
+            None,
+            "the leader's own request waits"
+        );
+        let said = right_away(&task, request_switch(&home, &task, &devws, None).unwrap()).unwrap();
+        assert!(said.ends_with("now."), "{said}");
+        assert!(
+            hand_over(&home, &task, &devws, "d").unwrap().is_some(),
+            "moved in the middle of its turn"
+        );
+        assert!(!task.state().unwrap().leader_switch_now);
     }
 
     #[test]

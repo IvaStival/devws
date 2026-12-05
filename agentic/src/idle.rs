@@ -12,7 +12,9 @@ use std::time::Duration;
 pub const REVIEWER_IDLE: Duration = Duration::from_secs(5 * 60);
 
 /// Whether `agent` has nothing open: no turn running, no order or message
-/// waiting for it, no question it asked or must answer, no review it owes.
+/// waiting for it, no question it asked or must answer, no review it owes
+/// or whose merge check still runs (a check can take longer than a
+/// reviewer's idle time).
 /// A writer also has no unmerged work: its worktree holds its last step
 /// until that step is accepted or closed.
 pub fn has_nothing_open(state: &State, agent: &Agent) -> bool {
@@ -28,7 +30,11 @@ pub fn has_nothing_open(state: &State, agent: &Agent) -> bool {
         || state
             .reviews
             .iter()
-            .any(|review| review.reviewer == agent.id && review.verdict.is_none());
+            .any(|review| review.reviewer == agent.id && review.verdict.is_none())
+        || state
+            .background_runs
+            .values()
+            .any(|run| run.waits_for.as_deref() == Some(agent.id.as_str()));
     !busy && !(agent.writes && holds_unmerged_work(state, agent))
 }
 
@@ -192,6 +198,31 @@ mod tests {
         let waiting = state.queue.remove(0);
         state.worker_turns.insert("designer-4".into(), waiting);
         assert!(!has_nothing_open(&state, &designer), "its turn runs");
+    }
+
+    // The merge check before a review can outlast the reviewer's idle time:
+    // the reviewer it is for stays open until the review comes.
+    #[test]
+    fn a_reviewer_stays_while_its_reviews_merge_check_runs() {
+        let reviewer = agent("code-reviewer-50", "code-reviewer", false);
+        let mut state = State::default();
+        state.background_runs.insert(
+            "check o2".into(),
+            crate::background::Run {
+                what: "the checks of o2".into(),
+                ..Default::default()
+            },
+        );
+        assert!(has_nothing_open(&state, &reviewer), "not its run");
+        state.background_runs.insert(
+            "review o1".into(),
+            crate::background::Run {
+                what: "merge check of o1, then review by code-reviewer-50".into(),
+                waits_for: Some("code-reviewer-50".into()),
+                ..Default::default()
+            },
+        );
+        assert!(!has_nothing_open(&state, &reviewer));
     }
 
     #[test]

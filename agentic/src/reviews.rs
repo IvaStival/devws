@@ -360,6 +360,7 @@ pub fn start(
         "review_request",
         serde_json::json!({"order": order_id, "reviewer": reviewer}),
         command,
+        Some(reviewer),
     )?;
     Ok(serde_json::json!({
         "started": order_id,

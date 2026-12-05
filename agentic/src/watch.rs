@@ -514,6 +514,10 @@ impl<'a> Dispatcher<'a> {
                 self.devws.mark(&pane, "waiting")?;
                 LeaderWait::Shown
             }
+            // The turn that asked ended already marked as waiting for the
+            // user: left as asked, the leader would never be woken for the
+            // team's messages again (nudge_the_leader).
+            (LeaderWait::Asked, PaneState::Waiting) => LeaderWait::Shown,
             (LeaderWait::Shown, PaneState::Working) => LeaderWait::No,
             _ => return Ok(()),
         };
@@ -1551,6 +1555,24 @@ mod tests {
         f.devws.set_state("%1", PaneState::Working);
         dispatcher.tick().unwrap();
         assert_eq!(wait(), crate::state::LeaderWait::No);
+    }
+
+    // Its turn ended marked as waiting for the user, not done: the team's
+    // messages still wake it.
+    #[test]
+    fn a_leader_whose_asking_turn_ended_waiting_is_still_woken() {
+        let f = fixture();
+        f.task
+            .transaction(|tx| {
+                tx.state.workflow = crate::execution::Workflow::Reviewed;
+                tx.state.leader_wait = crate::state::LeaderWait::Asked;
+                Ok(())
+            })
+            .unwrap();
+        f.queue(LEADER, "Reviewer code-reviewer-1 submitted review r1.");
+        f.devws.set_state("%1", PaneState::Waiting);
+        f.dispatcher().tick().unwrap();
+        assert_eq!(f.sent_to("%1"), [LEADER_NUDGE_WAITING]);
     }
 
     fn spent_step(f: &Fixture, status: crate::state::StepStatus) {

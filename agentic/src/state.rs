@@ -113,6 +113,10 @@ pub struct State {
     /// The asked move is a restart on the account the leader runs on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub leader_restart: bool,
+    /// The user asked for the move: it is made at once, not after the
+    /// leader's turn (a leader out of tokens never ends its turn).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub leader_switch_now: bool,
     /// The devws agent the user picked to lead when the team was opened; the
     /// leader's role then runs on it (leader.rs `led_by`). None: the role's.
     pub leader_pick: Option<String>,

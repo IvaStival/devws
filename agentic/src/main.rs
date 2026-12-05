@@ -483,15 +483,15 @@ impl From<SettingArg> for roles::Setting {
 #[derive(Subcommand)]
 enum LeaderAction {
     /// Move the leader to its other program (its role's or its fallback's)
-    /// once its turn is over; the board does it
+    /// now, even in the middle of its turn; the board does it
     Switch {
         task: String,
         /// Why, for the log and the new leader
         #[arg(long)]
         reason: Option<String>,
     },
-    /// Move the leader to an account you pick, any that can lead, once its
-    /// turn is over; it starts there from then on
+    /// Move the leader to an account you pick, any that can lead, now, even
+    /// in the middle of its turn; it starts there from then on
     Use {
         task: String,
         /// The devws account (`leader choices` lists them)
@@ -500,8 +500,8 @@ enum LeaderAction {
         #[arg(long)]
         reason: Option<String>,
     },
-    /// Start the leader again on its account once its turn is over, with its
-    /// handoff: it loads its tools and role as installed now
+    /// Start the leader again on its account now, even in the middle of its
+    /// turn: it loads its tools and role as installed now
     Restart {
         task: String,
         /// Why, for the log and the new session
@@ -1070,7 +1070,10 @@ fn run() -> Result<()> {
             action: LeaderAction::Switch { task, reason },
         } => println!(
             "{}",
-            leader::request_switch(&home, &open(&task)?, &devws, reason.as_deref())?
+            leader::right_away(
+                &open(&task)?,
+                leader::request_switch(&home, &open(&task)?, &devws, reason.as_deref())?
+            )?
         ),
         Command::Leader {
             action:
@@ -1081,13 +1084,19 @@ fn run() -> Result<()> {
                 },
         } => println!(
             "{}",
-            leader::request_lead(&home, &open(&task)?, &devws, &agent, reason.as_deref())?
+            leader::right_away(
+                &open(&task)?,
+                leader::request_lead(&home, &open(&task)?, &devws, &agent, reason.as_deref())?
+            )?
         ),
         Command::Leader {
             action: LeaderAction::Restart { task, reason },
         } => println!(
             "{}",
-            leader::request_restart(&open(&task)?, reason.as_deref())?
+            leader::right_away(
+                &open(&task)?,
+                leader::request_restart(&open(&task)?, reason.as_deref())?
+            )?
         ),
         Command::Leader {
             action: LeaderAction::Choices { task },
