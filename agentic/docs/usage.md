@@ -200,8 +200,8 @@ group's, with each group's picked model).
 These are the global switches. Under them, **LEADER ACCOUNTS**, **SENIOR
 ACCOUNTS** and **FLOOR ACCOUNTS** have a switch per account for that group of
 this task: an agent starts only on an account that is on both globally and for
-its group (a group switch that is on while the global one is off reads `held
-off globally`). Each group keeps at least one account on.
+its group (a group switch that is on while the global one is off reads `off
+in ACCOUNTS above`). Each group keeps at least one account on.
 
 LEADER ACCOUNTS lists the accounts that can lead this task. The leader never
 starts on, moves to or is picked onto an account that is off for it, even
@@ -213,8 +213,10 @@ stays on and the board says why.
 In a reviewed task Codex leads and runs writers only once you put the team
 on Codex, because Codex cannot turn its shell off: a worker's writes stay in
 its snapshot and nothing has network, but its shell can read host files.
-Until then LEADER ACCOUNTS lists no Codex account. Its **Codex team** row
-switches it with Space, as `devagentics task codex-team <task> on|off` does,
+Until then LEADER ACCOUNTS lists each Codex account as `off · needs the
+Codex team`, and Space on it turns the team on: one switch lets Codex lead.
+The **Codex team** row switches it either way, as
+`devagentics task codex-team <task> on|off` does,
 and the leader hears it. Codex reviewers come on with it. The leader moves to
 Codex only when a Codex account is on for the leader and the leader restarts.
 

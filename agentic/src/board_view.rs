@@ -742,6 +742,26 @@ fn opencode_entry(key: &str, effective: bool, enabled: bool, status: &str, what:
     ])
 }
 
+/// A Codex account under LEADER ACCOUNTS while the Codex team is off: Space
+/// turns the team on, and then the account is an ordinary leader switch.
+fn codex_needs_team_entry(account: &str) -> Entry {
+    let (pill, tone) = switch_pill(false);
+    Entry::text(
+        format!("group:cto:{account}"),
+        String::new(),
+        format!(
+            "{account} may not lead this task yet: Codex leads a reviewed task only with the Codex team on.\nCodex cannot turn its shell off. A worker's writes stay in its snapshot and nothing has network, but its shell can read host files.\nSpace turns the Codex team on (its writers and reviewers may run on Codex too); the Codex team row below turns it off. The leader moves to Codex when it restarts."
+        ),
+        false,
+    )
+    .toned(vec![
+        (format!("{pill}  "), tone),
+        (format!("{account:<13}"), Tone::Muted),
+        ("off · needs the Codex team".to_string(), Tone::Muted),
+    ])
+    .with_tail("space: allow")
+}
+
 /// The Codex team switch under LEADER ACCOUNTS: in a reviewed task Codex
 /// leads and writes only with it on (`devagentics task codex-team`).
 fn codex_team_entry(on: bool) -> Entry {
@@ -794,14 +814,27 @@ fn group_account_entries(board: &Board, group: Group) -> Vec<Entry> {
     ];
     // A program on its own switches (OpenCode) is offered to the floor only,
     // through those, below.
+    // Codex is offered to lead a reviewed task even before its Codex team is
+    // on: the row says what turning it on takes, where the user looks.
+    let needs_codex_team = |switch: &crate::board::AccountSwitch| {
+        group == Group::Cto
+            && board.reviewed
+            && !switch.can_lead
+            && switch.kind == crate::providers::Kind::Codex
+    };
     for switch in board.switches.iter().filter(|switch| {
-        !switch.kind.provider().own_switches() && (group != Group::Cto || switch.can_lead)
+        !switch.kind.provider().own_switches()
+            && (group != Group::Cto || switch.can_lead || needs_codex_team(switch))
     }) {
+        if needs_codex_team(switch) {
+            entries.push(codex_needs_team_entry(&switch.name));
+            continue;
+        }
         let group_on = switch.group_on(group);
         let (pill, tone) = switch_pill(group_on && switch.enabled);
         let status = match (group_on, switch.enabled) {
             (true, true) => "on",
-            (true, false) => "on · held off globally",
+            (true, false) => "on · off in ACCOUNTS above",
             (false, _) => "off",
         };
         let model = model_label(board, group, &switch.name);
@@ -863,7 +896,7 @@ fn group_account_entries(board: &Board, group: Group) -> Vec<Entry> {
         };
         let status = match (floor.enabled, board.opencode.enabled) {
             (true, true) => format!("on · {model}"),
-            (true, false) => format!("on · held off globally · {model}"),
+            (true, false) => format!("on · off in ACCOUNTS above · {model}"),
             (false, _) => format!("off · {model}"),
         };
         entries.push(

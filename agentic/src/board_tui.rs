@@ -1453,6 +1453,17 @@ impl Interaction {
                     return Action::ToggleAccount(account.to_string());
                 }
                 if let Some((group, account)) = self.nav.selected.as_deref().and_then(group_row) {
+                    // A Codex account offered to lead before the Codex team
+                    // is on: its Space is that switch.
+                    let needs_codex_team = group == Group::Cto
+                        && board.switches.iter().any(|switch| {
+                            switch.name == account
+                                && switch.kind == crate::providers::Kind::Codex
+                                && !switch.can_lead
+                        });
+                    if needs_codex_team {
+                        return Action::ToggleCodexTeam;
+                    }
                     return Action::ToggleGroupAccount(group, account.to_string());
                 }
                 if self.nav.selected.as_deref() == Some("codex-team") {
@@ -2574,6 +2585,44 @@ mod tests {
         toggle_codex_team(&task, &mut board).unwrap();
         assert!(!board.codex_team);
         assert!(!task.state().unwrap().codex_team);
+    }
+
+    #[test]
+    fn space_on_a_codex_leader_that_cannot_lead_yet_turns_the_codex_team_on() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (home, devws, task, _repo) = crate::board::tests::started(&dir);
+        let mut board = load(&task, &devws, &home, &mut UsageReader::new(Duration::ZERO)).unwrap();
+        board.switches = vec![crate::board::AccountSwitch {
+            name: "codex".into(),
+            enabled: true,
+            five_hour: None,
+            week: None,
+            leader_on: false,
+            leader: true,
+            senior: true,
+            floor: true,
+            can_lead: false,
+            kind: crate::providers::Kind::Codex,
+        }];
+        let entries = vec![board_view::Entry::text(
+            "group:cto:codex".into(),
+            "codex".into(),
+            String::new(),
+            false,
+        )];
+        let mut ui = Interaction::new(View::Overview);
+        ui.nav.reconcile(&entries);
+        assert_eq!(
+            ui.key(KeyCode::Char(' '), &board, &entries, 10),
+            Action::ToggleCodexTeam,
+            "one Space lets Codex lead"
+        );
+        board.switches[0].can_lead = true;
+        assert_eq!(
+            ui.key(KeyCode::Char(' '), &board, &entries, 10),
+            Action::ToggleGroupAccount(Group::Cto, "codex".into()),
+            "once it can lead, its own switch"
+        );
     }
 
     #[test]

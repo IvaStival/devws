@@ -1434,11 +1434,15 @@ fn the_leader_accounts_switch_the_codex_team_of_a_reviewed_task() {
         "{}",
         row.detail
     );
-    assert_eq!(
-        find(&rows, "group:cto:codex"),
-        None,
-        "Codex cannot lead yet"
+    // Codex is listed to lead even before the Codex team is on: its row says
+    // what turning it on takes, so the switch is where the user looks.
+    let codex = &rows[find(&rows, "group:cto:codex").expect("Codex is offered to lead")];
+    assert!(
+        codex.label.contains("off · needs the Codex team"),
+        "{}",
+        codex.label
     );
+    assert!(codex.detail.contains("read host files"), "{}", codex.detail);
     assert!(find(&rows, "heading:LEADER ACCOUNTS") < find(&rows, "codex-team"));
     assert!(find(&rows, "codex-team") < find(&rows, "heading:SENIOR ACCOUNTS"));
 
@@ -1552,7 +1556,7 @@ fn each_worker_group_has_its_own_account_switches_and_opencode_is_floor_only() {
     assert!(label("group:senior:codex").starts_with("[━━● on ]  codex"));
     assert!(label("group:floor:codex").starts_with("[○━━ off]  codex"));
     assert!(
-        label("group:senior:claude").contains("held off globally"),
+        label("group:senior:claude").contains("off in ACCOUNTS above"),
         "{}",
         label("group:senior:claude")
     );
@@ -1569,7 +1573,7 @@ fn each_worker_group_has_its_own_account_switches_and_opencode_is_floor_only() {
         .iter()
         .find(|entry| entry.id == "opencode:floor")
         .unwrap();
-    assert!(floor.label.starts_with("[○━━ off]") && floor.label.contains("held off globally"));
+    assert!(floor.label.starts_with("[○━━ off]") && floor.label.contains("off in ACCOUNTS above"));
 }
 
 #[test]
