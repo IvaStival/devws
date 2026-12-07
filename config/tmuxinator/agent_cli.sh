@@ -291,6 +291,18 @@ accounts() {
   done < <(agent_names)
 }
 
+# Why an account failed its check when it was registered or checked again
+# (register_agent.sh check), or nothing: it passed, or was registered before
+# the check existed and is taken as working.
+check_status() {
+  [ "$#" -eq 1 ] || usage_fail "usage: devws agent check-status <agent>"
+  local record verdict at why
+  record="$(cat "$HOME/.devws-state/agent-checks/$1" 2>/dev/null)" || return 0
+  read -r verdict at why <<< "$record"
+  [ "$verdict" = failed ] && printf '%s\n' "${why:-its check failed}"
+  return 0
+}
+
 # "<name> <model>": the model each account's program starts with when none
 # is named (agents.sh's agent_default_model), for a module that knows it.
 default_models() {
@@ -442,10 +454,11 @@ case "$command" in
   usage) usage "$@" ;;
   kind) kind "$@" ;;
   accounts) accounts "$@" ;;
+  check-status) check_status "$@" ;;
   default-models) default_models "$@" ;;
   go | peek)
     [ "$#" -eq 1 ] || usage_fail "usage: devws agent $command <pane>"
     exec "$script_dir/team_groups.sh" "$command" "$1"
     ;;
-  *) usage_fail "usage: devws agent state|send|mark|stop|interrupt|spawn|run|limits|credit|usage|kind|accounts|default-models|go|peek …" ;;
+  *) usage_fail "usage: devws agent state|send|mark|stop|interrupt|spawn|run|limits|credit|usage|kind|accounts|check-status|default-models|go|peek …" ;;
 esac

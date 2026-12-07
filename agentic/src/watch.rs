@@ -29,6 +29,9 @@ pub const RETRY_AFTER_SECS: u64 = 15 * 60;
 
 /// What wakes a reviewed leader when its inbox has news.
 pub const LEADER_NUDGE: &str = "Check your inbox and continue.";
+/// The nudge while the leader's question to the user is open: the team's
+/// messages are handled meanwhile, and the question stays asked.
+pub const LEADER_NUDGE_WAITING: &str = "Check your inbox and continue with the work your question does not touch. Your question to the user is still open: do not ask it again; their answer comes to you.";
 
 pub struct Dispatcher<'a> {
     task: &'a Task,
@@ -156,6 +159,7 @@ impl<'a> Dispatcher<'a> {
         for step in crate::references::of_finished_steps(&state) {
             crate::references::withdraw(self.task, &step, "its step is finished")?;
         }
+        crate::background::forget_lost(self.task, crate::background::process_alive)?;
         if !state.paused {
             self.retry_spent_steps(crate::log::now())?;
             self.remind_left_reviews(crate::log::now())?;
@@ -340,7 +344,10 @@ impl<'a> Dispatcher<'a> {
     /// A reviewed leader fetches its own inbox, so
     /// nothing would start its next turn: when it is not busy and a message
     /// arrived since the last nudge, a fixed line wakes it. No message text
-    /// is typed in.
+    /// is typed in. A leader waiting for the user's answer is woken too: the
+    /// team's reports must not wait on one question (they did for an hour).
+    /// Its question stays open, and when that turn ends it is marked as
+    /// needing the user again (keep_the_leader_waiting).
     fn nudge_the_leader(&self) -> Result<()> {
         let state = self.task.state()?;
         let Some(newest) = state
@@ -352,10 +359,11 @@ impl<'a> Dispatcher<'a> {
         else {
             return Ok(());
         };
-        // Waiting for the user: their answer starts its next turn.
-        if newest <= state.leader_nudged || state.leader_wait != LeaderWait::No {
+        // Still in the turn that asked: its own hooks end it.
+        if newest <= state.leader_nudged || state.leader_wait == LeaderWait::Asked {
             return Ok(());
         }
+        let waiting = state.leader_wait == LeaderWait::Shown;
         // Waiting here is only an answered escalation's mark (leader_wait is
         // No): the leader sits at its prompt.
         let Some(pane) = self.idle_leader_pane(true)? else {
@@ -365,15 +373,28 @@ impl<'a> Dispatcher<'a> {
         if self.devws.pane_state(&pane)? == PaneState::Waiting {
             self.devws.mark(&pane, "done")?;
         }
-        if self.devws.send(&pane, LEADER_NUDGE)? == Delivery::Delivered {
+        let nudge = if waiting {
+            LEADER_NUDGE_WAITING
+        } else {
+            LEADER_NUDGE
+        };
+        if self.devws.send(&pane, nudge)? == Delivery::Delivered {
             self.task.transaction(|tx| {
                 tx.state.recovery.remove(LEADER);
                 tx.state.leader_nudged = newest;
+                // The question is still asked: this turn ends marked again.
+                if waiting {
+                    tx.state.leader_wait = LeaderWait::Asked;
+                }
                 tx.log(
                     Kind::Delivered,
                     Some(LEADER),
                     None,
-                    "nudged to read its inbox",
+                    if waiting {
+                        "nudged to read its inbox (its question to the user stays open)"
+                    } else {
+                        "nudged to read its inbox"
+                    },
                 );
                 Ok(())
             })?;
@@ -1502,16 +1523,28 @@ mod tests {
         dispatcher.tick().unwrap();
         assert_eq!(wait(), crate::state::LeaderWait::Asked);
 
-        // The turn ended as done: it needs the user, and is not nudged.
+        // The turn ended as done: it needs the user. A team message waiting
+        // still wakes it once, saying its question stays open.
+        // Marked first, then woken, in the same pass.
+        f.devws.set_state("%1", PaneState::Done);
+        dispatcher.tick().unwrap();
+        assert_eq!(f.sent_to("%1"), [LEADER_NUDGE_WAITING]);
+        assert_eq!(
+            wait(),
+            crate::state::LeaderWait::Asked,
+            "the question stays open while the leader handles the team"
+        );
+
+        // That turn: still asked; once over, marked as needing the user again.
+        f.devws.set_state("%1", PaneState::Working);
+        dispatcher.tick().unwrap();
+        assert_eq!(wait(), crate::state::LeaderWait::Asked);
         f.devws.set_state("%1", PaneState::Done);
         dispatcher.tick().unwrap();
         assert_eq!(f.devws.pane_state("%1").unwrap(), PaneState::Waiting);
         assert_eq!(wait(), crate::state::LeaderWait::Shown);
         dispatcher.tick().unwrap();
-        assert!(
-            f.sent_to("%1").is_empty(),
-            "nudged while waiting for the user"
-        );
+        assert_eq!(f.sent_to("%1").len(), 1, "once per new message");
 
         // The user answered: the leader works again and the wait is over.
         f.devws.set_state("%1", PaneState::Working);

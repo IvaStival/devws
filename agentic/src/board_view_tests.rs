@@ -24,6 +24,8 @@ pub(crate) fn board() -> Board {
         given_references: 0,
         previews: Vec::new(),
         details: Default::default(),
+        step_next: Default::default(),
+        step_tries: Default::default(),
         phase: "Approved".into(),
         summary: "Plan approved. 1 working.".into(),
         accounts: vec![Account {
@@ -47,6 +49,7 @@ pub(crate) fn board() -> Board {
                     number: Some(1),
                     id: "executor-1".into(),
                     pane: "%8".into(),
+                    program: "claude".into(),
                     lane: None,
                     state: PaneState::Working,
                     now: Some("s1 add a file".into()),
@@ -607,27 +610,86 @@ fn every_step_row_starts_with_its_mark_and_ends_with_its_state() {
         step("b", StepStatus::Blocked),
         step("x", StepStatus::Rejected),
     ];
+    board.steps.push(step("c", StepStatus::Closed));
     let rows = entries(&board, View::Steps, true, &[], None);
     let shown: Vec<(&str, &str)> = rows
         .iter()
+        .filter(|entry| entry.kind != crate::board_view::Kind::Note)
         .map(|entry| (entry.label.as_str(), entry.tail.as_str()))
         .collect();
     assert_eq!(
         shown,
         [
-            ("✓ a  title of a", "accepted"),
-            ("⠋ o  title of o", "ordered"),
-            ("● r  title of r", "to review"),
+            ("WAITING FOR REVIEW · 1", ""),
+            ("● r  title of r", "waiting for review"),
+            ("NEEDS ATTENTION · 3", ""),
             ("⚠ f  title of f", "check failed"),
             ("⚠ b  title of b", "blocked"),
             ("⚠ x  title of x", "sent back"),
-        ]
+            ("BEING WORKED ON · 1", ""),
+            ("⠋ o  title of o", "ordered"),
+            ("DONE · 1", ""),
+            ("✓ a  title of a", "accepted"),
+            ("SIDE JOBS, CLOSED · 1", ""),
+            ("– c  title of c", "closed, no code"),
+        ],
+        "grouped by what the state means, the ones that need someone first"
+    );
+    assert!(
+        rows.iter().any(|entry| entry
+            .label
+            .contains("A worker finished; the leader checks, then accepts.")),
+        "each group says what it means"
+    );
+    let quiet: Vec<String> = entries(&board, View::Steps, false, &[], None)
+        .into_iter()
+        .map(|entry| entry.label)
+        .collect();
+    assert!(
+        !quiet
+            .iter()
+            .any(|label| label.starts_with("DONE") || label.starts_with("SIDE JOBS")),
+        "c still hides the done and the closed: {quiet:?}"
     );
     assert_eq!(
-        entries(&board, View::Steps, false, &[], None).len(),
-        5,
-        "c still hides the accepted ones"
+        quiet.last().unwrap(),
+        "c: also show 1 done and 1 closed side jobs"
     );
+}
+
+#[test]
+fn a_step_past_the_floor_says_who_takes_it_next() {
+    let mut board = board();
+    let step = |id: &str, status| StepRow {
+        id: id.into(),
+        title: format!("title of {id}"),
+        status,
+        attempts: 3,
+    };
+    board.steps = vec![
+        step("f", StepStatus::Failed),
+        step("x", StepStatus::Rejected),
+        step("o", StepStatus::Ordered),
+    ];
+    board.step_next.insert("f".into(), "expert");
+    board.step_tries.insert("f".into(), (2, 5));
+    board.step_next.insert("x".into(), "ask the user");
+    board.step_next.insert("o".into(), "expert");
+    let rows = entries(&board, View::Steps, true, &[], None);
+    let tail = |label: &str| {
+        rows.iter()
+            .find(|entry| entry.label.contains(label))
+            .map(|entry| entry.tail.clone())
+            .unwrap()
+    };
+    assert_eq!(tail("title of f"), "next: the expert");
+    assert!(
+        rows.iter()
+            .any(|entry| entry.label.contains("f  2/5  title of f")),
+        "a row shows its failed and allowed tries"
+    );
+    assert_eq!(tail("title of x"), "the expert failed twice: your call");
+    assert_eq!(tail("title of o"), "ordered", "the expert is on it already");
 }
 
 #[test]
@@ -904,8 +966,16 @@ fn steps_filter_history_and_role_catalog_is_secondary() {
         status: StepStatus::Accepted,
         attempts: 1,
     }];
-    assert!(entries(&board, View::Steps, false, &[], None).is_empty());
-    assert_eq!(entries(&board, View::Steps, true, &[], None).len(), 1);
+    let quiet = entries(&board, View::Steps, false, &[], None);
+    assert!(
+        !quiet.iter().any(|entry| entry.id.starts_with("step:")),
+        "a done step waits behind c"
+    );
+    assert!(
+        entries(&board, View::Steps, true, &[], None)
+            .iter()
+            .any(|entry| entry.id == "step:done")
+    );
     let active = entries(&board, View::Agents, false, &[], None);
     assert!(!active.iter().any(|entry| entry.id == "role:tester"));
     assert!(

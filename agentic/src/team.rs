@@ -2141,6 +2141,39 @@ mod tests {
     }
 
     #[test]
+    fn an_expert_writes_in_a_worktree_on_the_seniors_model() {
+        let f = fixture().approved();
+        std::fs::create_dir_all(f.home.roles_dir()).unwrap();
+        std::fs::write(
+            f.home.roles_dir().join("expert.md"),
+            include_str!("../roles/samples/expert.md"),
+        )
+        .unwrap();
+        crate::accounts::set_group_model(
+            &f.task,
+            &f.devws,
+            "claude",
+            crate::roles::Group::Senior,
+            Some("claude-opus-5-5".into()),
+        )
+        .unwrap();
+        let agent = f.team().spawn_agent("expert", None).unwrap();
+        assert!(agent.writes && agent.is_expert(), "{agent:?}");
+        assert_eq!(agent.group(), crate::roles::Group::Senior);
+        let state = f.task.state().unwrap();
+        assert_eq!(
+            state.worker_launches[&agent.id]
+                .selected
+                .as_ref()
+                .unwrap()
+                .model
+                .as_deref(),
+            Some("claude-opus-5-5"),
+            "the seniors' model, not the floor's"
+        );
+    }
+
+    #[test]
     fn exhausted_claude_starts_codex_with_the_same_worker_scope() {
         let f = fixture().approved();
         f.devws.set_limits(

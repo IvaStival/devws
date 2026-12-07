@@ -200,6 +200,8 @@ enum Action {
     },
     /// Turn this account on or off for the task.
     ToggleAccount(String),
+    /// The user gives this step one more attempt (`+` on a step).
+    AllowAttempt(String),
     /// An account's switch for one worker group: `(group, account)`.
     ToggleGroupAccount(Group, String),
     ToggleOpenCode(String),
@@ -1017,7 +1019,7 @@ struct Interaction {
     map: ScreenMap,
 }
 
-const HELP: &str = "Board navigation\n\nTab / Shift-Tab: next / previous view\nj/k or arrows: select row; scroll details\nPgUp/PgDn: move a page\ng/G or Home/End: first / last\nOn a references line (DESIGN REFERENCES, or one in NEEDS YOU): y copies the page's address to your clipboard (over SSH too); i lists every image, Enter draws one in this terminal\nIn a dialog (details, help) the mouse selects text, as anywhere in tmux, and copies it; y copies all of it\nEnter: full details (JSON laid out, lists one item per line); a NEEDS YOU row you opened turns grey, one you answered shows ✉\nIn the details of a NEEDS YOU row, a step or the leader: Enter, m, a click in its box or a paste starts a message to the leader (Enter sends it, nothing when empty; Esc cancels)\nSpace on an account: turn it on/off for this task (ACCOUNTS) or for a group (SENIOR/FLOOR ACCOUNTS)\nEnter on an account under SENIOR/FLOOR ACCOUNTS (opencode too): choose the model the group runs on it for this task, or type one\nClick: select a row; click it again for details\nClick a view's name: show that view\nEsc or q: close details\nEsc: close details or cancel peek\no: go to selected agent\nv: peek selected agent\n1–9: go to numbered agent\np then 1–9: peek numbered agent\nL: return to leader\nl: toggle Activity\nc: toggle completed steps or inactive role catalog\nr: refresh\nz: zoom\n?: help\nq: close details, or quit board (dispatcher stops)";
+const HELP: &str = "Board navigation\n\nTab / Shift-Tab: next / previous view\nj/k or arrows: select row; scroll details\nPgUp/PgDn: move a page\ng/G or Home/End: first / last\nOn a references line (DESIGN REFERENCES, or one in NEEDS YOU): y copies the page's address to your clipboard (over SSH too); i lists every image, Enter draws one in this terminal\nIn a dialog (details, help) the mouse selects text, as anywhere in tmux, and copies it; y copies all of it\nEnter: full details (JSON laid out, lists one item per line); a NEEDS YOU row you opened turns grey, one you answered shows ✉\nIn the details of a NEEDS YOU row, a step or the leader: Enter, m, a click in its box or a paste starts a message to the leader (Enter sends it, nothing when empty; Esc cancels)\n+ on a step: allow it one more attempt (and the expert, once it failed twice, two more); the leader is told\nSpace on an account: turn it on/off for this task (ACCOUNTS) or for a group (SENIOR/FLOOR ACCOUNTS)\nEnter on an account under SENIOR/FLOOR ACCOUNTS (opencode too): choose the model the group runs on it for this task, or type one\nClick: select a row; click it again for details\nClick a view's name: show that view\nEsc or q: close details\nEsc: close details or cancel peek\no: go to selected agent\nv: peek selected agent\n1–9: go to numbered agent\np then 1–9: peek numbered agent\nL: return to leader\nl: toggle Activity\nc: toggle completed steps or inactive role catalog\nr: refresh\nz: zoom\n?: help\nq: close details, or quit board (dispatcher stops)";
 
 impl Interaction {
     /// One event from the terminal: a key, or the wheel, which moves `WHEEL`
@@ -1463,6 +1465,16 @@ impl Interaction {
                 }
                 self.nav.move_by(entries, page as isize);
             }
+            KeyCode::Char('+') if !self.help => {
+                if let Some(step) = self
+                    .nav
+                    .selected
+                    .as_deref()
+                    .and_then(|id| id.strip_prefix("step:"))
+                {
+                    return Action::AllowAttempt(step.to_string());
+                }
+            }
             KeyCode::Char('p') => self.peeking = true,
             KeyCode::Char(digit @ '1'..='9') => {
                 let peek = self.peeking;
@@ -1798,6 +1810,16 @@ fn screen_loop(
                                 None => Ok(()),
                             }
                         }),
+                    Action::AllowAttempt(step) => {
+                        crate::orders::allow_one_more(task, &step).map(|limit| {
+                            local_problem = Some(format!(
+                                "{step} may have {limit} attempts now; the leader was told."
+                            ));
+                            entries_dirty = true;
+                            loader.refresh();
+                            refreshed = Instant::now() - REFRESH;
+                        })
+                    }
                     Action::ToggleAccount(account) => toggle_account(task, &mut board, &account)
                         .map(|()| {
                             entries_dirty = true;
@@ -2528,6 +2550,26 @@ mod tests {
             ui.key(KeyCode::Char(' '), &board, &entries, 1),
             Action::ToggleGroupAccount(Group::Cto, "claude".into()),
             "the leader has its own switch"
+        );
+    }
+
+    #[test]
+    fn plus_on_a_step_gives_it_one_more_attempt_and_nothing_elsewhere() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (home, devws, task, _repo) = crate::board::tests::started(&dir);
+        let board = load(&task, &devws, &home, &mut UsageReader::new(Duration::ZERO)).unwrap();
+        let row = |id: &str| board_view::Entry::text(id.into(), id.into(), String::new(), false);
+        let entries = vec![row("step:FX-B8"), row("agent:1")];
+        let mut ui = Interaction::new(View::Steps);
+        ui.nav.reconcile(&entries);
+        assert_eq!(
+            ui.key(KeyCode::Char('+'), &board, &entries, 10),
+            Action::AllowAttempt("FX-B8".into())
+        );
+        ui.key(KeyCode::Char('j'), &board, &entries, 10);
+        assert_eq!(
+            ui.key(KeyCode::Char('+'), &board, &entries, 10),
+            Action::None
         );
     }
 

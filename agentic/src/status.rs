@@ -261,6 +261,33 @@ pub fn summary(task: &Task, devws: &dyn Devws, home: &Home) -> Result<Value> {
     }))
 }
 
+/// The summary for the leader: what is current. A long task's history
+/// (stopped agents, finished steps, settled permissions) is counted, not
+/// listed, so the status fits what the leader's tools take in; `task
+/// status`, the board and read_log keep all of it.
+pub fn for_leader(mut summary: Value) -> Value {
+    fn keep(summary: &mut Value, key: &str, counted: &str, current: impl Fn(&Value) -> bool) {
+        let all = summary[key].as_array().cloned().unwrap_or_default();
+        let (kept, left): (Vec<Value>, Vec<Value>) =
+            all.into_iter().partition(|entry| current(entry));
+        summary[key] = Value::Array(kept);
+        summary[counted] = json!(left.len());
+    }
+    keep(&mut summary, "agents", "stopped_agents", |agent| {
+        agent["live"] == true
+    });
+    keep(&mut summary, "steps", "finished_steps", |step| {
+        step["status"] != "accepted" && step["status"] != "closed"
+    });
+    keep(
+        &mut summary,
+        "permissions",
+        "settled_permissions",
+        |request| request["status"] == "pending",
+    );
+    summary
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,15 +415,45 @@ mod tests {
             .collect();
         assert_eq!(kinds, ["start", "spawn"]);
 
-        // A stopped agent still shows, as gone.
+        // A stopped agent is history: counted, not listed, so a long task's
+        // status still fits what the leader's tools take in.
         team.stop_agent("planner-1").unwrap();
-        let after = super::summary(&task, &devws, &home).unwrap();
+        let after = super::for_leader(super::summary(&task, &devws, &home).unwrap());
+        assert_eq!(after["agents"], json!([]));
+        assert_eq!(after["stopped_agents"], 1);
+        let full = super::summary(&task, &devws, &home).unwrap();
         assert_eq!(
             (
-                after["agents"][0]["live"].clone(),
-                after["agents"][0]["state"].clone()
+                full["agents"][0]["live"].clone(),
+                full["agents"][0]["state"].clone()
             ),
-            (json!(false), json!("gone"))
+            (json!(false), json!("gone")),
+            "task status keeps the stopped agent"
+        );
+        task.transaction(|tx| {
+            for (id, status) in [("s1", "accepted"), ("s2", "closed"), ("s3", "failed")] {
+                tx.state.steps.push(
+                    serde_json::from_value(
+                        json!({"id": id, "title": id, "status": status, "attempts": 1}),
+                    )
+                    .unwrap(),
+                );
+            }
+            Ok(())
+        })
+        .unwrap();
+        let after = super::for_leader(super::summary(&task, &devws, &home).unwrap());
+        assert_eq!(after["finished_steps"], 2);
+        let open: Vec<&str> = after["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|step| step["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            open,
+            ["s3"],
+            "the accepted and closed are counted, not listed"
         );
         assert!(
             after["limits"].as_object().unwrap().is_empty(),

@@ -467,6 +467,20 @@ pub fn run(task: &Task, id: &str, pane: Option<&str>) -> Result<Evidence> {
     execute(task, order, orders::check_timeout())
 }
 
+/// What `run` refuses at once, checked before its checks start in the
+/// background: an order that is not there, or not the one its agent is on.
+pub fn precheck(task: &Task, id: &str) -> Result<()> {
+    drop(operation(task, id)?);
+    let state = task.state()?;
+    let order = state
+        .orders
+        .iter()
+        .find(|order| order.id == id)
+        .context("unknown order")?;
+    orders::authoritative(&state, &order.agent, id)?;
+    Ok(())
+}
+
 /// Caller holds the order operation lock; report and explicit run share this path.
 pub fn execute(task: &Task, order: &Order, timeout: Duration) -> Result<Evidence> {
     let timing_start = crate::log::now();
