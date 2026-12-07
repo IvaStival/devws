@@ -1754,6 +1754,37 @@ fn a_needs_you_row_already_opened_or_answered_no_longer_calls() {
 }
 
 #[test]
+fn a_milestone_shows_what_it_did_not_verify() {
+    use crate::board_plan::PlanPart;
+    let mut board = board();
+    board.plan = vec![PlanPart {
+        id: "m1".into(),
+        version: "1.0.0".into(),
+        title: "Desktop app".into(),
+        description: None,
+        unverified: vec![
+            "not run on macOS".into(),
+            "mock firmware stays 1.0.0".into(),
+        ],
+        items: vec![],
+    }];
+    let rows = entries(&board, View::Plan, false, &[], None);
+    let row = rows
+        .iter()
+        .find(|row| row.id == "unverified:m1")
+        .expect("a not-verified row under the milestone");
+    assert!(
+        row.label
+            .contains("not verified: not run on macOS; mock firmware stays 1.0.0"),
+        "{}",
+        row.label
+    );
+    board.plan[0].unverified.clear();
+    let rows = entries(&board, View::Plan, false, &[], None);
+    assert!(!rows.iter().any(|row| row.id == "unverified:m1"));
+}
+
+#[test]
 fn the_plan_view_says_what_each_code_builds_and_what_serves_it_now() {
     use crate::board_plan::{Helper, PlanItem, PlanPart, PlanTests};
     let mut board = board();
@@ -1798,6 +1829,7 @@ fn the_plan_view_says_what_each_code_builds_and_what_serves_it_now() {
         version: "1.134.0".into(),
         title: "Ledger Live/History workspaces".into(),
         description: None,
+        unverified: vec![],
         items: vec![
             item(
                 "D3",
@@ -1875,6 +1907,7 @@ fn the_overview_says_what_is_being_built_now_in_plain_words() {
             version: "1.134.0".into(),
             title: "Ledger workspaces".into(),
             description: None,
+            unverified: vec![],
             items: vec![item("D6", "Ledger runbook", Some(StepStatus::Accepted))],
         },
         PlanPart {
@@ -1884,6 +1917,7 @@ fn the_overview_says_what_is_being_built_now_in_plain_words() {
             description: Some(
                 "The old observations screens go; their reads move to the new pages.".into(),
             ),
+            unverified: vec![],
             items: vec![
                 item("E0", "Already done", Some(StepStatus::Accepted)),
                 e1,
@@ -2161,6 +2195,7 @@ fn a_step_tells_what_it_does_which_files_and_the_latest_from_its_agent() {
         version: "1.2.0".into(),
         title: "Refactor foundation".into(),
         description: None,
+        unverified: vec![],
         items: vec![PlanItem {
             id: "FR-METRICS".into(),
             title: "Serve KPI tiles per system".into(),

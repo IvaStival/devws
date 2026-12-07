@@ -16,6 +16,8 @@ pub struct State {
     pub application_proposal: Option<crate::execution::Application>,
     pub application_revisions: Vec<crate::execution::Revision>,
     pub milestone_evidence: std::collections::BTreeMap<String, crate::milestones::Evidence>,
+    /// What each milestone did not verify, by milestone (`milestones::set_unverified`).
+    pub milestone_unverified: std::collections::BTreeMap<String, Vec<String>>,
     pub integrations: std::collections::BTreeMap<String, crate::integration::Journal>,
     /// Candidate check results, by merge candidate tree.
     pub candidate_evidence:

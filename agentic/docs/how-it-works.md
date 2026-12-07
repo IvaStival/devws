@@ -438,6 +438,13 @@ What the leader can see:
   with every reason;
 - `task_status`, `read_log`, `leader_inbox`.
 
+**A milestone says what it did not verify.** Before calling a milestone
+done, the leader records what its checks did not cover
+(`application_workflow` `milestone_unverified`: "not run on macOS", "the mock
+always reports version 1.0.0"). The board's PLAN view shows it under the
+milestone, and `open_prs` adds a **Not verified** section to each pull
+request, so passing checks are not read as more than they are.
+
 **Every refusal explains itself.** A message the leader or a worker can get
 names the item it is about (step, order, milestone, image), the rule it
 breaks, and what fixes it, so the leader acts on it without asking the user

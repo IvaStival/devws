@@ -462,6 +462,26 @@ pub fn call(task: &Task, action: &str, input: &Value) -> Result<Value> {
             input["milestone"].as_str().context("milestone required")?,
         )?)?),
         "milestones" => milestones(task),
+        "milestone_unverified" => {
+            let notes: Vec<String> = input["notes"]
+                .as_array()
+                .context(
+                    "notes required: a list of what the milestone did not verify, [] clears it",
+                )?
+                .iter()
+                .map(|note| {
+                    note.as_str()
+                        .map(str::to_string)
+                        .context("each note is a string")
+                })
+                .collect::<Result<_>>()?;
+            crate::milestones::set_unverified(
+                task,
+                input["milestone"].as_str().context("milestone required")?,
+                &notes,
+            )?;
+            milestones(task)
+        }
         "diagnose" => {
             crate::milestones::diagnose(task, input["item"].as_str().context("item required")?)
         }
@@ -493,7 +513,7 @@ pub fn milestones(task: &Task) -> Result<Value> {
         } else {
             "planned"
         };
-        result.push(json!({"id":id,"version":milestone.version,"title":milestone.title,"status":status,"required":milestone.required,"dependencies":milestone.dependencies}));
+        result.push(json!({"id":id,"version":milestone.version,"title":milestone.title,"status":status,"required":milestone.required,"dependencies":milestone.dependencies,"unverified":state.milestone_unverified.get(id).cloned().unwrap_or_default()}));
     }
     Ok(json!(result))
 }
@@ -900,6 +920,24 @@ mod tests {
         assert!(missing.to_string().contains("image required"), "{missing}");
         let tag = call(&task, "image_check", &json!({"image": "php:8.3"})).unwrap_err();
         assert!(tag.to_string().contains("sha256"), "{tag}");
+    }
+
+    #[test]
+    fn the_leader_records_what_a_milestone_did_not_verify() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, _repo) = crate::board::tests::started(&directory);
+        let missing = call(&task, "milestone_unverified", &json!({"milestone": "m1"})).unwrap_err();
+        assert!(missing.to_string().contains("notes required"), "{missing}");
+        let unknown = call(
+            &task,
+            "milestone_unverified",
+            &json!({"milestone": "m9", "notes": ["x"]}),
+        )
+        .unwrap_err();
+        assert!(
+            unknown.to_string().contains("unknown milestone m9"),
+            "{unknown}"
+        );
     }
 
     #[test]

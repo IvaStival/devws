@@ -448,8 +448,13 @@ fn building_about(part: &crate::board_plan::PlanPart, done: usize, total: usize)
         Some(description) => description.clone(),
         None => format!("It builds: {}.", steps.join("; ")),
     };
+    let not_verified = if part.unverified.is_empty() {
+        String::new()
+    } else {
+        format!("\n\nNot verified: {}", part.unverified.join("; "))
+    };
     let mut detail = format!(
-        "{} · {}\n\n{summary}\n\n{done} of {total} steps done:\n",
+        "{} · {}\n\n{summary}{not_verified}\n\n{done} of {total} steps done:\n",
         part.id, part.title
     );
     for item in &part.items {
@@ -507,6 +512,20 @@ fn plan_entries(board: &Board) -> Vec<Entry> {
             .expect("just pushed")
             .label
             .push_str(&format!("  {done}/{total}"));
+        if !part.unverified.is_empty() {
+            let notes = part.unverified.join("; ");
+            entries.push(Entry::text(
+                format!("unverified:{}", part.id),
+                format!("! not verified: {notes}"),
+                format!(
+                    "{} · {}: what its checks did not verify, so passing checks are not read as more than they are:\n\n- {}",
+                    part.id,
+                    part.title,
+                    part.unverified.join("\n- ")
+                ),
+                false,
+            ));
+        }
         for item in &part.items {
             entries.extend(item_rows(part, item, width));
         }

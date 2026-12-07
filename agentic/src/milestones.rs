@@ -114,6 +114,42 @@ fn validate_item(state: &State, item: &str) -> Result<()> {
     Ok(())
 }
 
+/// The leader's `milestone_unverified`: what a milestone's checks did not
+/// verify (not run on the target platform, a mock's limits), shown with it
+/// on the board and in its pull request, so passing checks are not read as
+/// more than they are. An empty list clears it.
+pub fn set_unverified(task: &Task, milestone: &str, notes: &[String]) -> Result<()> {
+    task.transaction(|tx| {
+        record_unverified(&mut tx.state, milestone, notes)?;
+        let what = match tx.state.milestone_unverified.get(milestone) {
+            Some(notes) => format!("milestone {milestone} did not verify: {}", notes.join("; ")),
+            None => format!("milestone {milestone} has no unverified notes"),
+        };
+        tx.log(crate::log::Kind::Leader, None, None, &what);
+        Ok(())
+    })
+}
+
+fn record_unverified(state: &mut State, milestone: &str, notes: &[String]) -> Result<()> {
+    ensure!(
+        state.application.milestones.contains_key(milestone),
+        "unknown milestone {milestone}: application_workflow milestones lists them"
+    );
+    let notes: Vec<String> = notes
+        .iter()
+        .map(|note| note.trim().to_string())
+        .filter(|note| !note.is_empty())
+        .collect();
+    if notes.is_empty() {
+        state.milestone_unverified.remove(milestone);
+    } else {
+        state
+            .milestone_unverified
+            .insert(milestone.to_string(), notes);
+    }
+    Ok(())
+}
+
 /// The leader's `diagnose`: the records behind one plan item's milestone
 /// verdict, read-only, so a refusal is understood without the user relaying
 /// it to whoever maintains devAgentics.
@@ -504,6 +540,40 @@ mod tests {
                 "allowed": [], "forbidden": [], "base": "base", "status": "closed", "delivered": true
             }]
         })).unwrap()
+    }
+
+    #[test]
+    fn a_milestone_records_what_it_did_not_verify() {
+        let mut state = audit();
+        state
+            .application
+            .milestones
+            .insert("m1".into(), crate::execution::Milestone::default());
+        record_unverified(
+            &mut state,
+            "m1",
+            &[
+                " not run on macOS ".into(),
+                "".into(),
+                "mock firmware stays 1.0.0".into(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            state.milestone_unverified["m1"],
+            ["not run on macOS", "mock firmware stays 1.0.0"],
+            "trimmed, blanks dropped"
+        );
+        record_unverified(&mut state, "m1", &[]).unwrap();
+        assert!(
+            !state.milestone_unverified.contains_key("m1"),
+            "an empty list clears it"
+        );
+        let unknown = record_unverified(&mut state, "m9", &["x".into()]).unwrap_err();
+        assert!(
+            unknown.to_string().contains("unknown milestone m9"),
+            "{unknown}"
+        );
     }
 
     #[test]
