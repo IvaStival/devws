@@ -210,6 +210,14 @@ Turned off for the account it leads on now, the leader moves to its other
 program once its turn is over; when that one cannot take over, the switch
 stays on and the board says why.
 
+In a reviewed task Codex leads and runs writers only once you put the team
+on Codex, because Codex cannot turn its shell off: a worker's writes stay in
+its snapshot and nothing has network, but its shell can read host files.
+Until then LEADER ACCOUNTS lists no Codex account. Its **Codex team** row
+switches it with Space, as `devagentics task codex-team <task> on|off` does,
+and the leader hears it. Codex reviewers come on with it. The leader moves to
+Codex only when a Codex account is on for the leader and the leader restarts.
+
 OpenCode is offered to the floor only. The `opencode` row under ACCOUNTS is
 OpenCode's global switch and the one under FLOOR ACCOUNTS its floor switch.
 Both switches are the home-wide settings of the devws menu's OpenCode screen

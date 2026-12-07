@@ -742,6 +742,42 @@ fn opencode_entry(key: &str, effective: bool, enabled: bool, status: &str, what:
     ])
 }
 
+/// The Codex team switch under LEADER ACCOUNTS: in a reviewed task Codex
+/// leads and writes only with it on (`devagentics task codex-team`).
+fn codex_team_entry(on: bool) -> Entry {
+    let (pill, tone) = switch_pill(on);
+    let status = if on {
+        "on · leader and writers may run on Codex"
+    } else {
+        "off · Codex may not lead or write here"
+    };
+    Entry::text(
+        "codex-team".into(),
+        String::new(),
+        format!(
+            "The Codex team is {}: {}\nCodex cannot turn its shell off. A worker's writes stay in its snapshot and nothing has network, but its shell can read host files.\nThe leader moves to Codex only when a Codex account is on for the leader and the leader restarts.\nSpace turns it {} (like `devagentics task codex-team <task> {}`).",
+            if on { "on" } else { "off" },
+            if on {
+                "Codex accounts may lead this task and run its writers; Codex reviewers are on too."
+            } else {
+                "Codex accounts may not lead this task or run its writers, so none is listed above."
+            },
+            if on { "off" } else { "on" },
+            if on { "off" } else { "on" },
+        ),
+        false,
+    )
+    .toned(vec![
+        (format!("{pill}  "), tone),
+        (
+            format!("{:<13}", "Codex team"),
+            if on { Tone::Strong } else { Tone::Muted },
+        ),
+        (status.to_string(), Tone::Muted),
+    ])
+    .with_tail("space: switch")
+}
+
 /// A group's card under ACCOUNTS (`LEADER ACCOUNTS`, `SENIOR ACCOUNTS`):
 /// each account's switch for that group; the floor's also has OpenCode's.
 /// The leader's lists the accounts that can lead this task.
@@ -805,6 +841,15 @@ fn group_account_entries(board: &Board, group: Group) -> Vec<Entry> {
             ])
             .with_tail("enter: model"),
         );
+    }
+    if group == Group::Cto
+        && board.reviewed
+        && board
+            .switches
+            .iter()
+            .any(|switch| switch.kind == crate::providers::Kind::Codex)
+    {
+        entries.push(codex_team_entry(board.codex_team));
     }
     if group == Group::Floor {
         let floor = &board.opencode.floor;
