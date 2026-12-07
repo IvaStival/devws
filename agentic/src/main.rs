@@ -62,6 +62,7 @@ mod watch;
 mod web;
 mod web_design;
 mod web_previews;
+mod web_slices;
 mod web_team;
 mod worker;
 mod worker_tools;
@@ -341,6 +342,22 @@ enum SliceAction {
         #[arg(long)]
         go: bool,
     },
+    /// Your verdict on a slice's check card: yes, change (with --note: what
+    /// to change) or no (reverts it)
+    Verdict {
+        task: String,
+        milestone: String,
+        verdict: SliceVerdictArg,
+        #[arg(long)]
+        note: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum SliceVerdictArg {
+    Yes,
+    Change,
+    No,
 }
 
 #[derive(Subcommand)]
@@ -1387,6 +1404,20 @@ fn run() -> Result<()> {
                 let (choice, note) = slices::choice_of(grill, note, go)?;
                 slices::start(&open(&task)?, &milestone, choice, note)?;
                 println!("Slice {milestone} started: the leader is told.");
+            }
+            SliceAction::Verdict {
+                task,
+                milestone,
+                verdict,
+                note,
+            } => {
+                let verdict = match verdict {
+                    SliceVerdictArg::Yes => slices::Verdict::Yes,
+                    SliceVerdictArg::Change => slices::Verdict::Change,
+                    SliceVerdictArg::No => slices::Verdict::No,
+                };
+                slices::verdict(&open(&task)?, &milestone, verdict, note)?;
+                println!("Your verdict on slice {milestone} went to the leader.");
             }
         },
         Command::Board {

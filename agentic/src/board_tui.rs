@@ -217,6 +217,12 @@ enum Action {
     },
     /// Open the answer menu of a step's waiting references.
     AnswerReferences(String),
+    /// Open a slice's start or check menu.
+    OpenSlice(String),
+    /// The user's start choice for a slice, with their note.
+    SliceStart(String, crate::slices::Choice, Option<String>),
+    /// The user's verdict on a slice's check card, with their note.
+    SliceVerdict(String, crate::slices::Verdict, Option<String>),
     /// Draw an image full screen with chafa, until a key.
     ViewImage(std::path::PathBuf, String),
     /// The user's answer to a step's references, every one of them.
@@ -390,6 +396,154 @@ fn references_row(selected: Option<&str>) -> Option<Option<String>> {
         id => id
             .strip_prefix("references:")
             .map(|step| Some(step.to_string())),
+    }
+}
+
+/// A slice's menu: how to start it (Grill me, Add a note, Go), or the
+/// verdict on its check card (Yes, Change, No), with the note typed where
+/// one is needed. No asks twice: it reverts the slice.
+#[derive(Debug, PartialEq)]
+struct SlicePicker {
+    card: crate::slices::Card,
+    /// The choice being typed for (`n` note or `c` change) and its text.
+    typing: Option<(char, String)>,
+    /// No was pressed once.
+    confirm_no: bool,
+}
+
+impl SlicePicker {
+    fn new(card: crate::slices::Card) -> Self {
+        Self {
+            card,
+            typing: None,
+            confirm_no: false,
+        }
+    }
+
+    fn checking(&self) -> bool {
+        self.card.kind == crate::slices::CardKind::Check
+    }
+
+    fn keys(&self) -> &'static str {
+        match (&self.typing, self.checking()) {
+            (Some(_), _) => "type · Enter: send · Esc: back",
+            (None, true) => "y: Yes · c: Change · n: No · Esc",
+            (None, false) => "g: Grill me · n: Add a note · o: Go · Esc",
+        }
+    }
+
+    fn key(&mut self, code: KeyCode) -> Option<Action> {
+        use crate::slices::{Choice, Verdict};
+        let id = self.card.id.clone();
+        if let Some((choice, text)) = self.typing.as_mut() {
+            match code {
+                KeyCode::Char(character) => text.push(character),
+                KeyCode::Backspace => {
+                    text.pop();
+                }
+                KeyCode::Enter if !text.trim().is_empty() => {
+                    let note = Some(text.trim().to_string());
+                    return Some(match choice {
+                        'c' => Action::SliceVerdict(id, Verdict::Change, note),
+                        _ => Action::SliceStart(id, Choice::Note, note),
+                    });
+                }
+                KeyCode::Esc => self.typing = None,
+                _ => {}
+            }
+            return None;
+        }
+        match (code, self.checking()) {
+            (KeyCode::Esc | KeyCode::Char('q'), _) => Some(Action::None),
+            (KeyCode::Char('g'), false) => Some(Action::SliceStart(id, Choice::Grill, None)),
+            (KeyCode::Char('o'), false) => Some(Action::SliceStart(id, Choice::Go, None)),
+            (KeyCode::Char('n'), false) => {
+                self.typing = Some(('n', String::new()));
+                None
+            }
+            (KeyCode::Char('y'), true) => Some(Action::SliceVerdict(id, Verdict::Yes, None)),
+            (KeyCode::Char('c'), true) => {
+                self.typing = Some(('c', String::new()));
+                None
+            }
+            (KeyCode::Char('n'), true) if self.confirm_no => {
+                Some(Action::SliceVerdict(id, Verdict::No, None))
+            }
+            (KeyCode::Char('n'), true) => {
+                self.confirm_no = true;
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn lines(&self) -> Vec<Line<'static>> {
+        let bold = Style::new().add_modifier(Modifier::BOLD);
+        let label = Style::new().fg(Color::DarkGray);
+        let key = Style::new().fg(Color::Cyan);
+        let mut lines = Vec::new();
+        let mut section = |title: &str, items: &[String]| {
+            if items.is_empty() {
+                return;
+            }
+            lines.push(Line::styled(title.to_string(), label));
+            for item in items {
+                lines.push(Line::raw(format!("  - {item}")));
+            }
+        };
+        section("Open", &self.card.open);
+        section("Do", &self.card.steps);
+        section("Expect", &self.card.expect);
+        section("The leader assumed (look at these)", &self.card.assumed);
+        section("Not verified by the checks", &self.card.unverified);
+        lines.push(Line::raw(""));
+        if self.checking() {
+            lines.push(Line::styled(
+                "Its work passed its checks. Is it right?",
+                bold,
+            ));
+            lines.push(Line::styled("  y  Yes: what builds on it may start", key));
+            lines.push(Line::styled(
+                "  c  Change: your note becomes a small follow-up slice",
+                key,
+            ));
+            lines.push(Line::styled(
+                "  n  No: it is reverted and starts again",
+                key,
+            ));
+        } else {
+            lines.push(Line::styled("How do you want to start it?", bold));
+            lines.push(Line::styled(
+                "  g  Grill me: the leader asks its questions first, in its pane",
+                key,
+            ));
+            lines.push(Line::styled("  n  Add a note: a comment is enough", key));
+            lines.push(Line::styled(
+                "  o  Go: the leader goes on its recommendations",
+                key,
+            ));
+        }
+        if self.confirm_no && self.typing.is_none() {
+            lines.push(Line::styled(
+                "Press n again to revert this slice's work; Esc keeps it.",
+                Style::new().fg(Color::Yellow),
+            ));
+        }
+        if let Some((choice, text)) = &self.typing {
+            let what = if *choice == 'c' {
+                "What to change"
+            } else {
+                "Your note"
+            };
+            lines.push(Line::from(vec![
+                Span::styled(format!("{what}  "), label),
+                Span::styled(
+                    format!("{text}█"),
+                    Style::new().fg(Color::White).bg(Color::Indexed(238)),
+                ),
+            ]));
+        }
+        lines
     }
 }
 
@@ -1011,6 +1165,8 @@ struct Interaction {
     picker: Option<ModelPicker>,
     /// The open references menu, over everything else.
     references: Option<ReferencesPicker>,
+    /// The open start or check menu of a slice.
+    slice: Option<SlicePicker>,
     /// The open menu of a set of previews.
     previews: Option<PreviewsPicker>,
     /// The open list of images to draw in the terminal.
@@ -1211,6 +1367,16 @@ impl Interaction {
                 anchor,
             ));
         }
+        if let Some(menu) = &self.slice {
+            map.dialog = Some(board_view::draw_menu(
+                &mut screen,
+                &format!("Slice {} · {}", menu.card.id, menu.card.title),
+                menu.lines(),
+                0,
+                menu.keys(),
+                anchor,
+            ));
+        }
         if let Some(menu) = &self.references {
             let (lines, focus) = menu.lines();
             map.dialog = Some(board_view::draw_menu(
@@ -1272,6 +1438,7 @@ impl Interaction {
             help: false,
             picker: None,
             references: None,
+            slice: None,
             previews: None,
             images: None,
             map: ScreenMap::default(),
@@ -1296,6 +1463,13 @@ impl Interaction {
             ) {
                 self.previews = None;
             }
+            return action;
+        }
+        if let Some(menu) = self.slice.as_mut() {
+            let Some(action) = menu.key(code) else {
+                return Action::None;
+            };
+            self.slice = None;
             return action;
         }
         if let Some(menu) = self.references.as_mut() {
@@ -1423,6 +1597,18 @@ impl Interaction {
                 let step = self.nav.selected.as_deref().unwrap()["references:".len()..].to_string();
                 self.nav.detail = false;
                 return Action::AnswerReferences(step);
+            }
+            KeyCode::Enter
+                if !self.help
+                    && self
+                        .nav
+                        .selected
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with("slice:")) =>
+            {
+                let id = self.nav.selected.as_deref().unwrap()["slice:".len()..].to_string();
+                self.nav.detail = false;
+                return Action::OpenSlice(id);
             }
             KeyCode::Enter
                 if !self.help
@@ -1835,6 +2021,36 @@ fn screen_loop(
                         loader.refresh();
                         refreshed = Instant::now() - REFRESH;
                     }),
+                    Action::OpenSlice(id) => match board.slices.iter().find(|card| card.id == id) {
+                        Some(card)
+                            if !matches!(card.kind, crate::slices::CardKind::Questions(_)) =>
+                        {
+                            ui.slice = Some(SlicePicker::new(card.clone()));
+                            Ok(())
+                        }
+                        Some(_) => Err(anyhow::anyhow!(
+                            "answer the leader's questions on slice {id} in its pane"
+                        )),
+                        None => Err(anyhow::anyhow!("slice {id} waits for nothing from you now")),
+                    },
+                    Action::SliceStart(id, choice, note) => {
+                        crate::slices::start(task, &id, choice, note).map(|()| {
+                            local_problem =
+                                Some(format!("Slice {id} started: the leader is told."));
+                            entries_dirty = true;
+                            loader.refresh();
+                            refreshed = Instant::now() - REFRESH;
+                        })
+                    }
+                    Action::SliceVerdict(id, verdict, note) => {
+                        crate::slices::verdict(task, &id, verdict, note).map(|()| {
+                            local_problem =
+                                Some(format!("Your verdict on slice {id} went to the leader."));
+                            entries_dirty = true;
+                            loader.refresh();
+                            refreshed = Instant::now() - REFRESH;
+                        })
+                    }
                     Action::AnswerReferences(step) => {
                         match board.references.iter().find(|row| row.step == step) {
                             Some(row) => {
@@ -2622,6 +2838,66 @@ mod tests {
             ui.key(KeyCode::Char(' '), &board, &entries, 10),
             Action::ToggleGroupAccount(Group::Cto, "codex".into()),
             "once it can lead, its own switch"
+        );
+    }
+
+    #[test]
+    fn the_slice_menu_starts_a_slice_or_takes_a_verdict_with_its_note() {
+        use crate::slices::{Card, CardKind, Choice, Verdict};
+        let card = |kind| Card {
+            id: "M01".into(),
+            title: "Device list".into(),
+            kind,
+            open: vec![],
+            steps: vec![],
+            expect: vec!["the mock board is listed".into()],
+            assumed: vec![],
+            unverified: vec![],
+        };
+        let mut start = SlicePicker::new(card(CardKind::Start));
+        assert_eq!(
+            start.key(KeyCode::Char('g')),
+            Some(Action::SliceStart("M01".into(), Choice::Grill, None))
+        );
+        assert_eq!(start.key(KeyCode::Char('n')), None, "a note is typed");
+        assert_eq!(start.key(KeyCode::Enter), None, "an empty note is not sent");
+        for character in "battery %".chars() {
+            start.key(KeyCode::Char(character));
+        }
+        assert_eq!(
+            start.key(KeyCode::Enter),
+            Some(Action::SliceStart(
+                "M01".into(),
+                Choice::Note,
+                Some("battery %".into())
+            ))
+        );
+
+        let mut check = SlicePicker::new(card(CardKind::Check));
+        assert_eq!(
+            check.key(KeyCode::Char('g')),
+            None,
+            "no start keys on a check"
+        );
+        assert_eq!(check.key(KeyCode::Char('n')), None, "No asks twice");
+        assert_eq!(
+            check.key(KeyCode::Char('n')),
+            Some(Action::SliceVerdict("M01".into(), Verdict::No, None))
+        );
+        let mut change = SlicePicker::new(card(CardKind::Check));
+        change.key(KeyCode::Char('c'));
+        change.key(KeyCode::Char('x'));
+        assert_eq!(
+            change.key(KeyCode::Enter),
+            Some(Action::SliceVerdict(
+                "M01".into(),
+                Verdict::Change,
+                Some("x".into())
+            ))
+        );
+        assert_eq!(
+            SlicePicker::new(card(CardKind::Check)).key(KeyCode::Char('y')),
+            Some(Action::SliceVerdict("M01".into(), Verdict::Yes, None))
         );
     }
 

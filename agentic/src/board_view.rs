@@ -1319,6 +1319,68 @@ fn references_entry(row: &crate::board::ReferencesRow, page: Option<&str>) -> En
     ])
 }
 
+/// A slice waiting for the user: to start, their answers in the leader's
+/// pane, or its check card.
+fn slice_entry(card: &crate::slices::Card) -> Entry {
+    use crate::slices::CardKind;
+    let list = |title: &str, lines: &[String]| {
+        if lines.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\n{title}\n{}\n",
+                lines
+                    .iter()
+                    .map(|line| format!("- {line}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+        }
+    };
+    let card_text = format!(
+        "{}{}{}{}{}",
+        list("Open", &card.open),
+        list("Do", &card.steps),
+        list("Expect", &card.expect),
+        list("The leader assumed (look at these)", &card.assumed),
+        list("Not verified by the checks", &card.unverified),
+    );
+    let (label, hint, detail) = match card.kind {
+        CardKind::Start => (
+            format!("slice {} is next: {}", card.id, card.title),
+            "  ▸ Enter: start it",
+            format!(
+                "Slice {} · {}\n\nHow do you want to start it?\n- Grill me: the leader asks its questions first, in its pane\n- Add a note: a comment is enough\n- Go: the leader goes on its recommendations, listed on the check card\n\nWhen it is done you will check:{card_text}\nEnter: choose · or `devagentics slice start <task> {} --grill | --note \"…\" | --go`",
+                card.id, card.title, card.id
+            ),
+        ),
+        CardKind::Questions(open) => (
+            format!(
+                "the leader is grilling you on slice {}: {open} questions",
+                card.id
+            ),
+            "  ▸ answer in the leader's pane",
+            format!(
+                "Slice {} · {}\n\nYou asked to be grilled: {open} of the leader's questions wait for your answer in its pane. The slice starts once all are answered.",
+                card.id, card.title
+            ),
+        ),
+        CardKind::Check => (
+            format!("check slice {}: {}", card.id, card.title),
+            "  ▸ Enter: Yes, Change or No",
+            format!(
+                "Slice {} · {}\n\nIts work passed its checks. Check it yourself, in five minutes:{card_text}\nYes: what builds on it may start · Change: your note becomes a small follow-up slice · No: it is reverted and starts again\nEnter: answer · or `devagentics slice verdict <task> {} yes|change|no [--note \"…\"]`",
+                card.id, card.title, card.id
+            ),
+        ),
+    };
+    Entry::text(format!("slice:{}", card.id), String::new(), detail, true).toned(vec![
+        ("◆ ".into(), Tone::Mark),
+        (label, Tone::Link),
+        (hint.into(), Tone::Muted),
+    ])
+}
+
 fn previews_entry(row: &crate::board::PreviewsRow, page: Option<&str>) -> Entry {
     let mut detail = format!(
         "{} captured {} of {} ({}). Nothing waits on you: look, and add notes where something looks wrong.\n\n{}\n\nEnter: see them here, one by one, with a note on each.\nIn the browser: {}previews/{}\n\n",
@@ -1365,6 +1427,8 @@ fn overview(board: &Board, problem: Option<&str>) -> Vec<Entry> {
             true,
         ));
     }
+    // A slice to start or check holds the team's next work.
+    needs_you.extend(board.slices.iter().map(slice_entry));
     // Images to approve come first: nothing is planned until they are answered.
     needs_you.extend(
         board

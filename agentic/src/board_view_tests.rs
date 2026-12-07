@@ -34,6 +34,7 @@ pub(crate) fn board() -> Board {
         }],
         switches: vec![],
         host_busy: None,
+        slices: vec![],
         reviewed: false,
         codex_team: false,
         opencode: Default::default(),
@@ -1376,6 +1377,57 @@ fn the_accounts_card_sits_under_the_leader_with_a_switch_for_each() {
         "{}",
         leader_detail(&board)
     );
+}
+
+#[test]
+fn slices_waiting_for_the_user_are_under_needs_you() {
+    use crate::slices::{Card, CardKind};
+    let mut board = board();
+    let card = |id: &str, kind| Card {
+        id: id.into(),
+        title: format!("Slice {id}"),
+        kind,
+        open: vec!["apps/desktop/dev.sh".into()],
+        steps: vec!["Add 127.0.0.1:8080".into()],
+        expect: vec!["The mock board is listed".into()],
+        assumed: vec!["Units → percent".into()],
+        unverified: vec![],
+    };
+    board.slices = vec![
+        card("M01", CardKind::Check),
+        card("M02", CardKind::Start),
+        card("M03", CardKind::Questions(2)),
+    ];
+    let rows = entries(&board, View::Overview, false, &[], None);
+    let row = |id: &str| {
+        rows.iter()
+            .find(|row| row.id == id)
+            .unwrap_or_else(|| panic!("no {id}"))
+    };
+    assert!(
+        row("slice:M01").label.contains("check slice M01"),
+        "{}",
+        row("slice:M01").label
+    );
+    let detail = &row("slice:M01").detail;
+    for wanted in [
+        "Open\n- apps/desktop/dev.sh",
+        "Expect\n- The mock board is listed",
+        "The leader assumed (look at these)\n- Units → percent",
+    ] {
+        assert!(detail.contains(wanted), "{wanted:?} in {detail}");
+    }
+    assert!(row("slice:M02").label.contains("slice M02 is next"));
+    assert!(
+        row("slice:M03")
+            .label
+            .contains("grilling you on slice M03: 2 questions")
+    );
+    let needs_you = rows
+        .iter()
+        .position(|row| row.id == "heading:NEEDS YOU")
+        .unwrap();
+    assert!(rows.iter().position(|row| row.id == "slice:M01").unwrap() > needs_you);
 }
 
 #[test]

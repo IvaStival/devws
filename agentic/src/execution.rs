@@ -1666,7 +1666,12 @@ pub fn user_approval_needed_in(
         .filter(|step| step.status == crate::state::StepStatus::Accepted)
         .map(|step| step.id.clone())
         .collect();
-    user_approval_needed_given(&state.application, proposal, &accepted, &BTreeSet::new())
+    user_approval_needed_given(
+        &state.application,
+        proposal,
+        &accepted,
+        &crate::slices::asked_changes(state),
+    )
 }
 
 /// Why the user must approve `proposal`, if they must. An `accepted` item

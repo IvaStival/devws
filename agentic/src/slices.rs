@@ -231,12 +231,14 @@ pub fn record_start(
 pub fn record_questions(state: &mut State, id: &str, questions: Vec<Question>) -> Result<()> {
     visible_slice(&state.application, id)?;
     let record = state.slices.entry(id.to_string()).or_default();
+    // Grill me: the questions to ask; Go: the recommendations the leader
+    // goes on, shown on the check card as assumptions.
     ensure!(
         record
             .start
             .as_ref()
-            .is_some_and(|start| start.choice == Choice::Grill),
-        "the user did not ask to be grilled on slice {id}"
+            .is_some_and(|start| start.choice != Choice::Note),
+        "slice {id} was started with a note: there are no questions to record"
     );
     ensure!(
         record.first_order_at.is_none(),
@@ -414,6 +416,205 @@ pub fn choice_of(grill: bool, note: Option<String>, go: bool) -> Result<(Choice,
     }
 }
 
+/// What the board and the devws page show the user for a slice.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Card {
+    pub id: String,
+    pub title: String,
+    pub kind: CardKind,
+    pub open: Vec<String>,
+    pub steps: Vec<String>,
+    pub expect: Vec<String>,
+    /// The leader's recommendations it went on (Go): what to look at.
+    pub assumed: Vec<String>,
+    /// What its checks did not verify (`milestones::set_unverified`).
+    pub unverified: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardKind {
+    /// It is next: the user picks Grill me, Add a note or Go.
+    Start,
+    /// The leader is grilling the user in its pane: this many wait.
+    Questions(usize),
+    /// Its work is in and checked: Yes, Change or No.
+    Check,
+}
+
+/// The slices waiting for the user now, in plan order.
+pub fn cards(state: &State) -> Vec<Card> {
+    let app = &state.application;
+    app.milestones
+        .iter()
+        .filter(|(_, milestone)| visible(milestone))
+        .filter_map(|(id, milestone)| {
+            let record = state.slices.get(id).cloned().unwrap_or_default();
+            let open_questions = record
+                .questions
+                .iter()
+                .filter(|question| question.answer.is_none())
+                .count();
+            let grilled = record
+                .start
+                .as_ref()
+                .is_some_and(|start| start.choice == Choice::Grill);
+            let kind = if record.card_at.is_some() && !answered(&record) {
+                CardKind::Check
+            } else if grilled && open_questions > 0 {
+                CardKind::Questions(open_questions)
+            } else if record.start.is_none()
+                && milestone.required.iter().all(|item| {
+                    hold(state, app, item)
+                        .is_some_and(|why| why.contains("waits for the user to start it"))
+                })
+            {
+                CardKind::Start
+            } else {
+                return None;
+            };
+            let check = &milestone.slice.as_ref()?.check;
+            let went_on_recommendations = record
+                .start
+                .as_ref()
+                .is_some_and(|start| start.choice == Choice::Go);
+            let assumed = if went_on_recommendations {
+                record
+                    .questions
+                    .iter()
+                    .map(|question| format!("{} → {}", question.question, question.recommendation))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            Some(Card {
+                id: id.clone(),
+                title: milestone.title.clone(),
+                kind,
+                open: check.open.clone(),
+                steps: check.steps.clone(),
+                expect: check.expect.clone(),
+                assumed,
+                unverified: state
+                    .milestone_unverified
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_default(),
+            })
+        })
+        .collect()
+}
+
+/// The user gave a verdict on the card shown this round.
+fn answered(record: &Record) -> bool {
+    record
+        .verdicts
+        .last()
+        .is_some_and(|last| last.round == record.round && Some(last.at) >= record.card_at)
+}
+
+/// Milestone validation passed: a visible slice's check card goes to the
+/// user, once a round. Returns whether it did.
+pub fn card_ready(state: &mut State, id: &str, now: u64) -> bool {
+    if !state.application.milestones.get(id).is_some_and(visible) {
+        return false;
+    }
+    let record = state.slices.entry(id.to_string()).or_default();
+    if record.card_at.is_some() {
+        return false;
+    }
+    record.card_at = Some(now);
+    true
+}
+
+/// The user's verdict on slice `id`'s check card, in its current round.
+pub fn record_verdict(
+    state: &mut State,
+    id: &str,
+    verdict: Verdict,
+    note: Option<String>,
+    now: u64,
+) -> Result<()> {
+    visible_slice(&state.application, id)?;
+    let note = note
+        .map(|note| note.trim().to_string())
+        .filter(|note| !note.is_empty());
+    ensure!(
+        verdict != Verdict::Change || note.is_some(),
+        "Change needs your note: what to change"
+    );
+    let record = state.slices.entry(id.to_string()).or_default();
+    let shown = record.card_at.with_context(|| {
+        format!("slice {id} is not ready for your check yet: its work and checks come first")
+    })?;
+    ensure!(
+        !answered(record),
+        "slice {id} has your verdict already this round"
+    );
+    let round = record.round;
+    record.verdicts.push(VerdictRecord {
+        verdict,
+        note,
+        at: now,
+        round,
+        waited: now.saturating_sub(shown),
+        reverted: Vec::new(),
+    });
+    Ok(())
+}
+
+/// Slices the user answered Change on whose follow-up is not planned yet:
+/// adding it is the leader's (`execution::user_approval_needed_given`).
+pub fn asked_changes(state: &State) -> BTreeSet<String> {
+    let planned = |id: &String| {
+        state.application.milestones.values().any(|milestone| {
+            milestone
+                .slice
+                .as_ref()
+                .and_then(|slice| slice.follows_change.as_ref())
+                == Some(id)
+        })
+    };
+    state
+        .slices
+        .iter()
+        .filter(|(_, record)| {
+            record
+                .verdicts
+                .last()
+                .is_some_and(|last| last.verdict == Verdict::Change)
+        })
+        .map(|(id, _)| id.clone())
+        .filter(|id| !planned(id))
+        .collect()
+}
+
+/// The user's verdict on slice `id` (board, devws page, CLI); the leader is
+/// told what follows.
+pub fn verdict(task: &Task, id: &str, verdict: Verdict, note: Option<String>) -> Result<()> {
+    if verdict == Verdict::No {
+        bail!("No reverts the slice, which is not available yet: answer Change with what is wrong");
+    }
+    task.transaction(|tx| {
+        record_verdict(&mut tx.state, id, verdict, note.clone(), crate::log::now())?;
+        let told = match verdict {
+            Verdict::Yes => format!("The user said Yes to slice {id}: what builds on it may start."),
+            _ => format!(
+                "The user said Change to slice {id}: {}. Add one small follow-up slice for it right after {id} (amend: a milestone with slice.follows_change {id} that depends on {id}); it is yours to approve, and nothing done is reset.",
+                note.as_deref().unwrap_or_default()
+            ),
+        };
+        tx.state.say(LEADER, told);
+        tx.log(
+            Kind::Review,
+            None,
+            None,
+            &format!("the user said {verdict:?} to slice {id}"),
+        );
+        Ok(())
+    })
+}
+
 /// The user turns validated slices on or off for this task. On, every
 /// milestone with work to do must be a slice (`execution::unsliced`), so an
 /// existing task opts in by planning its remaining work as slices.
@@ -563,9 +764,10 @@ mod tests {
                 .unwrap()
                 .contains("- q1? → mA·h")
         );
+        record_start(&mut state, "M03", Choice::Note, Some("x".into()), 1).unwrap();
         assert!(
             record_questions(&mut state, "M03", vec![question("q1")]).is_err(),
-            "only when the user asked to be grilled"
+            "a note has no questions"
         );
     }
 
@@ -619,6 +821,98 @@ mod tests {
         stamp_first_order(&mut state, "S01-B04", 1);
         assert!(in_flight(&state, &state.application).is_empty());
         assert!(record_start(&mut state, "M04", Choice::Go, None, 1).is_err());
+    }
+
+    #[test]
+    fn the_check_card_comes_after_the_checks_and_takes_one_verdict() {
+        let mut state = state();
+        record_start(&mut state, "M01", Choice::Go, None, 1).unwrap();
+        assert!(
+            record_verdict(&mut state, "M01", Verdict::Yes, None, 2).is_err(),
+            "no card yet"
+        );
+        assert!(card_ready(&mut state, "M01", 10));
+        assert!(!card_ready(&mut state, "M01", 11), "once a round");
+        assert_eq!(cards(&state)[0].kind, CardKind::Check);
+        assert!(
+            record_verdict(&mut state, "M01", Verdict::Change, None, 20).is_err(),
+            "Change needs a note"
+        );
+        record_verdict(&mut state, "M01", Verdict::Yes, None, 70).unwrap();
+        assert_eq!(state.slices["M01"].verdicts[0].waited, 60);
+        assert!(validated(&state, "M01"));
+        assert!(
+            record_verdict(&mut state, "M01", Verdict::Yes, None, 80).is_err(),
+            "once a round"
+        );
+        assert!(!cards(&state).iter().any(|card| card.id == "M01"));
+    }
+
+    #[test]
+    fn a_change_asks_for_a_follow_up_until_one_is_planned() {
+        let mut state = state();
+        card_ready(&mut state, "M01", 1);
+        record_verdict(
+            &mut state,
+            "M01",
+            Verdict::Change,
+            Some("show the battery".into()),
+            2,
+        )
+        .unwrap();
+        assert_eq!(asked_changes(&state), BTreeSet::from(["M01".to_string()]));
+        let follow_up = state.application.milestones.get_mut("M02").unwrap();
+        follow_up.slice.as_mut().unwrap().follows_change = Some("M01".into());
+        assert!(asked_changes(&state).is_empty(), "its follow-up is planned");
+    }
+
+    #[test]
+    fn the_board_shows_the_next_slice_to_start_and_the_questions_waiting() {
+        let mut state = state();
+        let kinds = |state: &State| {
+            cards(state)
+                .into_iter()
+                .map(|card| (card.id, card.kind))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            kinds(&state),
+            [
+                ("M01".to_string(), CardKind::Start),
+                ("M03".to_string(), CardKind::Start),
+                ("M04".to_string(), CardKind::Start)
+            ],
+            "M02 builds on M01: not offered yet"
+        );
+        let question = |id: &str, question: &str, recommendation: &str| Question {
+            id: id.into(),
+            question: question.into(),
+            recommendation: recommendation.into(),
+            answer: None,
+        };
+        record_start(&mut state, "M01", Choice::Grill, None, 1).unwrap();
+        record_questions(
+            &mut state,
+            "M01",
+            vec![question("q1", "Battery in %?", "yes")],
+        )
+        .unwrap();
+        assert_eq!(
+            kinds(&state)[0],
+            ("M01".to_string(), CardKind::Questions(1))
+        );
+        record_start(&mut state, "M03", Choice::Go, None, 1).unwrap();
+        record_questions(&mut state, "M03", vec![question("a1", "Units", "percent")]).unwrap();
+        card_ready(&mut state, "M03", 5);
+        let card = cards(&state)
+            .into_iter()
+            .find(|card| card.id == "M03")
+            .unwrap();
+        assert_eq!(
+            card.assumed,
+            ["Units → percent"],
+            "Go: the leader's recommendations"
+        );
     }
 
     #[test]

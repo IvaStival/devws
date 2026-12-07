@@ -179,6 +179,8 @@ pub struct Board {
     pub switches: Vec<AccountSwitch>,
     /// Why new agents wait for this machine (`host_load`); None with room.
     pub host_busy: Option<String>,
+    /// Slices waiting for the user: to start, answers, or their check.
+    pub slices: Vec<crate::slices::Card>,
     /// A reviewed task: Codex leads and writes only with its Codex team on.
     pub reviewed: bool,
     /// The user put this task's whole team on Codex (`task codex-team`).
@@ -927,6 +929,7 @@ impl Board {
             accounts: account_rows,
             switches,
             host_busy: crate::host_load::busy_now(&config.host),
+            slices: crate::slices::cards(&state),
             reviewed: state.workflow == crate::execution::Workflow::Reviewed,
             codex_team: state.codex_team,
             opencode,

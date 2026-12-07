@@ -420,6 +420,17 @@ pub fn validate(task: &Task, id: &str) -> Result<Evidence> {
         tx.state
             .milestone_evidence
             .insert(id.into(), evidence.clone());
+        // Checked by the machines: now the user checks it.
+        let passed = evidence
+            .phases
+            .iter()
+            .all(|phase| phase.outcome == crate::check_profiles::Outcome::Passed);
+        if passed && crate::slices::card_ready(&mut tx.state, id, crate::log::now()) {
+            tx.state.say(
+                crate::state::LEADER,
+                format!("Slice {id}'s work passed its checks: its check card is with the user (Yes, Change or No). Go on with work it does not hold."),
+            );
+        }
         Ok(())
     })?;
     Ok(evidence)
