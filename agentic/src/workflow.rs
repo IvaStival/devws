@@ -462,6 +462,7 @@ pub fn call(task: &Task, action: &str, input: &Value) -> Result<Value> {
             input["milestone"].as_str().context("milestone required")?,
         )?)?),
         "milestones" => milestones(task),
+        "delegation_report" => Ok(serde_json::to_value(crate::delegation::report_for(task)?)?),
         "milestone_unverified" => {
             let notes: Vec<String> = input["notes"]
                 .as_array()
@@ -920,6 +921,18 @@ mod tests {
         assert!(missing.to_string().contains("image required"), "{missing}");
         let tag = call(&task, "image_check", &json!({"image": "php:8.3"})).unwrap_err();
         assert!(tag.to_string().contains("sha256"), "{tag}");
+    }
+
+    #[test]
+    fn the_leader_reads_what_delegating_each_step_cost() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, _repo) = crate::board::tests::started(&directory);
+        let report = call(&task, "delegation_report", &json!({})).unwrap();
+        assert!(report["steps"].is_array(), "{report}");
+        assert!(
+            report["note"].as_str().unwrap().contains("not recorded"),
+            "{report}"
+        );
     }
 
     #[test]

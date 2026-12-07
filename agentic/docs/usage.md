@@ -340,6 +340,7 @@ waiting for you takes it as your answer.
 | `devagentics task leader <folder>` | The devws agent that leads the worktree's team now, or the leader role's with no task yet |
 | `devagentics task approve <task>` | Approve the plan (the leader does it when you say yes) |
 | `devagentics task status <task>` | Where the team stands, as JSON |
+| `devagentics task report <task> [--json]` | What delegating each step cost: attempts, orders, agents, wall time and the workers' tokens (from their turns), with how many steps were accepted on the first try; the leader reads it as `application_workflow` `delegation_report` |
 | `devagentics task pause\|resume\|cancel <task>` | Stop new deliveries and agents; start again the agents whose panels went; stop every agent |
 | `devagentics task list` | The tasks |
 | `devagentics leader switch <task> [--reason "<why>"]` | Move the leader to its other program once its turn is over |

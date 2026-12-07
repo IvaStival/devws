@@ -11,6 +11,7 @@ mod check_profiles;
 mod checks;
 mod code_access;
 mod context_limit;
+mod delegation;
 mod details_view;
 mod devws;
 mod executable;
@@ -339,6 +340,14 @@ enum TaskAction {
     Approve { task: String },
     /// Where the team stands
     Status { task: String },
+    /// What delegating each step cost: attempts, orders, agents, wall time
+    /// and the workers' tokens
+    Report {
+        task: String,
+        /// The report as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Stop new deliveries and new agents
     Pause {
         task: String,
@@ -768,6 +777,14 @@ fn run() -> Result<()> {
                 }
                 .approve()?;
                 println!("Plan approved: agents that write may start.");
+            }
+            TaskAction::Report { task, json } => {
+                let report = delegation::report_for(&open(&task)?)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    println!("{}", delegation::text(&report));
+                }
             }
             TaskAction::Status { task } => println!(
                 "{}",
