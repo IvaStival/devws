@@ -43,6 +43,7 @@ up.
 | `pane_options` | `agent_runner.sh`: options it records on its pane, cleared when the pane is reused |
 | `default_folders` | `workspace_actions.sh`: the folders offered when registering an account |
 | `limits`, `live_limits`, `default_model`, `models`, `credit` | `agents.sh`, `agent_cli.sh` (`devws agent limits`, `default-models`, `models`, `credit`) |
+| `logged_in <agent>`, `probe <agent> <MCP config>` | `register_agent.sh check`: whether the account has a login (saying why not), and one short headless turn that answers how many of `agents/probe_mcp.sh`'s tools it sees; 2 when the module cannot tell |
 | `status_line_limits`, `status_line_model`, `status_line_extra`, `settings_file` | `agent_statusline.sh` |
 | `interrupt_mark`, `interrupt_seen`, `interrupted` | `agent_cli.sh interrupt`, `agent_interrupt.sh`: for a program that runs no hook when a turn stops |
 | `follow` | `agent_follow_hook.sh`: reads its tool call, prints `<event>`, `<file>`, `<text>` |

@@ -84,8 +84,34 @@ pub fn allow_attempts(task: &Task, step: &str, limit: u32) -> Result<()> {
     )?;
     task.transaction(|tx| {
         tx.state.diagnosis_waivers.insert(step.to_string());
+        // The expert gets a fresh pair of tries.
+        let failed = crate::failures::expert_failures(&tx.state, step);
+        if failed > 0 {
+            tx.state
+                .expert_allowed
+                .insert(step.to_string(), failed + crate::failures::EXPERT_TRIES);
+        }
+        // The leader may have ended its turn waiting for this answer.
+        tx.state.say(
+            crate::state::LEADER,
+            format!(
+                "The user allowed {step} {limit} attempts in all{}: order it again when you are ready.",
+                if failed > 0 { ", and the expert two more tries" } else { "" }
+            ),
+        );
         Ok(())
     })
+}
+
+/// The user's `+` on a step (the board): one attempt more than it has now,
+/// whether it used them or not. Returns the new limit.
+pub fn allow_one_more(task: &Task, step: &str) -> Result<u32> {
+    let state = task.state()?;
+    let limit = attempt_limit(&state, step, task.config()?.max_attempts)
+        .max(crate::failures::work_failures(&state, step))
+        + 1;
+    allow_attempts(task, step, limit)?;
+    Ok(limit)
 }
 
 /// The leader gives a step `limit` attempts in all, more than it has had,
@@ -93,6 +119,15 @@ pub fn allow_attempts(task: &Task, step: &str, limit: u32) -> Result<()> {
 pub fn leader_allows_attempts(task: &Task, step: &str, limit: u32, reason: &str) -> Result<()> {
     let reason = reason.trim();
     anyhow::ensure!(!reason.is_empty(), "say why the next attempt can succeed");
+    {
+        let state = task.state()?;
+        let failed = crate::failures::expert_failures(&state, step);
+        anyhow::ensure!(
+            failed < crate::failures::expert_limit(&state, step),
+            "the expert failed {step} {failed} times: only the user allows more now. Escalate in \
+             plain words: what the step is for, what was tried, why it failed, the options"
+        );
+    }
     set_attempt_limit(
         task,
         step,
@@ -433,8 +468,13 @@ pub fn send_order(task: &Task, mut request: OrderRequest) -> Result<String> {
                 &id,
                 crate::log::now(),
             )?;
-            let used = crate::failures::work_failures(&tx.state, &request.step);
-            ensure_attempt_left(&tx.state, used, &request.step, max_attempts)?;
+            // An expert takes over a step past its attempts: its own limit
+            // applies (failures::ensure_may_take).
+            if !agent.is_expert() {
+                let used = crate::failures::work_failures(&tx.state, &request.step);
+                ensure_attempt_left(&tx.state, used, &request.step, max_attempts)?;
+            }
+            crate::failures::ensure_may_take(&tx.state, &request.step, &agent)?;
             if let Some(diagnosis) = &request.diagnosis {
                 tx.log(
                     Kind::Review,
@@ -468,20 +508,29 @@ pub fn send_order(task: &Task, mut request: OrderRequest) -> Result<String> {
         }
 
         // A senior plans and answers; any file it changes fails its report.
+        // An expert is the senior that writes.
         let mut forbidden = request.forbidden.clone();
-        if agent.group() == Group::Senior && !forbidden.iter().any(|glob| glob == "**") {
+        if agent.group() == Group::Senior
+            && !agent.is_expert()
+            && !forbidden.iter().any(|glob| glob == "**")
+        {
             forbidden.push("**".to_string());
         }
         // The interfaces travel in the order's text, so the worker reads the
         // exact spec it builds or uses, and a resent order keeps it.
         let interfaces = tx.state.application.interface_brief(&request.step);
+        let tried = if agent.is_expert() {
+            crate::failures::tried(&tx.state, &request.step)
+        } else {
+            String::new()
+        };
         let order = Order {
             read: request.read.clone(),
             targets: request.targets.clone(),
             id: id.clone(),
             step: request.step.clone(),
             agent: agent.id.clone(),
-            text: format!("{}{interfaces}", request.text),
+            text: format!("{}{interfaces}{tried}", request.text),
             allowed,
             forbidden,
             check,
@@ -2296,6 +2345,96 @@ mod tests {
         send_back(&f, "src/d.rs");
         assert!(send_order(&f.task, diagnosed("s1", Cause::MissingContext)).is_err());
         assert!(allow_attempts(&f.task, "nope", 9).is_err());
+    }
+
+    // The board's `+`: one more than the step has, and the leader hears it.
+    #[test]
+    fn one_more_attempt_raises_the_limit_and_tells_the_leader() {
+        let f = fixture(None);
+        send_order(&f.task, request("s1")).unwrap();
+        assert_eq!(
+            allow_one_more(&f.task, "s1").unwrap(),
+            4,
+            "the task allows 3"
+        );
+        assert_eq!(allow_one_more(&f.task, "s1").unwrap(), 5);
+        assert!(
+            f.task.state().unwrap().queue.iter().any(|message| {
+                message.to == crate::state::LEADER
+                    && message
+                        .text
+                        .contains("The user allowed s1 5 attempts in all")
+            }),
+            "the leader is told"
+        );
+        assert!(allow_one_more(&f.task, "nope").is_err());
+    }
+
+    // An expert takes a step over with what was tried, may change code, and
+    // once it fails twice only the user allows more.
+    #[test]
+    fn an_expert_gets_the_history_and_only_the_user_extends_it() {
+        let f = fixture(None);
+        f.task
+            .transaction(|tx| {
+                let mut expert = tx.state.agents[0].clone();
+                expert.id = "expert-1".into();
+                expert.role = "expert".into();
+                expert.pane = "%6".into();
+                expert.group = Some(Group::Senior);
+                tx.state.agents.push(expert);
+                Ok(())
+            })
+            .unwrap();
+        send_order(&f.task, request("s1")).unwrap();
+        send_back(&f, "src/a.rs");
+        let order = send_order(
+            &f.task,
+            OrderRequest {
+                agent: "expert-1".into(),
+                plan: None,
+                ..diagnosed("s1", crate::failures::Cause::ImplementationDefect)
+            },
+        )
+        .unwrap();
+        let state = f.task.state().unwrap();
+        let sent = state.orders.iter().find(|found| found.id == order).unwrap();
+        assert!(sent.text.contains("You take over s1"), "{}", sent.text);
+        assert!(sent.text.contains("by backend-1"), "{}", sent.text);
+        assert!(
+            !sent.forbidden.iter().any(|glob| glob == "**"),
+            "an expert changes code: {:?}",
+            sent.forbidden
+        );
+
+        // Reviewed: the expert failed twice.
+        f.task
+            .transaction(|tx| {
+                tx.state.workflow = crate::execution::Workflow::Reviewed;
+                for number in 0..2 {
+                    let mut failed = tx.state.orders[0].clone();
+                    failed.id = format!("o-expert-{number}");
+                    failed.agent = "expert-1".into();
+                    tx.state.orders.push(failed);
+                    crate::failures::record(
+                        &mut tx.state,
+                        "s1",
+                        Some(&format!("o-expert-{number}")),
+                        crate::failures::FailureKind::CheckFailed,
+                        "still red",
+                        number,
+                    );
+                }
+                Ok(())
+            })
+            .unwrap();
+        let error = leader_allows_attempts(&f.task, "s1", 9, "one more")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("only the user allows more"), "{error}");
+        allow_attempts(&f.task, "s1", 9).unwrap();
+        assert_eq!(f.task.state().unwrap().expert_allowed["s1"], 4);
+        leader_allows_attempts(&f.task, "s1", 10, "the user allowed the expert more").unwrap();
     }
 
     // A failure that was not the work's (the environment, devAgentics) costs

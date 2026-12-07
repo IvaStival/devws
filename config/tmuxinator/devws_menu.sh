@@ -64,6 +64,7 @@ agent|agent-accounts|☰ Accounts…||menu_group agent/accounts
 agent|agent-programs|◆ Programs…||menu_group agent/programs
 agent|agent-memory|⁘ Memory…||menu_group agent/memory|memory
 agent/accounts|register-agent|＋ Register agent||register_agent
+agent/accounts|check-agent|✓ Check agent||check_agent
 agent/accounts|agent-folder|⌂ Change agent folder||change_agent_folder
 agent/accounts|remove-agent|− Remove agent||remove_agent
 agent/memory|memory-search|⁘ Search memory||search_memory|memory

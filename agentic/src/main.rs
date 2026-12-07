@@ -1,5 +1,6 @@
 mod accounts;
 mod agent_args;
+mod background;
 mod bench;
 mod board;
 mod board_plan;
@@ -37,6 +38,7 @@ mod opencode_worker;
 mod orders;
 mod panel_view;
 mod performance;
+mod plain_words;
 mod plans;
 mod preview;
 mod previews;
@@ -430,8 +432,10 @@ enum TaskAction {
     /// folder, never in the project
     Graph { task: String, switch: Switch },
     /// You allow a step more attempts than the task's limit (orders and
-    /// reviews asking for changes): `limit` in all. The leader can do it too
-    /// (allow_attempts), with its reason in the log.
+    /// reviews asking for changes): `limit` in all, and the expert two more
+    /// tries once it failed twice; the leader is told. The leader can raise
+    /// the limit itself (allow_attempts), but not after the expert failed
+    /// twice. On the board: `+` on a step gives it one more.
     Attempts {
         task: String,
         step: String,

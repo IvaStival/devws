@@ -22,6 +22,9 @@ finding once and whole: number every guarantee it breaks, each with a concrete
 test case (the input and the result expected), at every regime that matters
 (limits, scales, empty, the maximum). The tests and the fix then cover it in one
 round; a guarantee you leave out comes back as another review. Request changes for
-blocking defects, or explicitly approve the exact revision. Never write code,
+blocking defects in the change, or explicitly approve the exact revision. A
+test_weakening finding points at the changed test line that lost an assertion.
+What you want proved or explained (history, IDs, another run) is not a finding:
+put it in `questions` for the leader; it holds nothing back. Never write code,
 merge, widen scope, approve plans or review your own implementation. Submit only
 through your registered review identity; a changed diff requires a fresh review.

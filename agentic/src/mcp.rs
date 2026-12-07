@@ -47,8 +47,7 @@ fn tools() -> Vec<Value> {
     let mut tools = vec![
         tool(
             "application_workflow",
-            &["Project application planning. Actions: status (an outline; input.section for one part in full, e.g. runner; section application or proposal with input.items [ids] for those full contracts), proposal_example (validated submission example), guide (input.topic: accounts, reviewed or legacy; a part of your role your prompt leaves out), propose (input.application: the whole next revision; input.reason required), amend (input.changes: only what changes in the next revision, by id, null removes; input.reason), answer, confirm, approve, milestones, preview_adoption, adopt, review_request, provision_roles, runner_configure (input.configuration; its lanes: {lane: {image, image_mounts}} give a lane its own image), image_build (input: name, dockerfile, context_files, repo; builds a runner image on the user's rootless Docker and returns its ID), image_check (input: image sha256 ID, image_mounts: the runner's isolation preflight on that image, changing nothing: each rule, passed or why not), recover_turn, validate_milestone, slices (each validated slice: its check card, the user's start choice, your questions and their answers, verdicts, and why it waits), slice_grill (input.milestone, input.questions [{id, question, recommendation}], at most 7: after the user chose Grill me, ask them in your pane, one decision each with your recommendation, and record them), slice_answer (input.milestone, input.question, input.answer: the user's own words), delegation_report (per step: attempts, orders, agents, wall time and the workers' own tokens; use it to see which kinds of step small agents finish on the first try and which cost retries, and order those differently), milestone_unverified (input.milestone, input.notes: what its checks did not verify, such as not run on the target platform or a mock's limits; shown with it on the board and in its pull request; [] clears it; record it before you call a milestone done), diagnose (input.item: the records behind that item's milestone verdict: its step, plan role, merge record, orders with each agent's role and whether it writes, reviews, and the verdict with every reason; read it before asking the user about a refusal), leader_inbox (your messages and a line per live agent; input.ack [ids] acknowledges the ones you handled in the same call), inbox_ack, runner_images, project_overview, preflight_retry, preview_start (input: image sha256 ID, command [args], sockets {file in /run/preview: port}, hours 1-8, env, workdir: starts the image, no network, for the user to open at http://127.0.0.1:<port>), preview_stop, preview_status. provision_roles changes managed storage outside the project and requires exact-call external authorization; so do preview_start and a runner_configure that changes docker_host. Other runner changes and image builds are yours to decide. When status proposal_approval.needs_user is true, record confirm/approve only after the user's explicit answer for that exact revision; when false (it changes only how steps are carried out, adds steps, adds work to a milestone or adds checks), approve it yourself and tell the user what changed. When true, the board shows the user proposal_approval.changes; explain them in plain words when you ask. Material proposals never inherit approval. Preview is read-only; runner enforcement may block adoption.", " ", crate::runner::IMAGE_RULES].concat(),
-            json!({"action":text("Workflow action"),"input":{"type":"object"}}),
+            &["Project application planning. Actions: status (an outline; input.section for one part in full, e.g. runner; section application or proposal with input.items [ids] for those full contracts; section reviews with input.items [review ids] for just those reviews), proposal_example (validated submission example), guide (input.topic: accounts, reviewed or legacy; a part of your role your prompt leaves out), propose (input.application: the whole next revision; input.reason required), amend (input.changes: only what changes in the next revision, by id, null removes; input.reason), answer, confirm, approve, milestones, preview_adoption, adopt, review_request (input: order, reviewer; answers at once: the merge check runs in the background and its outcome comes to your inbox; status running_in_background shows it), provision_roles, runner_configure (input.configuration; its lanes: {lane: {image, image_mounts}} give a lane its own image), image_build (input: name, dockerfile, context_files, repo; builds a runner image on the user's rootless Docker and returns its ID), image_check (input: image sha256 ID, image_mounts: the runner's isolation preflight on that image, changing nothing: each rule, passed or why not), recover_turn, validate_milestone, slices (each validated slice: its check card, the user's start choice, your questions and their answers, verdicts, and why it waits), slice_grill (input.milestone, input.questions [{id, question, recommendation}], at most 7: after the user chose Grill me, ask them in your pane, one decision each with your recommendation, and record them), slice_answer (input.milestone, input.question, input.answer: the user's own words), delegation_report (per step: attempts, orders, agents, wall time and the workers' own tokens; use it to see which kinds of step small agents finish on the first try and which cost retries, and order those differently), milestone_unverified (input.milestone, input.notes: what its checks did not verify, such as not run on the target platform or a mock's limits; shown with it on the board and in its pull request; [] clears it; record it before you call a milestone done), diagnose (input.item: the records behind that item's milestone verdict: its step, plan role, merge record, orders with each agent's role and whether it writes, reviews, and the verdict with every reason; read it before asking the user about a refusal), leader_inbox (your messages and a line per live agent; input.ack [ids] acknowledges the ones you handled in the same call), inbox_ack, runner_images, project_overview, preflight_retry, preview_start (input: image sha256 ID, command [args], sockets {file in /run/preview: port}, hours 1-8, env, workdir: starts the image, no network, for the user to open at http://127.0.0.1:<port>), preview_stop, preview_status. provision_roles changes managed storage outside the project and requires exact-call external authorization; so do preview_start and a runner_configure that changes docker_host. Other runner changes and image builds are yours to decide. When status proposal_approval.needs_user is true, record confirm/approve only after the user's explicit answer for that exact revision; when false (it changes only how steps are carried out, adds steps, adds work to a milestone or adds checks), approve it yourself and tell the user what changed. When true, the board shows the user proposal_approval.changes; explain them in plain words when you ask. Material proposals never inherit approval. Preview is read-only; runner enforcement may block adoption.", " ", crate::runner::IMAGE_RULES].concat(),            json!({"action":text("Workflow action"),"input":{"type":"object"}}),
             &["action"],
         ),
         tool(
@@ -71,7 +70,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "run_check",
-            "Run checks for an exact delivered order and return structured evidence.",
+            "Run checks for an exact delivered order. Answers at once: they run in the background, and their result (passed or failed, by profile) comes to your inbox; task_status view=order then has the evidence.",
             json!({"order": text("Order ID")}),
             &["order"],
         ),
@@ -372,19 +371,24 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "escalate",
-            "Put a decision to the user that you cannot make yourself. Logs it and marks you as needing them; then ask the question in your reply and stop. The user has not read the code, the order or the agents' messages: write plainly, in short sentences, naming things by what they do (the KPI tiles, the team page), never by a step, order, item or question id alone.",
+            "Put a decision to the user that you cannot make yourself. Logs it and marks you as needing them, and answers with the message laid out for the user: show it to them as it is in your reply, then stop. The user follows the product, not the code: they have not read the code, the orders or the agents' messages, and do not know the team's workings. Write for them: short sentences, things named by what they are in the app (the RabbitMQ page, the KPI tiles), never by an id alone; tell what happened as a story (what the team was doing, what went wrong, why). devAgentics adds the meaning of each team word you use (seat, lane, fixture, merge check…).",
             json!({
                 "question": text("The decision, in one plain sentence"),
-                "context": text("What it is about and why it matters now, in two or three plain sentences: enough to decide without reading anything else"),
-                "options": { "type": "array", "items": { "type": "string" }, "description": "The choices, each with what it would do" },
+                "context": text("What happened, as a short story for someone who has not seen the code: what the team was doing, what went wrong and why it cannot fix it alone"),
+                "what_waits": text("What stops until the user answers, in what they would see (which pages or features), and what keeps going meanwhile"),
+                "options": { "type": "array", "items": { "type": "string" }, "description": "The choices, each with what it would do for the user" },
                 "recommendation": text("The option you recommend, and why, in a sentence"),
+                "risk": text("What could go wrong with your recommendation, and how it would be undone"),
             }),
-            &["question", "context"],
+            &["question", "context", "what_waits"],
         ),
         tool(
             "switch_leader",
-            "Move yourself, the leader, to your other program (your role's or its fallback's: Claude, Codex or Antigravity). Use it when the user asks you to change model or program. devAgentics restarts your panel on the other program once this turn is over; the new leader catches up from task_status and the log. Refused when the other program's account has run out. After calling it, tell the user in one line and end your turn.",
-            json!({ "reason": text("Why, for the log and the new leader (the user asked for Claude)") }),
+            "Move yourself, the leader, to another program or account. Without account: to your other program (your role's or its fallback's: Claude, Codex or Antigravity), when the user asks you to change model or program. With account: to that devws account (another of the same program too, like claude_work), when the user asks for it; it leads from then on. devAgentics restarts your panel there once this turn is over; the new leader catches up from task_status and the log. Refused for an account that cannot lead this task, is turned off for the leader, or has run out: the answer lists the accounts that can. After calling it, tell the user in one line and end your turn.",
+            json!({
+                "account": text("A devws account to lead on (claude_work); without it, your other program"),
+                "reason": text("Why, for the log and the new leader (the user asked for Claude)"),
+            }),
             &[],
         ),
         tool(
@@ -854,7 +858,9 @@ impl Server<'_> {
                     "task_status order is only valid with view=order"
                 );
                 let snapshot = match view {
-                    None | Some(Some("full")) => status::summary(self.task, self.devws, self.home)?,
+                    None | Some(Some("full")) => {
+                        status::for_leader(status::summary(self.task, self.devws, self.home)?)
+                    }
                     Some(Some("progress")) => status::progress(self.task)?,
                     Some(Some("order")) => status::order(self.task, &string(arguments, "order")?)?,
                     _ => anyhow::bail!("task_status view must be full, progress or order"),
@@ -959,10 +965,13 @@ impl Server<'_> {
                 crate::check_profiles::configure(self.task, &string(arguments, "repo")?, config)?;
                 Ok("Check profiles configured.".into())
             }
-            "run_check" => Ok(serde_json::to_string(
-                &crate::check_profiles::run(self.task, &string(arguments, "order")?, None)?
-                    .response(),
-            )?),
+            // Its checks take minutes: they run in the background, and the
+            // result comes to the leader's inbox (background.rs).
+            "run_check" => Ok(serde_json::to_string(&crate::workflow::call(
+                self.task,
+                "run_check",
+                &json!({"order": string(arguments, "order")?}),
+            )?)?),
             "amend_order" => orders::amend(
                 self.task,
                 &string(arguments, "order")?,
@@ -1241,16 +1250,33 @@ impl Server<'_> {
             "escalate" => self.escalate(&Escalation {
                 question: string(arguments, "question")?,
                 context: string(arguments, "context")?,
+                what_waits: string(arguments, "what_waits")?,
                 options: strings(arguments, "options")?,
                 recommendation: optional_string(arguments, "recommendation"),
+                risk: optional_string(arguments, "risk"),
             }),
             "switch_leader" => {
-                let said = leader::request_switch(
-                    self.home,
-                    self.task,
-                    self.devws,
-                    optional_string(arguments, "reason").as_deref(),
-                )?;
+                let reason = optional_string(arguments, "reason");
+                let said = match optional_string(arguments, "account") {
+                    Some(account) => leader::request_lead(
+                        self.home,
+                        self.task,
+                        self.devws,
+                        account.trim(),
+                        reason.as_deref(),
+                    )
+                    .map_err(|error| {
+                        let choices = leader::choices(self.task, self.devws)
+                            .map(|lines| lines.join("\n"))
+                            .unwrap_or_default();
+                        error.context(format!(
+                            "the accounts that can lead (name, program, how it stands):\n{choices}"
+                        ))
+                    })?,
+                    None => {
+                        leader::request_switch(self.home, self.task, self.devws, reason.as_deref())?
+                    }
+                };
                 Ok(format!(
                     "{said} Tell the user in one line and end your turn."
                 ))
@@ -1311,17 +1337,23 @@ impl Server<'_> {
         {
             self.devws.mark(&pane, "waiting")?;
         }
-        Ok("The user will see you need them. Put the question to them in your reply, with the options, and stop.".to_string())
+        Ok(format!(
+            "The user will see you need them. Show them this message as it is in your reply, then stop:\n\n{question}"
+        ))
     }
 }
 
 /// What the leader asks the user, laid out the way the board shows it: the
-/// question first, then what it is about, the options, the leader's choice.
+/// question first, then what happened, what waits on the answer, the
+/// options, the leader's choice and its risk, and the meaning of the team's
+/// words it used.
 pub struct Escalation {
     pub question: String,
     pub context: String,
+    pub what_waits: String,
     pub options: Vec<String>,
     pub recommendation: Option<String>,
+    pub risk: Option<String>,
 }
 
 impl Escalation {
@@ -1336,7 +1368,14 @@ impl Escalation {
             !context.is_empty(),
             "say what it is about and why it matters, in plain words"
         );
-        let mut text = format!("{question}\n\nWhat it is about: {context}");
+        let what_waits = self.what_waits.trim();
+        ensure!(
+            !what_waits.is_empty(),
+            "say what waits for the user's answer (in pages or features they would see) and what keeps going"
+        );
+        let mut text = format!(
+            "{question}\n\nWhat happened: {context}\n\nWhat waits for your answer: {what_waits}"
+        );
         let options: Vec<&str> = self
             .options
             .iter()
@@ -1356,6 +1395,18 @@ impl Escalation {
             .filter(|choice| !choice.is_empty())
         {
             text.push_str(&format!("\n\nThe leader recommends: {choice}"));
+        }
+        if let Some(risk) = self
+            .risk
+            .as_deref()
+            .map(str::trim)
+            .filter(|risk| !risk.is_empty())
+        {
+            text.push_str(&format!("\nIf it goes wrong: {risk}"));
+        }
+        let words = crate::plain_words::block(&text);
+        if !words.is_empty() {
+            text.push_str(&format!("\n\n{words}"));
         }
         Ok(text)
     }
@@ -1436,7 +1487,7 @@ pub(crate) fn fitting(name: &str, text: String) -> Result<String> {
     let size = text.chars().count();
     ensure!(
         size <= MAX_RESULT_CHARS,
-        "{name}'s result is {} KB, more than your tools take in ({} KB). Ask for less: application_workflow action=status with input.section (application, proposal, reviews, ready_work, runner, candidate_checks, interview_frontier, performance, capacity) and, for application or proposal, input.items [ids].",
+        "{name}'s result is {} KB, more than your tools take in ({} KB). Ask for less: application_workflow action=status with input.section (application, proposal, reviews, ready_work, runner, candidate_checks, interview_frontier, performance, capacity) and, for application or proposal, input.items [ids]; for reviews, input.items [review ids].",
         size / 1000,
         MAX_RESULT_CHARS / 1000
     );
@@ -1933,6 +1984,33 @@ mod tests {
         assert_eq!(
             f.task.state().unwrap().leader_switch.as_deref(),
             Some("the user asked for Codex")
+        );
+    }
+
+    #[test]
+    fn the_leader_moves_to_another_account_of_its_program() {
+        let mut f = fixture();
+        f.devws = f.devws.with_kind("claude_work", Program::Claude);
+        let (failed, text) = f.call(
+            "switch_leader",
+            json!({ "account": "claude_work", "reason": "the user asked for claude_work" }),
+        );
+        assert!(!failed, "{text}");
+        assert!(
+            text.starts_with("The leader moves to claude_work"),
+            "{text}"
+        );
+        let state = f.task.state().unwrap();
+        assert_eq!(state.leader_pick.as_deref(), Some("claude_work"));
+        assert_eq!(
+            state.leader_switch.as_deref(),
+            Some("the user asked for claude_work")
+        );
+        let (failed, text) = f.call("switch_leader", json!({ "account": "opencode" }));
+        assert!(failed, "{text}");
+        assert!(
+            text.contains("claude_work\tclaude"),
+            "the refusal lists the accounts that can lead: {text}"
         );
     }
 
@@ -2515,10 +2593,12 @@ mod tests {
         f.devws.set_state("%1", crate::devws::PaneState::Working);
         let (failed, text) = f.call(
             "escalate",
-            json!({ "question": "Keep the old API?", "context": "Two apps still call it; removing it breaks them." , "options": ["Keep it a month", "Remove it now"], "recommendation": "Keep it a month: the apps move first." }),
+            json!({ "question": "Keep the old API?", "context": "Two apps still call it; removing it breaks them." , "what_waits": "Nothing yet: the team works on the settings page meanwhile.", "options": ["Keep it a month", "Remove it now"], "recommendation": "Keep it a month: the apps move first." }),
         );
         assert!(
-            !failed && text.contains("Put the question to them"),
+            !failed
+                && text.contains("Show them this message as it is")
+                && text.contains("What waits for your answer: Nothing yet"),
             "{text}"
         );
         assert!(f.devws.calls().contains(&"mark %1 waiting".to_string()));
@@ -2532,17 +2612,24 @@ mod tests {
         ));
         let (failed, text) = f.call("escalate", json!({ "question": "Keep it?" }));
         assert!(failed, "the context is needed: {text}");
+        let (failed, text) = f.call(
+            "escalate",
+            json!({ "question": "Keep it?", "context": "Two apps call it." }),
+        );
+        assert!(failed, "what waits is needed: {text}");
         let laid_out = Escalation {
             question: "Keep the old API?".into(),
-            context: "Two apps still call it.".into(),
+            context: "Two apps still call it, and their tests stay red without it.".into(),
+            what_waits: "The settings page.".into(),
             options: vec!["Keep it".into(), " ".into(), "Remove it".into()],
             recommendation: Some("Keep it.".into()),
+            risk: Some("None: removing it later is one item.".into()),
         }
         .text()
         .unwrap();
         assert_eq!(
             laid_out,
-            "Keep the old API?\n\nWhat it is about: Two apps still call it.\n\nOptions:\n1. Keep it\n2. Remove it\n\nThe leader recommends: Keep it."
+            "Keep the old API?\n\nWhat happened: Two apps still call it, and their tests stay red without it.\n\nWhat waits for your answer: The settings page.\n\nOptions:\n1. Keep it\n2. Remove it\n\nThe leader recommends: Keep it.\nIf it goes wrong: None: removing it later is one item.\n\nWords used here:\n- item / step: one piece of work in the plan, with a short name such as B3\n- red / green: tests failing / tests passing"
         );
     }
 

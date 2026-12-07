@@ -173,6 +173,12 @@ pub struct Board {
     pub previews: Vec<PreviewsRow>,
     /// Full context keyed by stable row identity; presentation never truncates this.
     pub details: BTreeMap<String, String>,
+    /// Steps the floor no longer gets: `expert`, or `ask the user` once the
+    /// expert failed too (failures::next_worker).
+    pub step_next: BTreeMap<String, &'static str>,
+    /// Each open step's tries: `(failed, allowed)`, the failures that count
+    /// (failures::work_failures) and its attempt limit.
+    pub step_tries: BTreeMap<String, (u32, u32)>,
     pub accounts: Vec<Account>,
     /// Every registered account, and whether this task may start agents on
     /// it (the ACCOUNTS card).
@@ -335,6 +341,10 @@ pub struct AgentRow {
     pub state: PaneState,
     /// The step it has an order for.
     pub now: Option<String>,
+    /// The account and model it was started on, which may not be its
+    /// role's: `claude_work · sonnet · high` for a role on Codex that fell
+    /// back to Claude.
+    pub program: String,
     /// The steps ordered for it that it has not been told yet.
     pub next: Vec<String>,
     /// What it used, as far as devws knows.
@@ -592,7 +602,26 @@ impl Board {
                 })
                 .count() as u32;
             let retries = steps_given.values().map(|orders| orders - 1).sum();
+            // What it was started on: the launch's pick (a fallback, a
+            // group's model), else its role's when it runs the role's program.
+            let launched = state
+                .worker_launches
+                .get(&agent.id)
+                .and_then(|launch| launch.selected.as_ref());
+            let program = match launched {
+                Some(chosen) => {
+                    let mut parts = vec![agent.agent.clone()];
+                    parts.extend(chosen.model.clone());
+                    parts.extend(chosen.effort.clone());
+                    parts.join(" · ")
+                }
+                None => match roles.get(&agent.role) {
+                    Some(role) if role.agent == agent.agent => program(role),
+                    _ => agent.agent.clone(),
+                },
+            };
             let row = AgentRow {
+                program,
                 usage: usage.by_agent.get(&agent.id).copied(),
                 accepted,
                 retries,
@@ -839,8 +868,12 @@ impl Board {
         }
         for step in &state.steps {
             let mut text = format!(
-                "{} {}\nStatus: {:?} · Attempts: {}",
-                step.id, step.title, step.status, step.attempts
+                "{} {}\nStatus: {:?} · Orders: {}\n{}",
+                step.id,
+                step.title,
+                step.status,
+                step.attempts,
+                tries_line(&state, &step.id, config.max_attempts)
             );
             for order in state.orders.iter().filter(|order| order.step == step.id) {
                 text.push_str(&format!(
@@ -915,6 +948,32 @@ impl Board {
             permissions,
             progress: Progress::of(&state),
             steps: state.steps.iter().map(step_row).collect(),
+            step_tries: state
+                .steps
+                .iter()
+                .filter(|step| !matches!(step.status, StepStatus::Accepted | StepStatus::Closed))
+                .map(|step| {
+                    (
+                        step.id.clone(),
+                        (
+                            crate::failures::work_failures(&state, &step.id),
+                            crate::orders::attempt_limit(&state, &step.id, config.max_attempts),
+                        ),
+                    )
+                })
+                .collect(),
+            step_next: state
+                .steps
+                .iter()
+                .filter(|step| !matches!(step.status, StepStatus::Accepted | StepStatus::Closed))
+                .map(|step| {
+                    (
+                        step.id.clone(),
+                        crate::failures::next_worker(&state, &step.id),
+                    )
+                })
+                .filter(|(_, next)| *next != "floor")
+                .collect(),
             plan: crate::board_plan::parts_with_reports(&state, &log),
             preview: state.preview.as_ref().map(preview_line),
             approval: approval(&state),
@@ -955,6 +1014,28 @@ fn step_row(step: &crate::state::Step) -> StepRow {
         status: step.status,
         attempts: step.attempts,
     }
+}
+
+/// A step's tries in words: what failed of what is allowed, and the
+/// factory floor's and the expert's share once an expert is involved.
+fn tries_line(state: &crate::state::State, step: &str, max_attempts: u32) -> String {
+    let failed = crate::failures::work_failures(state, step);
+    let allowed = crate::orders::attempt_limit(state, step, max_attempts);
+    let mut line = format!(
+        "Tries: {failed} failed of {allowed} allowed (stale checks, resets and the environment do not count)"
+    );
+    let expert = crate::failures::expert_failures(state, step);
+    if state.workflow == crate::execution::Workflow::Reviewed
+        && (expert > 0 || crate::failures::next_worker(state, step) != "floor")
+    {
+        line.push_str(&format!(
+            "\nFactory floor: {} failed · Expert: {expert} failed of {} allowed",
+            crate::failures::floor_failures(state, step),
+            crate::failures::expert_limit(state, step)
+        ));
+    }
+    line.push_str("\n+ on the step gives it one more try");
+    line
 }
 
 /// The leader's latest escalation while it waits on the user, but not a
@@ -1123,6 +1204,33 @@ pub(crate) mod tests {
             }]
         );
         assert_eq!(board.summary, "No plan yet. 1 working.");
+        assert_eq!(
+            running.program, board.roles[1].program,
+            "without a launch record, its role's program"
+        );
+
+        // Started on another program than its role's (a fallback, a group's
+        // model): the agent shows what it runs, the role what it is set to.
+        let role = roles.get("planner").unwrap().clone();
+        task.transaction(|tx| {
+            let mut launch = crate::worker::LaunchState::new(
+                &role,
+                Program::Claude,
+                &crate::opencode::OpencodeSettings::default(),
+            );
+            launch.selected = Some(crate::roles::Fallback {
+                agent: "claude".into(),
+                model: Some("sonnet".into()),
+                effort: Some("high".into()),
+                approvals: None,
+                sandbox: None,
+            });
+            tx.state.worker_launches.insert("planner-1".into(), launch);
+            Ok(())
+        })
+        .unwrap();
+        let board = Board::build(&task, &devws, &roles, TeamUsage::default()).unwrap();
+        assert_eq!(board.roles[1].agents[0].program, "claude · sonnet · high");
     }
 
     #[test]
@@ -1471,6 +1579,11 @@ pub(crate) mod tests {
         assert!(board.details["queue:o1"].contains("do it"));
         assert!(board.details["agent:planner-1"].contains("Delivered: false"));
         assert!(board.details["step:s1"].contains("Order o1"));
+        assert!(
+            board.details["step:s1"].contains("Tries: 0 failed of "),
+            "{}",
+            board.details["step:s1"]
+        );
     }
 
     #[test]

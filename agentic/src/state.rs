@@ -74,6 +74,12 @@ pub struct State {
     /// reminded of (`review_since`, 0 when unknown): a new wait is reminded
     /// again.
     pub reminded_reviews: std::collections::BTreeMap<String, u64>,
+    /// The leader's long work running in the background, by key
+    /// (background.rs): its tools answer while it runs.
+    pub background_runs: std::collections::BTreeMap<String, crate::background::Run>,
+    /// The expert attempts the user allowed a step in all, past the first
+    /// `failures::EXPERT_TRIES` (`task attempts`).
+    pub expert_allowed: std::collections::BTreeMap<String, u32>,
     /// Accounts the user turned off for this task (the board's ACCOUNTS):
     /// no new agent starts on them.
     pub disabled_accounts: std::collections::BTreeSet<String>,
@@ -364,6 +370,12 @@ impl Agent {
         } else {
             lane.to_string()
         })
+    }
+
+    /// A senior that changes the code: it takes over a step the factory
+    /// floor keeps failing (failures.rs).
+    pub fn is_expert(&self) -> bool {
+        self.group() == Group::Senior && self.writes
     }
 
     pub fn group(&self) -> Group {

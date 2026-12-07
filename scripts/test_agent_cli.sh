@@ -162,6 +162,29 @@ and a second line$RS") ;;
   esac
 }
 
+# A --settings of devAgentics' (the compact share) joins devws's hooks and
+# status line in one: Claude keeps only its last --settings.
+test_claude_gets_one_settings_with_devws_hooks_and_devagentics_env() {
+  local file="$TEST_ROOT/compact-args" recorded settings
+  printf '%s\0' --model opus --settings '{"env":{"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE":"50"}}' Lead > "$file"
+  rm -f "$TEST_ROOT"/started/claude.*
+  tmux new-session -d -s runner-compact -x 100 -y 30 -c "$TEST_ROOT/project" \
+    "$SCRIPTS/agent_runner.sh claude --args-file $file"
+  wait_until started_args claude >/dev/null || fail "the runner did not start claude"
+  recorded="$(started_args claude)"
+  [ "$(printf '%s' "$recorded" | tr "$RS" '\n' | grep -cx -- --settings)" = 1 ] ||
+    fail "claude did not get exactly one --settings: $recorded"
+  case "$recorded" in
+    *"${RS}--model${RS}opus${RS}Lead$RS") ;;
+    *) fail "claude did not keep the other arguments in order: $recorded" ;;
+  esac
+  settings="$(printf '%s' "$recorded" | tr "$RS" '\n' | sed -n '/^--settings$/{n;p;}')"
+  printf '%s' "$settings" |
+    jq -e '.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE == "50" and (.hooks.SessionStart[0].hooks[0].command | contains("agent_state.sh"))' >/dev/null ||
+    fail "the settings were not merged: $settings"
+  tmux kill-session -t runner-compact
+}
+
 test_the_runner_hands_an_opencode_leader_to_devagentics() {
   local file="$TEST_ROOT/leader-args" recorded
   mkdir -p "$TEST_ROOT/zen"
@@ -450,6 +473,42 @@ test_an_old_claude_reading_blocks_nothing() {
   [ "$("$SCRIPTS/agent_cli.sh" limits claude)" = "- -" ] || fail "an old Claude reading still counts"
   tmux set-option -g @devws_limits_claude "1 98"
   [ "$("$SCRIPTS/agent_cli.sh" limits claude)" = "- -" ] || fail "a reading without its time still counts"
+}
+
+# An account whose sessions draw no status line (headless workers) still
+# gets new limits in the header: asked of Anthropic in the background when
+# its reading is old, at most once a minute.
+test_the_header_asks_anthropic_for_an_old_claude_reading() {
+  local output asked
+  tmux new-session -d -s header-limits -x 100 -y 30 'sleep 600'
+  mkdir -p "$HOME/.claude"
+  printf '{"claudeAiOauth":{"accessToken":"header-token"}}' > "$TEST_ROOT/keychain/Claude Code-credentials"
+  printf '{"five_hour":{"utilization":19},"seven_day":{"utilization":33}}' > "$TEST_ROOT/usage.json"
+  tmux set-option -g @devws_limits_claude "1 2 $(($(date +%s) - 3600))"
+  tmux set-option -gu @devws_limits_asked_claude
+  rm -f "$TEST_ROOT/curl-args"
+  DEVWS_AGENTS="claude" "$SCRIPTS/header_agents.sh" < /dev/null > /dev/null
+  wait_until sh -c 'tmux show-option -gqv @devws_limits_claude | grep -q "^19 33 "' ||
+    fail "an old reading was not asked again: $(tmux show-option -gqv @devws_limits_claude)"
+  output="$(DEVWS_AGENTS="claude" "$SCRIPTS/header_agents.sh" < /dev/null | sed 's/#\[[^]]*\]//g')"
+  case "$output" in
+    *"claude"*"19%"*"33%"*) ;;
+    *) fail "the header does not show the new reading: $output" ;;
+  esac
+  # A recent reading is not asked again, nor one asked less than a minute ago.
+  rm -f "$TEST_ROOT/curl-args"
+  DEVWS_AGENTS="claude" "$SCRIPTS/header_agents.sh" < /dev/null > /dev/null
+  tmux set-option -g @devws_limits_claude "1 2 $(($(date +%s) - 3600))"
+  DEVWS_AGENTS="claude" "$SCRIPTS/header_agents.sh" < /dev/null > /dev/null
+  sleep 1
+  ! grep -qs 'oauth/usage' "$TEST_ROOT/curl-args" || fail "Anthropic was asked again within a minute"
+  asked="$(tmux show-option -gqv @devws_limits_asked_claude)"
+  [[ "$asked" =~ ^[0-9]+$ ]] || fail "the ask was not recorded: $asked"
+  rm -f "$TEST_ROOT/usage.json" "$TEST_ROOT/keychain/Claude Code-credentials"
+  tmux set-option -gu @devws_limits_claude
+  tmux set-option -gu @devws_limits_asked_claude
+  rmdir "$HOME/.claude" 2>/dev/null || true
+  tmux kill-session -t header-limits
 }
 
 test_claude_limits_are_asked_of_anthropic() {
@@ -817,6 +876,7 @@ if [ "${1:-}" = --sidebar ]; then
 fi
 
 test_the_runner_appends_the_args_file
+test_claude_gets_one_settings_with_devws_hooks_and_devagentics_env
 test_the_runner_hands_an_opencode_leader_to_devagentics
 test_the_runner_refuses_an_unreadable_args_file
 test_codex_trusts_the_task_folders_devws_made
@@ -964,6 +1024,7 @@ test_antigravity_runs_with_the_devws_plugin_and_the_leader_s_server
 test_limits_are_the_ones_the_header_shows
 test_an_old_claude_reading_blocks_nothing
 test_claude_limits_are_asked_of_anthropic
+test_the_header_asks_anthropic_for_an_old_claude_reading
 test_usage_is_what_the_panes_conversation_used
 test_the_sidebar_groups_a_tasks_workspaces
 test_sidebar_models_on_secondary_lines
