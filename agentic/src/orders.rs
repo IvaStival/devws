@@ -250,6 +250,7 @@ pub fn overlapping_orders<'s>(
             (in_lane
                 && newest
                 && !merged
+                && !state.reset_orders.contains(&order.id)
                 && order.step != step
                 && !checks::disjoint(allowed, &order.allowed))
             .then_some((order, author))
@@ -266,6 +267,10 @@ fn work_in_another_seat<'s>(
 ) -> Option<(&'s crate::state::Order, &'s crate::state::Agent)> {
     writer.lane.as_ref()?;
     let order = state.orders.iter().rev().find(|order| order.step == step)?;
+    // Its seat was reset: the work is not there any more.
+    if state.reset_orders.contains(&order.id) {
+        return None;
+    }
     let author = state.agent(&order.agent)?;
     let merged = state.steps.iter().any(|found| {
         found.id == step && matches!(found.status, StepStatus::Accepted | StepStatus::Closed)
@@ -1375,8 +1380,16 @@ pub(crate) fn ensure_contract(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) fn work_in_another_seat_of(
+        state: &crate::state::State,
+        writer: &str,
+        step: &str,
+    ) -> bool {
+        work_in_another_seat(state, state.agent(writer).unwrap(), step).is_some()
+    }
     use crate::checks::tests::{commit_file, repo};
     use crate::home::Home;
     use crate::state::Agent;

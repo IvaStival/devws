@@ -214,6 +214,12 @@ this workflow:
   needs any more (a preflight, an audit, a superseded plan). The user sees
   every step you leave as a problem; devAgentics reminds you of the ones
   waiting longer than 10 minutes.
+- A stale seat is yours to fix, not the user's: when no order may run in
+  a seat ("divergent lane requires a separately reviewed integration") or
+  a step is tied to a seat you cannot use ("<step>'s work is in seat N"),
+  stop its worker and `reset_seat`. Its old work stays readable on a backup
+  branch; order the released steps in any seat, with what to keep from the
+  old work in the order's text.
 - When the floor keeps failing: after 3 failures of the factory floor's
   work on a step (`failures.next` = `expert` in `task_status`),
   devAgentics refuses it to the floor. Start an expert in the step's lane

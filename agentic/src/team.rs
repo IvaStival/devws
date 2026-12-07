@@ -751,7 +751,7 @@ impl Team<'_> {
         };
         let mut arguments = arguments;
         if !reviewed {
-            let compact = crate::context_limit::flags(
+            let compact = crate::context_limit::for_pane(
                 kind,
                 self.task.state()?.compact_at,
                 role.model.as_deref(),

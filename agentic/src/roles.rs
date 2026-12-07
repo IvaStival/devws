@@ -624,6 +624,10 @@ mod tests {
         let reviewed = for_workflow(LEADER, crate::execution::Workflow::Reviewed);
         assert!(reviewed.contains("After 3 failures") || reviewed.contains("after 3 failures"));
         assert!(reviewed.contains("`pair` action `story`"));
+        assert!(
+            reviewed.contains("`reset_seat`"),
+            "a stale seat is the leader's"
+        );
         let legacy = for_workflow(LEADER, crate::execution::Workflow::Legacy);
         assert!(!legacy.contains("`pair` action"));
     }

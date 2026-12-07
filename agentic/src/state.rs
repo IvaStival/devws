@@ -66,6 +66,10 @@ pub struct State {
     /// Steps that used their attempts, and where devAgentics's one retry of
     /// each stands.
     pub step_retries: std::collections::BTreeMap<String, StepRetry>,
+    /// Orders whose unaccepted work a seat reset left behind
+    /// (lanes::reset_seat): their steps are no longer tied to that seat.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub reset_orders: std::collections::BTreeSet<String>,
     /// Why each step failed, oldest first (failures.rs).
     pub step_failures: std::collections::BTreeMap<String, Vec<crate::failures::Failure>>,
     /// Steps the user let past the same-cause rule once (`task attempts`).

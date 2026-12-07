@@ -316,7 +316,8 @@ pub fn write_leader_args(
         (true, _) => crate::providers::Kind::Claude,
         (false, _) => kind,
     };
-    let compact = crate::context_limit::flags(program, state.compact_at, leader.model.as_deref());
+    let compact =
+        crate::context_limit::for_pane(program, state.compact_at, leader.model.as_deref());
     agent_args::add_flags(&mut arguments, program, reviewed, compact);
     let args_file = task.dir().join("leader.args");
     agent_args::write_args_file(&args_file, &arguments)?;

@@ -259,6 +259,121 @@ fn catch_up_reviewed(worktree: &Path, branch: &str, lane: &str) -> Result<()> {
     )
 }
 
+/// The leader resets seat `number` of `lane` to the task's branch: a seat
+/// gone stale (it diverged from the task's branch and no order may run in
+/// it) is usable again, and the steps whose unaccepted work was there are
+/// free to be ordered in any seat. Nothing is lost: the seat's commits stay
+/// on a backup branch, and its uncommitted edits are committed there first.
+/// Refused while a live writer sits in the seat.
+pub fn reset_seat(task: &Task, lane_name: &str, number: u32, reason: &str) -> Result<String> {
+    let reason = reason.trim();
+    anyhow::ensure!(!reason.is_empty(), "say why the seat is reset");
+    let _control = task.control_lock()?;
+    let lane = get(task, lane_name)?;
+    let number = number.max(1);
+    {
+        let state = task.state()?;
+        if let Some(sitting) = state.agents.iter().find(|agent| {
+            agent.live
+                && agent.writes
+                && agent.lane.as_deref() == Some(lane_name)
+                && agent.seat.max(1) == number
+        }) {
+            bail!(
+                "{} sits in seat {number} of {lane_name}: stop it first (stop_agent), then reset the seat",
+                sitting.id
+            );
+        }
+    }
+    let seat = open_seat(task, &lane, number)?;
+    let branch = task.config()?.branch;
+    let stamp = crate::log::now();
+    let backup = format!("{}.before-reset-{stamp}", seat.branch);
+    git(&seat.worktree, &["add", "-A"])?;
+    let uncommitted = !git(&seat.worktree, &["diff", "--cached", "--name-only"])?
+        .trim()
+        .is_empty();
+    if uncommitted {
+        git(
+            &seat.worktree,
+            &[
+                "-c",
+                "user.name=devAgentics",
+                "-c",
+                "user.email=devagentics@localhost",
+                "commit",
+                "--no-verify",
+                "-m",
+                "devAgentics: uncommitted edits kept before the seat was reset",
+            ],
+        )?;
+    }
+    let old = git(&seat.worktree, &["rev-parse", "--short", "HEAD"])?
+        .trim()
+        .to_string();
+    git(&seat.worktree, &["branch", &backup, "HEAD"])?;
+    git(&seat.worktree, &["reset", "--hard", &branch])?;
+    git(&seat.worktree, &["clean", "-fd"])?;
+    let released = task.transaction(|tx| {
+        let in_seat: Vec<(String, String)> = tx
+            .state
+            .orders
+            .iter()
+            .filter(|order| {
+                tx.state.agent(&order.agent).is_some_and(|author| {
+                    author.writes
+                        && author.lane.as_deref() == Some(lane_name)
+                        && author.seat.max(1) == number
+                })
+            })
+            .map(|order| (order.id.clone(), order.step.clone()))
+            .collect();
+        let mut released: Vec<String> = Vec::new();
+        for (order, step) in in_seat {
+            let merged = tx.state.steps.iter().any(|found| {
+                found.id == step
+                    && matches!(
+                        found.status,
+                        crate::state::StepStatus::Accepted | crate::state::StepStatus::Closed
+                    )
+            });
+            if !merged && tx.state.reset_orders.insert(order) && !released.contains(&step) {
+                released.push(step);
+            }
+        }
+        tx.log(
+            Kind::Repo,
+            None,
+            None,
+            &format!(
+                "seat {number} of {lane_name} reset to {branch}: {reason}. Its work was {old}, kept on {backup}{}",
+                if released.is_empty() {
+                    String::new()
+                } else {
+                    format!("; steps released: {}", released.join(", "))
+                }
+            ),
+        );
+        Ok(released)
+    })?;
+    Ok(format!(
+        "Seat {number} of {lane_name} now starts from {branch}. Its old work ({old}{}) is kept on the branch {backup}: read it with git_diff at={old}. {}",
+        if uncommitted {
+            ", uncommitted edits included"
+        } else {
+            ""
+        },
+        if released.is_empty() {
+            "No step was tied to it.".to_string()
+        } else {
+            format!(
+                "These steps are no longer tied to it and may be ordered in any seat; give the worker what to keep from the old work: {}.",
+                released.join(", ")
+            )
+        }
+    ))
+}
+
 /// An accepted step: the lane's work goes into the task's branch.
 pub fn merge_into_task(task: &Task, lane: &Lane, step: &str) -> Result<()> {
     crate::workflow::block_unverified_runner(task)?;
@@ -776,6 +891,77 @@ mod tests {
             "an open seat is kept as it is"
         );
         assert!(second.worktree.join("frontend/history.ts").exists());
+    }
+
+    // A stale seat: diverged from the task's branch, so no order may run
+    // in it. The leader resets it; its old work stays on a backup branch,
+    // and the step that was tied to it is free for another seat.
+    #[test]
+    fn the_leader_resets_a_stale_seat_and_frees_its_steps() {
+        let dir = TempDir::new().unwrap();
+        let (_home, _devws, task, repo) = started(&dir);
+        let branch = task.config().unwrap().branch;
+        let front = add(&task, "front", &["frontend/**".into()], None).unwrap();
+        let second = open_seat(&task, &front, 2).unwrap();
+        commit_file(&second.worktree, "frontend/menu.ts", "old\n", "stale work");
+        std::fs::write(second.worktree.join("frontend/draft.ts"), "draft\n").unwrap();
+        commit_file(repo.path(), "frontend/menu.ts", "new\n", "accepted work");
+        assert!(catch_up_reviewed(&second.worktree, &branch, "front").is_err());
+        task.transaction(|tx| {
+            let mut author: Agent = serde_json::from_value(serde_json::json!({
+                "id": "hammer-2", "role": "hammer", "agent": "claude", "repo": "r",
+                "session": "s", "pane": "%2", "writes": true, "live": true,
+                "ready": true, "lane": "front", "seat": 2
+            }))
+            .unwrap();
+            tx.state.agents.push(author.clone());
+            let order: crate::state::Order = serde_json::from_value(serde_json::json!({
+                "id": "o7", "step": "P2-AT", "agent": "hammer-2", "text": "t",
+                "allowed": [], "forbidden": [], "base": "b", "status": "closed"
+            }))
+            .unwrap();
+            tx.state.orders.push(order);
+            author.id = "hammer-3".into();
+            author.seat = 1;
+            tx.state.agents.push(author);
+            Ok(())
+        })
+        .unwrap();
+        let tied = |task: &Task| {
+            let state = task.state().unwrap();
+            crate::orders::tests::work_in_another_seat_of(&state, "hammer-3", "P2-AT")
+        };
+        assert!(tied(&task), "P2-AT's work is in seat 2");
+
+        let error = reset_seat(&task, "front", 2, "stale")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("hammer-2 sits in seat 2"), "{error}");
+        task.transaction(|tx| {
+            tx.state.agents[0].live = false;
+            Ok(())
+        })
+        .unwrap();
+        let said = reset_seat(&task, "front", 2, "diverged from the task's branch").unwrap();
+        assert!(said.contains("P2-AT"), "{said}");
+        assert_eq!(
+            std::fs::read_to_string(second.worktree.join("frontend/menu.ts")).unwrap(),
+            "new\n"
+        );
+        assert!(!second.worktree.join("frontend/draft.ts").exists());
+        catch_up_reviewed(&second.worktree, &branch, "front").unwrap();
+        assert!(!tied(&task), "the step is free");
+        let backups = git(&second.worktree, &["branch", "--list", "*before-reset*"]).unwrap();
+        let backup = backups.trim().trim_start_matches(['*', '+', ' ']);
+        assert_eq!(
+            git(
+                &second.worktree,
+                &["show", &format!("{backup}:frontend/draft.ts")]
+            )
+            .unwrap(),
+            "draft\n",
+            "the uncommitted edit is kept on the backup"
+        );
     }
 
     #[test]

@@ -88,6 +88,16 @@ fn tools() -> Vec<Value> {
             &["action"],
         ),
         tool(
+            "reset_seat",
+            "Reset a stale work seat to the task's branch, when no order may run there (\"divergent lane requires a separately reviewed integration\") or a step is tied to a seat you cannot use (\"<step>'s work is in seat N\"). Its old work is kept on a backup branch (uncommitted edits too) and stays readable with git_diff at=<the commit it gives>; the steps whose unaccepted work was there are released, to be ordered in any seat with what to keep from the old work in the order's text. Stop the seat's worker first. Your decision: do not ask the user for it.",
+            json!({
+                "lane": text("The lane"),
+                "seat": { "type": "integer", "description": "The seat's number (1 is the lane's own)" },
+                "reason": text("Why it is reset"),
+            }),
+            &["lane", "seat", "reason"],
+        ),
+        tool(
             "amend_order",
             "Amend an open order allowlist, preserving its identity and base.",
             json!({"order": text("Order ID"), "allowed": globs("Additional allowed paths or globs"), "reason": text("Authorization reason")}),
@@ -985,6 +995,15 @@ impl Server<'_> {
                 &string(arguments, "action")?,
                 arguments,
             )?)?),
+            "reset_seat" => crate::lanes::reset_seat(
+                self.task,
+                &string(arguments, "lane")?,
+                arguments["seat"]
+                    .as_u64()
+                    .and_then(|seat| u32::try_from(seat).ok())
+                    .context("seat must be a whole number")?,
+                &string(arguments, "reason")?,
+            ),
             "run_check" => Ok(serde_json::to_string(&crate::workflow::call(
                 self.task,
                 "run_check",
@@ -1939,6 +1958,7 @@ mod tests {
                 "configure_checks",
                 "run_check",
                 "pair",
+                "reset_seat",
                 "amend_order",
                 "task_status",
                 "approve_plan",
