@@ -63,7 +63,7 @@ test_a_conversations_usage() {
 test_every_response_for_the_history() {
   local rows
   rows="$(DEVWS_TOKENS_NOW="$NOW" "$SCRIPTS/usage_history.sh" rows)"
-  printf '%s\n' "$rows" | grep -qxF "opencode	$WORK/app	msg_1	$TODAY	1000	200	300	0.25	0" ||
+  printf '%s\n' "$rows" | grep -qxF "opencode	$WORK/app	msg_1	$TODAY	1000	200	300	0.25	0	deepseek-v4.1-flash" ||
     fail "msg_1 missing from the history rows:
 $rows"
   [ "$(printf '%s\n' "$rows" | grep -c .)" -eq 3 ] || fail "expected 3 responses:

@@ -7,6 +7,11 @@
 #   usage_history.sh show   the table
 #   usage_history.sh page   the table in less (the menu's popup), saying
 #                           first that the logs are being read
+#   usage_history.sh team <task>
+#                           one agent team's use, for its board: tab-separated
+#                           "<section> <name> <period> <tokens> <US$>
+#                           <unpriced>", section total, agent (leader, or a
+#                           worker by id) or model; period today, 7d, 30d, all
 #   usage_history.sh rows   every response: "<account> <folder> <id> <day>
 #                           <input> <output> <cache> <US$> <unpriced>",
 #                           tab-separated, a message repeated in other logs
@@ -66,6 +71,9 @@ read_log() {
 rows() {
   local agent kind home root name seen="" print log entry stored
   mkdir -p "$cache_dir" && chmod 700 "$cache_dir"
+  # Each line keeps its cost: a change of prices reads the logs again.
+  local prices_stamp
+  prices_stamp="$(cksum < "$scripts_dir/agent_prices.tsv" | cut -d ' ' -f 1)"
   # The list on fd 3: the loop's commands read their own stdin.
   while IFS= read -r agent <&3; do
     kind="$(agent_kind "$agent")" || continue
@@ -93,14 +101,16 @@ rows() {
       entry="$cache_dir/${log//\//%}"
       stored=""
       [ -f "$entry" ] && IFS= read -r stored < "$entry"
-      [ "$stored" = "$print" ] || read_log "$log" "$print" "$entry"
+      # v2: lines name their model; an entry from before is read again, as
+      # one priced before agent_prices.tsv last changed.
+      [ "$stored" = "v2-$prices_stamp:$print" ] || read_log "$log" "v2-$prices_stamp:$print" "$entry"
       [ -f "$entry" ] && entries+=("$entry")
     done < <(fingerprints "$root" "$name")
     [ "${#entries[@]}" -gt 0 ] || continue
     awk -v account="$agent" -v OFS="$tab" '
       FNR == 1 { next }
       FNR == 2 { folder = $0; next }
-      { print account, folder, $1, $2, $3, $4, $5, $6, $7 }' "${entries[@]}"
+      { print account, folder, $1, $2, $3, $4, $5, $6, $7, ($8 == "" ? "-" : $8) }' "${entries[@]}"
   done 3< <(agent_names)
 }
 
@@ -156,6 +166,7 @@ show() {
         if ((p == 1 && day != today) || (p == 2 && day < week) || (p == 3 && day < month)) continue
         add("account", $1, p, tokens, $8, $9)
         add("total", "all agents", p, tokens, $8, $9)
+        add("model", ($10 == "" ? "-" : $10), p, tokens, $8, $9)
         if (team != "") add("team", team, p, tokens, $8, $9)
         if (index(folder, tasks) != 1) add("workspace", workspace_name(folder), p, tokens, $8, $9)
       }
@@ -207,6 +218,7 @@ show() {
       section("WORKSPACES", "workspace")
       section("AGENT TEAMS", "team")
       section("ACCOUNTS", "account")
+      section("BY MODEL", "model")
       section("TOTAL", "total")
     }'
 }
@@ -227,12 +239,76 @@ page() {
   return "$status"
 }
 
+# <task>: the team's use, by period: in all, per agent (its leader in the
+# repo worktrees, its workers in their folders under the task) and per model.
+team() {
+  local task="$1" today week month
+  today="$(days_ago 0)"
+  week="$(days_ago 6)"
+  month="$(days_ago 29)"
+  rows | DEVWS_TEAM_FOLDERS="$(team_folders)" awk -F "$tab" -v OFS="$tab" -v task="$task" \
+    -v today="$today" -v week="$week" -v month="$month" -v tasks="$tasks_dir/" '
+    BEGIN {
+      count = split(ENVIRON["DEVWS_TEAM_FOLDERS"], lines, "\n")
+      for (line = 1; line <= count; line++) {
+        split(lines[line], fields, "\t")
+        if (fields[1] == task && fields[2] != "") leader[fields[2]] = 1
+      }
+      period[1] = "today"; period[2] = "7d"; period[3] = "30d"; period[4] = "all"
+    }
+    $3 != "-" { if (($3) in seen) next; seen[$3] = 1 }
+    {
+      folder = $2; agent = ""
+      mine = tasks task "/"
+      if (index(folder, mine) == 1) {
+        rest = substr(folder, length(mine) + 1)
+        if (rest ~ /^workers\//) {
+          rest = substr(rest, 9)
+          agent = substr(rest, 1, index(rest "/", "/") - 1)
+        } else if (rest ~ /^lanes\//) {
+          rest = substr(rest, 7)
+          agent = "lane " substr(rest, 1, index(rest "/", "/") - 1)
+        } else {
+          agent = "leader"
+        }
+      } else if (folder in leader) {
+        agent = "leader"
+      }
+      if (agent == "") next
+      model = ($10 == "" ? "-" : $10)
+      for (p = 1; p <= 4; p++) {
+        if ((p == 1 && $4 != today) || (p == 2 && $4 < week) || (p == 3 && $4 < month)) continue
+        add("total", "team", p)
+        add("agent", agent, p)
+        add("model", model, p)
+      }
+    }
+    function add(section, name, p,    key) {
+      key = section SUBSEP name
+      names[key] = 1
+      used[key, p] += $5 + $6 + $7
+      spent[key, p] += $8
+      if ($9) partial[key, p] = 1
+    }
+    END {
+      for (key in names) {
+        split(key, parts, SUBSEP)
+        for (p = 1; p <= 4; p++)
+          print parts[1], parts[2], period[p], used[key, p] + 0, sprintf("%.2f", spent[key, p]), (partial[key, p] ? 1 : 0)
+      }
+    }' | sort
+}
+
 case "${1:-show}" in
   show) show ;;
   page) page ;;
   rows) rows ;;
+  team)
+    [ -n "${2:-}" ] || { printf 'usage: usage_history.sh team <task>\n' >&2; exit 2; }
+    team "$2"
+    ;;
   *)
-    printf 'usage: usage_history.sh [show|page|rows]\n' >&2
+    printf 'usage: usage_history.sh [show|page|rows|team <task>]\n' >&2
     exit 2
     ;;
 esac

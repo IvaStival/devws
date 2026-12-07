@@ -163,7 +163,8 @@ codex_messages() {
       def day: epoch | strflocaltime("%Y-%m-%d");
       def priced($model; $input; $written; $cached; $output):
         price($model) as $rates
-        | {input: $input, output: $output, cache: ($written + $cached),
+        | {model: (if ($model // "") == "" then "-" else $model end),
+           input: $input, output: $output, cache: ($written + $cached),
            unpriced: (if $rates == null then 1 else 0 end),
            cost: (if $rates == null then 0
              else (($input * $rates[0] + $written * $rates[1] + $cached * $rates[3] + $output * $rates[4]) / 1000000) end)};
@@ -186,7 +187,7 @@ codex_messages() {
              | priced($last_model; $total.input_tokens - $cached; 0; $cached; $total.output_tokens)
              + {id: "-", day: (.timestamp | day)}]
         end
-      | .[] | "\(.id) \(.day) \(.input) \(.output) \(.cache) \(.cost | . * 1000000 | round / 1000000) \(.unpriced)"' 2>/dev/null
+      | .[] | "\(.id) \(.day) \(.input) \(.output) \(.cache) \(.cost | . * 1000000 | round / 1000000) \(.unpriced) \(.model)"' 2>/dev/null
   return 0
 }
 

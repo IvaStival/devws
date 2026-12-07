@@ -40,6 +40,7 @@ responses="SELECT id, time_created,
     coalesce(json_extract(data, '\$.tokens.output'), 0) + coalesce(json_extract(data, '\$.tokens.reasoning'), 0) AS output,
     coalesce(json_extract(data, '\$.tokens.cache.read'), 0) + coalesce(json_extract(data, '\$.tokens.cache.write'), 0) AS cache,
     coalesce(json_extract(data, '\$.cost'), 0) AS cost,
+    coalesce(json_extract(data, '\$.modelID'), '-') AS model,
     session_id
   FROM message WHERE json_extract(data, '\$.role') = 'assistant'"
 
@@ -55,7 +56,7 @@ usage() {
 
 rows() {
   query "$1" "SELECT coalesce(folder, '-'), id, date(time_created / 1000, 'unixepoch', 'localtime'),
-      input, output, cache, round(cost, 6), 0
+      input, output, cache, round(cost, 6), 0, model
     FROM ($responses) ORDER BY time_created" | awk -F '\t' -v OFS='\t' '{ $7 += 0; print }'
 }
 

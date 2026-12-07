@@ -37,6 +37,7 @@ pub(crate) fn board() -> Board {
         switches: vec![],
         host_busy: None,
         slices: vec![],
+        team_history: None,
         reviewed: false,
         codex_team: false,
         opencode: Default::default(),
@@ -1449,6 +1450,59 @@ fn the_accounts_card_sits_under_the_leader_with_a_switch_for_each() {
         leader_detail(&board).contains("codex on · claude off · claude_work off"),
         "{}",
         leader_detail(&board)
+    );
+}
+
+#[test]
+fn the_usage_view_shows_the_whole_teams_use_first() {
+    let mut board = board();
+    let rows = |board: &Board| entries(board, View::Usage, false, &[], None);
+    assert!(
+        !rows(&board)
+            .iter()
+            .any(|row| row.id.starts_with("history:")),
+        "nothing until devws answers"
+    );
+    board.team_history = Some(crate::board_usage::TeamHistory::parse(
+        "total\tteam\ttoday\t1500000\t3.20\t0\ntotal\tteam\tall\t746000000\t812.40\t1\n\
+         agent\tleader\tall\t467000000\t500.00\t0\nagent\texecutor-32\tall\t42000000\t40.00\t0\n\
+         model\tgpt-6.1-sol\tall\t32000000\t0.00\t1\n",
+    ));
+    let rows = rows(&board);
+    let first = rows
+        .iter()
+        .position(|row| row.id == "heading:TEAM USAGE")
+        .expect("a TEAM USAGE card");
+    let accounts = rows
+        .iter()
+        .position(|row| row.id.starts_with("account:"))
+        .unwrap();
+    assert!(first < accounts, "the team's use comes first");
+    let label = |id: &str| {
+        rows.iter()
+            .find(|row| row.id == id)
+            .unwrap_or_else(|| panic!("no {id}"))
+            .label
+            .clone()
+    };
+    let total = label("history:total:team");
+    assert!(
+        total.contains("$3.20 1.5M") && total.contains("$812+ 746.0M"),
+        "{total}"
+    );
+    let agents: Vec<_> = rows
+        .iter()
+        .filter(|row| row.id.starts_with("history:agent:"))
+        .map(|row| row.id.as_str())
+        .collect();
+    assert_eq!(
+        agents,
+        ["history:agent:leader", "history:agent:executor-32"],
+        "most used first"
+    );
+    assert!(
+        label("history:model:gpt-6.1-sol").contains("$0.00+"),
+        "an unpriced model is marked"
     );
 }
 
