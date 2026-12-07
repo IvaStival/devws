@@ -18,6 +18,8 @@ pub struct State {
     pub milestone_evidence: std::collections::BTreeMap<String, crate::milestones::Evidence>,
     /// What each milestone did not verify, by milestone (`milestones::set_unverified`).
     pub milestone_unverified: std::collections::BTreeMap<String, Vec<String>>,
+    /// The plan is worked in slices the user validates (`slices.rs`).
+    pub validated_slices: bool,
     pub integrations: std::collections::BTreeMap<String, crate::integration::Journal>,
     /// Candidate check results, by merge candidate tree.
     pub candidate_evidence:

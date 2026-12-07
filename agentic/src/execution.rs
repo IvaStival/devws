@@ -514,7 +514,42 @@ pub struct Milestone {
     pub dependencies: Vec<String>,
     /// A release is never inferred from numbering, acceptance or a draft PR.
     pub release_record: Option<String>,
+    /// A validated slice: the user checks it before what builds on it starts
+    /// (`slices.rs`). None: a milestone as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub slice: Option<Slice>,
 }
+
+/// A slice of the plan the user validates: small, and ending in a check they
+/// can do in five minutes (wrong small, wrong cheap).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Slice {
+    /// Nothing the user would see (refactors, test setup, images): checks
+    /// and reviewers validate it, the user is not asked.
+    pub internal: bool,
+    pub check: CheckCard,
+    /// The slice whose Change note this one answers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follows_change: Option<String>,
+}
+
+/// How the user checks a slice, in five minutes at most.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CheckCard {
+    /// What to open: a preview link, `apps/desktop/dev.sh`, screenshots.
+    pub open: Vec<String>,
+    /// What to do, at most 5 steps.
+    pub steps: Vec<String>,
+    /// What the user should see.
+    pub expect: Vec<String>,
+}
+
+/// Visible slices hold at most this many items.
+pub const SLICE_ITEMS: usize = 3;
+/// A check card has at most this many steps.
+pub const CHECK_STEPS: usize = 5;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Revision {
     pub previous: Application,
@@ -658,6 +693,85 @@ impl Application {
             }
         }
         errors.finish("Existing protected tests")
+    }
+
+    /// The milestones `id` depends on, directly or through others.
+    fn milestone_ancestors(&self, id: &str) -> BTreeSet<String> {
+        let mut found = BTreeSet::new();
+        let mut next: Vec<&String> = self
+            .milestones
+            .get(id)
+            .map(|milestone| milestone.dependencies.iter().collect())
+            .unwrap_or_default();
+        while let Some(dependency) = next.pop() {
+            if found.insert(dependency.clone())
+                && let Some(milestone) = self.milestones.get(dependency)
+            {
+                next.extend(milestone.dependencies.iter());
+            }
+        }
+        found
+    }
+
+    /// Slices are small, say how the user checks them, hold each item once,
+    /// and depend on the slices their items build on: otherwise work built on
+    /// an unchecked slice could start before the user saw it.
+    fn validate_slices(&self, errors: &mut ValidationErrors) {
+        let mut slice_of: BTreeMap<&str, &str> = BTreeMap::new();
+        for (id, milestone) in &self.milestones {
+            let Some(slice) = &milestone.slice else {
+                continue;
+            };
+            for item in &milestone.required {
+                if let Some(other) = slice_of.insert(item, id) {
+                    errors.require(false, || format!("{item} is in two slices ({other}, {id})"));
+                }
+            }
+            if let Some(change) = &slice.follows_change {
+                let is_slice = self
+                    .milestones
+                    .get(change)
+                    .is_some_and(|followed| followed.slice.is_some());
+                errors.require(is_slice, || {
+                    format!("{id} follows the change of {change}, which is not a slice")
+                });
+                errors.require(!is_slice || milestone.dependencies.contains(change), || {
+                    format!("{id} follows {change}'s change, so it depends on {change}")
+                });
+            }
+            if slice.internal {
+                continue;
+            }
+            errors.require(milestone.required.len() <= SLICE_ITEMS, || {
+                format!("{id}: a slice has at most {SLICE_ITEMS} items; split it")
+            });
+            let card = &slice.check;
+            errors.require(!card.expect.is_empty(), || {
+                format!("{id}: say what the user should see (check.expect)")
+            });
+            errors.require(card.steps.len() <= CHECK_STEPS, || {
+                format!("{id}: a check has at most {CHECK_STEPS} steps, five minutes for the user")
+            });
+            for line in card.open.iter().chain(&card.steps).chain(&card.expect) {
+                errors.check(text(line, "check line").with_context(|| format!("slice {id}")));
+            }
+        }
+        for (item, slice) in &slice_of {
+            let ancestors = self.milestone_ancestors(slice);
+            let Some(contract) = self.items.get(*item) else {
+                continue;
+            };
+            for dependency in &contract.dependencies {
+                let Some(other) = slice_of.get(dependency.as_str()) else {
+                    continue;
+                };
+                errors.require(other == slice || ancestors.contains(*other), || {
+                    format!(
+                        "{slice}: {item} builds on {dependency} of slice {other}, so {slice} depends on {other}"
+                    )
+                });
+            }
+        }
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -874,6 +988,7 @@ impl Application {
                 });
             }
         }
+        self.validate_slices(&mut errors);
         errors.require(
             !self.items.is_empty() && !self.milestones.is_empty(),
             || "baseline needs steps and milestones".into(),
@@ -1104,6 +1219,34 @@ pub fn store_input(task: &Task, input: &serde_json::Value) -> Result<Vec<String>
     store(task, proposal?, reason)
 }
 
+/// With validated slices on, why `proposal` is refused: a milestone with work
+/// still to do that is not a slice. Finished milestones stay as they were.
+pub fn unsliced(state: &crate::state::State, proposal: &Application) -> Option<String> {
+    if !state.validated_slices {
+        return None;
+    }
+    let accepted = |item: &String| {
+        state
+            .steps
+            .iter()
+            .any(|step| step.id == *item && step.status == crate::state::StepStatus::Accepted)
+    };
+    let open: Vec<&String> = proposal
+        .milestones
+        .iter()
+        .filter(|(_, milestone)| {
+            milestone.slice.is_none() && !milestone.required.iter().all(accepted)
+        })
+        .map(|(id, _)| id)
+        .collect();
+    (!open.is_empty()).then(|| {
+        format!(
+            "{} is not a slice: this task works in validated slices (at most {SLICE_ITEMS} items, a check card the user does in five minutes, or internal); give each open milestone its slice",
+            open.iter().map(|id| id.as_str()).collect::<Vec<_>>().join(", ")
+        )
+    })
+}
+
 pub fn store(task: &Task, mut proposal: Application, reason: &str) -> Result<Vec<String>> {
     let _control = task.control_lock()?;
     text(reason, "change reason")?;
@@ -1124,6 +1267,9 @@ pub fn store(task: &Task, mut proposal: Application, reason: &str) -> Result<Vec
     }
     proposal.version_interfaces(&task.state()?.application);
     proposal.validate()?;
+    if let Some(why) = unsliced(&task.state()?, &proposal) {
+        anyhow::bail!(why);
+    }
     proposal.validate_existing_tests(&config)?;
     proposal.confirmed_revision = None;
     proposal.approved_revision = None;
@@ -1502,7 +1648,7 @@ pub fn confirm(task: &Task, revision: u64, approve: bool) -> Result<()> {
 /// tells the user in its next summary.
 #[cfg(test)]
 pub fn user_approval_needed(approved: &Application, proposal: &Application) -> Option<String> {
-    user_approval_needed_given(approved, proposal, &BTreeSet::new())
+    user_approval_needed_given(approved, proposal, &BTreeSet::new(), &BTreeSet::new())
 }
 
 /// `user_approval_needed` for a task: its accepted steps' items may leave a
@@ -1517,7 +1663,7 @@ pub fn user_approval_needed_in(
         .filter(|step| step.status == crate::state::StepStatus::Accepted)
         .map(|step| step.id.clone())
         .collect();
-    user_approval_needed_given(&state.application, proposal, &accepted)
+    user_approval_needed_given(&state.application, proposal, &accepted, &BTreeSet::new())
 }
 
 /// Why the user must approve `proposal`, if they must. An `accepted` item
@@ -1527,6 +1673,7 @@ pub fn user_approval_needed_given(
     approved: &Application,
     proposal: &Application,
     accepted: &BTreeSet<String>,
+    asked_changes: &BTreeSet<String>,
 ) -> Option<String> {
     if approved.revision == 0 {
         return Some("it is the first baseline".into());
@@ -1571,7 +1718,12 @@ pub fn user_approval_needed_given(
         return Some("it changes the plan (goal, non-goals, decisions or scopes)".into());
     }
     let bookkeeping = |item: &String| accepted.contains(item) && proposal.items.contains_key(item);
-    if let Some(why) = milestones_changed(&approved.milestones, &proposal.milestones, bookkeeping) {
+    if let Some(why) = milestones_changed(
+        &approved.milestones,
+        &proposal.milestones,
+        bookkeeping,
+        asked_changes,
+    ) {
         return Some(why);
     }
     for (repo, old) in &approved.check_configuration {
@@ -1668,7 +1820,17 @@ pub fn changes(approved: &Application, proposal: &Application) -> Vec<String> {
     }
     for (id, milestone) in &proposal.milestones {
         let Some(old) = approved.milestones.get(id) else {
-            lines.push(format!("Adds the milestone {id} ({})", milestone.title));
+            let shown = match &milestone.slice {
+                Some(slice) if slice.internal => {
+                    " · internal slice: checks and reviewers only".to_string()
+                }
+                Some(slice) => format!(" · slice: you will see {}", slice.check.expect.join("; ")),
+                None => String::new(),
+            };
+            lines.push(format!(
+                "Adds the milestone {id} ({}){shown}",
+                milestone.title
+            ));
             continue;
         };
         for item in milestone
@@ -1748,8 +1910,22 @@ fn milestones_changed(
     old: &BTreeMap<String, Milestone>,
     new: &BTreeMap<String, Milestone>,
     may_leave: impl Fn(&String) -> bool,
+    asked_changes: &BTreeSet<String>,
 ) -> Option<String> {
-    if let Some(id) = new.keys().find(|id| !old.contains_key(*id)) {
+    // The follow-up of a slice the user answered Change on is theirs already.
+    let asked_for = |milestone: &Milestone| {
+        milestone
+            .slice
+            .as_ref()
+            .and_then(|slice| slice.follows_change.as_ref())
+            .is_some_and(|change| {
+                asked_changes.contains(change) && milestone.dependencies.contains(change)
+            })
+    };
+    if let Some((id, _)) = new
+        .iter()
+        .find(|(id, milestone)| !old.contains_key(*id) && !asked_for(milestone))
+    {
         return Some(format!("it adds the milestone {id}"));
     }
     for (id, before) in old {
@@ -1762,6 +1938,16 @@ fn milestones_changed(
             .find(|item| !after.required.contains(item) && !may_leave(item))
         {
             return Some(format!("it takes {item} out of the milestone {id}"));
+        }
+        // The slice map is the user's; sharpening a check card is the leader's.
+        let shape = |milestone: &Milestone| {
+            milestone
+                .slice
+                .as_ref()
+                .map(|slice| (slice.internal, slice.follows_change.clone()))
+        };
+        if shape(before) != shape(after) {
+            return Some(format!("it changes the slice {id}"));
         }
         let kept = before
             .dependencies
@@ -2156,10 +2342,12 @@ pub mod tests {
         });
         let accepted = BTreeSet::from(["S01-B01".to_string()]);
         assert_eq!(
-            user_approval_needed_given(&approved(), &taken_out, &accepted),
+            user_approval_needed_given(&approved(), &taken_out, &accepted, &BTreeSet::new()),
             None
         );
-        let why = user_approval_needed_given(&approved(), &taken_out, &BTreeSet::new()).unwrap();
+        let why =
+            user_approval_needed_given(&approved(), &taken_out, &BTreeSet::new(), &BTreeSet::new())
+                .unwrap();
         assert!(why.contains("takes S01-B01 out of the milestone"), "{why}");
         let removed_from_plan = next(|proposal| {
             proposal
@@ -2170,8 +2358,278 @@ pub mod tests {
                 .retain(|item| item != "S01-B01");
             proposal.items.remove("S01-B01");
         });
-        let why = user_approval_needed_given(&approved(), &removed_from_plan, &accepted).unwrap();
+        let why = user_approval_needed_given(
+            &approved(),
+            &removed_from_plan,
+            &accepted,
+            &BTreeSet::new(),
+        )
+        .unwrap();
         assert!(why.contains("removes the item S01-B01"), "{why}");
+    }
+
+    fn visible_slice() -> Slice {
+        Slice {
+            check: CheckCard {
+                open: vec!["http://127.0.0.1:13000".into()],
+                steps: vec!["Sign in".into()],
+                expect: vec!["Your account page".into()],
+            },
+            ..Default::default()
+        }
+    }
+
+    /// The baseline with `count` items in M01, made a visible slice.
+    fn sliced(count: usize) -> Application {
+        let mut application = baseline();
+        let item = application.items["S01-B01"].clone();
+        for number in 2..=count {
+            let id = format!("S01-B0{number}");
+            application.items.insert(id.clone(), item.clone());
+            application
+                .milestones
+                .get_mut("M01")
+                .unwrap()
+                .required
+                .push(id);
+        }
+        application.milestones.get_mut("M01").unwrap().slice = Some(visible_slice());
+        application
+    }
+
+    fn invalid(application: &Application) -> String {
+        format!("{:#}", application.validate().unwrap_err())
+    }
+
+    #[test]
+    fn a_slice_is_small_and_says_how_the_user_checks_it() {
+        sliced(3).validate().expect("three items and a check card");
+        assert!(invalid(&sliced(4)).contains("M01: a slice has at most 3 items"));
+        let mut internal = sliced(4);
+        internal.milestones.get_mut("M01").unwrap().slice = Some(Slice {
+            internal: true,
+            ..Default::default()
+        });
+        internal
+            .validate()
+            .expect("an internal slice has no size or card rule");
+        let mut no_expect = sliced(1);
+        let card = &mut no_expect
+            .milestones
+            .get_mut("M01")
+            .unwrap()
+            .slice
+            .as_mut()
+            .unwrap()
+            .check;
+        card.expect.clear();
+        assert!(invalid(&no_expect).contains("M01: say what the user should see (check.expect)"));
+        let mut long = sliced(1);
+        let card = &mut long
+            .milestones
+            .get_mut("M01")
+            .unwrap()
+            .slice
+            .as_mut()
+            .unwrap()
+            .check;
+        card.steps = (1..=6).map(|step| format!("step {step}")).collect();
+        assert!(invalid(&long).contains("M01: a check has at most 5 steps"));
+    }
+
+    #[test]
+    fn an_item_is_in_one_slice_and_slices_depend_where_their_items_do() {
+        let mut application = sliced(2);
+        application
+            .milestones
+            .get_mut("M01")
+            .unwrap()
+            .required
+            .truncate(1);
+        let second = Milestone {
+            version: "1.2.0".into(),
+            title: "Second".into(),
+            required: vec!["S01-B02".into()],
+            slice: Some(visible_slice()),
+            ..Default::default()
+        };
+        application.milestones.insert("M02".into(), second);
+        application.items.get_mut("S01-B02").unwrap().dependencies = vec!["S01-B01".into()];
+        assert!(
+            invalid(&application)
+                .contains("M02: S01-B02 builds on S01-B01 of slice M01, so M02 depends on M01"),
+            "{}",
+            invalid(&application)
+        );
+        application.milestones.get_mut("M02").unwrap().dependencies = vec!["M01".into()];
+        application
+            .validate()
+            .expect("the slice depends on the one its item builds on");
+
+        application
+            .milestones
+            .get_mut("M02")
+            .unwrap()
+            .required
+            .push("S01-B01".into());
+        assert!(invalid(&application).contains("S01-B01 is in two slices"));
+    }
+
+    #[test]
+    fn a_change_follow_up_follows_an_earlier_slice() {
+        let mut application = sliced(1);
+        application
+            .items
+            .insert("S01-B02".into(), application.items["S01-B01"].clone());
+        let mut follow_up = visible_slice();
+        follow_up.follows_change = Some("M09".into());
+        application.milestones.insert(
+            "M02".into(),
+            Milestone {
+                version: "1.2.0".into(),
+                title: "Battery level".into(),
+                required: vec!["S01-B02".into()],
+                slice: Some(follow_up),
+                ..Default::default()
+            },
+        );
+        assert!(
+            invalid(&application).contains("M02 follows the change of M09, which is not a slice")
+        );
+        application
+            .milestones
+            .get_mut("M02")
+            .unwrap()
+            .slice
+            .as_mut()
+            .unwrap()
+            .follows_change = Some("M01".into());
+        assert!(invalid(&application).contains("M02 follows M01's change, so it depends on M01"));
+        application.milestones.get_mut("M02").unwrap().dependencies = vec!["M01".into()];
+        application.validate().unwrap();
+    }
+
+    #[test]
+    fn the_slice_map_is_the_users_and_a_check_card_the_leaders() {
+        let approved_slices = || {
+            let mut application = sliced(1);
+            application.revision = 6;
+            application.approved_revision = Some(6);
+            application.confirmed_revision = Some(6);
+            application
+        };
+        let proposal = |change: &dyn Fn(&mut Application)| {
+            let mut proposal = approved_slices();
+            proposal.revision = 7;
+            proposal.approved_revision = None;
+            proposal.confirmed_revision = None;
+            change(&mut proposal);
+            proposal
+        };
+        let none = BTreeSet::new();
+        let needs = |proposal: &Application, asked: &BTreeSet<String>| {
+            user_approval_needed_given(&approved_slices(), proposal, &BTreeSet::new(), asked)
+        };
+        let card = proposal(&|proposal| {
+            proposal
+                .milestones
+                .get_mut("M01")
+                .unwrap()
+                .slice
+                .as_mut()
+                .unwrap()
+                .check
+                .steps = vec!["Sign in with the demo account".into()];
+        });
+        assert_eq!(
+            needs(&card, &none),
+            None,
+            "sharpening the check card is the leader's"
+        );
+        let internal = proposal(&|proposal| {
+            proposal
+                .milestones
+                .get_mut("M01")
+                .unwrap()
+                .slice
+                .as_mut()
+                .unwrap()
+                .internal = true;
+        });
+        assert!(
+            needs(&internal, &none)
+                .unwrap()
+                .contains("changes the slice M01")
+        );
+        let unsliced = proposal(&|proposal| {
+            proposal.milestones.get_mut("M01").unwrap().slice = None;
+        });
+        assert!(
+            needs(&unsliced, &none)
+                .unwrap()
+                .contains("changes the slice M01")
+        );
+
+        let follow_up = proposal(&|proposal| {
+            proposal
+                .items
+                .insert("S01-B02".into(), proposal.items["S01-B01"].clone());
+            let mut slice = visible_slice();
+            slice.follows_change = Some("M01".into());
+            proposal.milestones.insert(
+                "M02".into(),
+                Milestone {
+                    version: "1.2.0".into(),
+                    title: "Battery level".into(),
+                    required: vec!["S01-B02".into()],
+                    dependencies: vec!["M01".into()],
+                    slice: Some(slice),
+                    ..Default::default()
+                },
+            );
+        });
+        assert!(
+            needs(&follow_up, &none)
+                .unwrap()
+                .contains("adds the milestone M02")
+        );
+        let asked = BTreeSet::from(["M01".to_string()]);
+        assert_eq!(
+            needs(&follow_up, &asked),
+            None,
+            "the follow-up of the user's own Change is the leader's to add"
+        );
+    }
+
+    #[test]
+    fn with_slices_on_every_open_milestone_is_a_slice() {
+        let state = crate::state::State {
+            validated_slices: true,
+            ..Default::default()
+        };
+        let why = unsliced(&state, &baseline()).unwrap();
+        assert!(why.contains("M01 is not a slice"), "{why}");
+        assert_eq!(unsliced(&state, &sliced(1)), None);
+        let off = crate::state::State::default();
+        assert_eq!(
+            unsliced(&off, &baseline()),
+            None,
+            "off: milestones as before"
+        );
+        let mut done = state.clone();
+        done.steps.push(crate::state::Step {
+            id: "S01-B01".into(),
+            title: "Token service".into(),
+            status: crate::state::StepStatus::Accepted,
+            attempts: 1,
+            spec: None,
+            review_since: None,
+        });
+        assert_eq!(
+            unsliced(&done, &baseline()),
+            None,
+            "a finished milestone stays as it is"
+        );
     }
 
     // More work in a milestone makes it harder to finish, not weaker: like a

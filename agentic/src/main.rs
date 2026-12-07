@@ -49,6 +49,7 @@ mod reviews;
 mod roles;
 mod runner;
 mod seen;
+mod slices;
 mod specs;
 mod start;
 mod state;
@@ -370,6 +371,9 @@ enum TaskAction {
     /// stay in its snapshot and nothing has network, but its shell can read
     /// host files. Restart the leader to move it
     CodexTeam { task: String, switch: Switch },
+    /// You work this task in validated slices (on): small slices you check
+    /// before what builds on them starts; or as milestones as before (off)
+    Slices { task: String, switch: Switch },
     /// Prefer direct CLI reads for a reviewed leader on any program
     LeaderCli { task: String, switch: Switch },
     /// Your agents compact their conversation once it fills this share of
@@ -876,6 +880,18 @@ fn run() -> Result<()> {
                             "Claude and Codex agents compact at {percent}% of their context: managed workers from their next turn, the leader after `devagentics leader restart {task}`."
                         ),
                         None => "Each program compacts when it decides again.".to_string(),
+                    }
+                );
+            }
+            TaskAction::Slices { task, switch } => {
+                let on = matches!(switch, Switch::On);
+                slices::set_enabled(&open(&task)?, on)?;
+                println!(
+                    "{}",
+                    if on {
+                        "Validated slices are on: the leader plans the remaining work as slices you check."
+                    } else {
+                        "Validated slices are off: milestones work as before."
                     }
                 );
             }
