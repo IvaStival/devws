@@ -1486,6 +1486,7 @@ fn references_command(home: &Home, action: ReferencesAction) -> Result<()> {
 }
 
 fn main() {
+    executable::remember_start();
     if let Err(error) = run() {
         eprintln!("devagentics: {error:#}");
         std::process::exit(1);

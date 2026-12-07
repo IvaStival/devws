@@ -1559,21 +1559,69 @@ pub(crate) fn run_container_artifacts(
     Ok(run_container_capture(config, source, readonly, command, artifacts, None, None)?.0)
 }
 
-/// The containers this host runs at once at `config`'s caps: as many as its
-/// CPUs and three quarters of its memory hold (the rest is the host's), at
-/// least one. Total memory, not free: the running containers' own use must
-/// not shrink the count below the slots they hold.
+/// The containers this host runs at once at `config`'s caps: as many as the
+/// daemon's CPUs and three quarters of its memory hold (the rest is the
+/// host's), at least one. Total memory, not free: the running containers'
+/// own use must not shrink the count below the slots they hold.
 pub fn host_slots(config: &Configuration) -> usize {
-    let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    let by_cpu = cpus / config.cpus.unwrap_or(1).max(1) as usize;
+    slots(daemon_capacity(config).unwrap_or_else(own_capacity), config)
+}
+
+/// What containers run on. On macOS that is Docker Desktop's VM, which has
+/// less memory than the Mac: the Mac's own figures would overcommit it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Capacity {
+    cpus: usize,
+    /// Three quarters of the total; None when it cannot be read.
+    usable_memory_mb: Option<u64>,
+}
+
+fn slots(capacity: Capacity, config: &Configuration) -> usize {
+    let by_cpu = capacity.cpus / config.cpus.unwrap_or(1).max(1) as usize;
     let memory_mb = u64::from(config.memory_mb.unwrap_or(MEMORY_LIMIT_MB).max(1));
-    let by_memory = fs::read_to_string("/proc/meminfo")
-        .ok()
-        .and_then(|text| usable_memory_mb(&text))
-        .map_or(usize::MAX, |usable| {
-            usize::try_from(usable / memory_mb).unwrap_or(usize::MAX)
-        });
+    let by_memory = capacity.usable_memory_mb.map_or(usize::MAX, |usable| {
+        usize::try_from(usable / memory_mb).unwrap_or(usize::MAX)
+    });
     by_cpu.min(by_memory).max(1)
+}
+
+/// The daemon's machine, asked once per process (`docker info`): its size
+/// does not change while devagentics runs, and checks start often.
+fn daemon_capacity(config: &Configuration) -> Option<Capacity> {
+    static KNOWN: std::sync::OnceLock<Capacity> = std::sync::OnceLock::new();
+    if let Some(capacity) = KNOWN.get() {
+        return Some(*capacity);
+    }
+    let endpoint = endpoint(config, &Platform::current()).ok()?;
+    let output = docker(&endpoint)
+        .args(["info", "--format", "{{.NCPU}} {{.MemTotal}}"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    let capacity = capacity_from_info(&String::from_utf8_lossy(&output.stdout))?;
+    Some(*KNOWN.get_or_init(|| capacity))
+}
+
+/// `docker info`'s `{{.NCPU}} {{.MemTotal}}` (memory in bytes).
+fn capacity_from_info(text: &str) -> Option<Capacity> {
+    let mut fields = text.split_whitespace();
+    let cpus = fields.next()?.parse().ok()?;
+    let bytes: u64 = fields.next()?.parse().ok()?;
+    Some(Capacity {
+        cpus,
+        usable_memory_mb: Some(bytes / 1024 / 1024 * 3 / 4),
+    })
+}
+
+/// This machine, when the daemon cannot say: Linux's /proc/meminfo; no
+/// memory figure elsewhere.
+fn own_capacity() -> Capacity {
+    Capacity {
+        cpus: std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get),
+        usable_memory_mb: fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|text| usable_memory_mb(&text)),
+    }
 }
 
 /// Three quarters of `MemTotal` of /proc/meminfo, in MB.
@@ -2234,7 +2282,49 @@ pub mod tests {
             cpus: Some(u32::MAX),
             ..configuration()
         };
-        assert_eq!(host_slots(&huge), 1, "never fewer than one");
+        let roomy = Capacity {
+            cpus: 64,
+            usable_memory_mb: Some(1_000_000),
+        };
+        assert_eq!(slots(roomy, &huge), 1, "never fewer than one");
+    }
+
+    #[test]
+    fn containers_fit_the_daemons_machine_not_the_users() {
+        // Docker Desktop on this Mac: its VM has 8 CPUs and 4.8 GB, the Mac 8 GB.
+        let vm = capacity_from_info("8 5155180544").unwrap();
+        assert_eq!(vm.cpus, 8);
+        assert_eq!(
+            vm.usable_memory_mb,
+            Some(3687),
+            "three quarters of the VM's memory"
+        );
+        let two_cpus_four_gb = Configuration {
+            memory_mb: Some(4096),
+            cpus: Some(2),
+            ..configuration()
+        };
+        assert_eq!(
+            slots(vm, &two_cpus_four_gb),
+            1,
+            "4 by CPU, but one 4 GB container is all its memory holds"
+        );
+        let one_gb = Configuration {
+            memory_mb: Some(1024),
+            ..two_cpus_four_gb.clone()
+        };
+        assert_eq!(slots(vm, &one_gb), 3);
+        let no_memory = Capacity {
+            usable_memory_mb: None,
+            ..vm
+        };
+        assert_eq!(
+            slots(no_memory, &two_cpus_four_gb),
+            4,
+            "CPUs alone when memory is unknown"
+        );
+        assert_eq!(capacity_from_info("8"), None);
+        assert_eq!(capacity_from_info("x 1"), None);
     }
 
     #[test]
