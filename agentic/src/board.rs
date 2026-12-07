@@ -116,7 +116,7 @@ pub fn approval(state: &crate::state::State) -> Option<Approval> {
     if proposal.approved_revision == Some(proposal.revision) {
         return None;
     }
-    let why = crate::execution::user_approval_needed_in(&state, proposal)?;
+    let why = crate::execution::user_approval_needed_in(state, proposal)?;
     Some(Approval {
         revision: proposal.revision,
         why,

@@ -1500,6 +1500,7 @@ pub fn confirm(task: &Task, revision: u64, approve: bool) -> Result<()> {
 /// writes tests; a weaker check. How a step is carried out (its files,
 /// behavior, acceptance details, tests) and new steps are the leader's, who
 /// tells the user in its next summary.
+#[cfg(test)]
 pub fn user_approval_needed(approved: &Application, proposal: &Application) -> Option<String> {
     user_approval_needed_given(approved, proposal, &BTreeSet::new())
 }
