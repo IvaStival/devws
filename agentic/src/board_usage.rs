@@ -17,11 +17,88 @@ pub struct TeamUsage {
     pub by_role: Vec<(String, Usage)>,
     /// By agent id; the leader as `LEADER_NAME`.
     pub by_agent: HashMap<String, Usage>,
+    /// The team's whole use from every log, the workers' too (`devws usage
+    /// team`): None until devws has answered.
+    pub history: Option<TeamHistory>,
 }
+
+/// The periods of a team's history, in the order the board shows them.
+pub const PERIODS: [(&str, &str); 4] = [
+    ("today", "today"),
+    ("7d", "7 days"),
+    ("30d", "30 days"),
+    ("all", "all time"),
+];
+
+/// One line of a team's history: a section (total, agent, model), a name,
+/// a period and what it used.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HistoryRow {
+    pub section: String,
+    pub name: String,
+    pub period: String,
+    pub tokens: u64,
+    pub cost: f64,
+    pub unpriced: bool,
+}
+
+/// A team's use from every log of its leader and its workers.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TeamHistory {
+    pub rows: Vec<HistoryRow>,
+}
+
+impl TeamHistory {
+    /// `devws usage team`'s lines: `<section> <name> <period> <tokens>
+    /// <US$> <unpriced>`, tab-separated; a line that does not read is left
+    /// out.
+    pub fn parse(text: &str) -> Self {
+        let rows = text
+            .lines()
+            .filter_map(|line| {
+                let fields: Vec<&str> = line.split('\t').collect();
+                let [section, name, period, tokens, cost, unpriced] = fields[..] else {
+                    return None;
+                };
+                Some(HistoryRow {
+                    section: section.into(),
+                    name: name.into(),
+                    period: period.into(),
+                    tokens: tokens.parse().ok()?,
+                    cost: cost.parse().ok()?,
+                    unpriced: unpriced == "1",
+                })
+            })
+            .collect();
+        Self { rows }
+    }
+
+    pub fn get(&self, section: &str, name: &str, period: &str) -> Option<&HistoryRow> {
+        self.rows
+            .iter()
+            .find(|row| row.section == section && row.name == name && row.period == period)
+    }
+
+    /// The names of a section, the most used (all time) first.
+    pub fn names(&self, section: &str) -> Vec<String> {
+        let mut names: Vec<&HistoryRow> = self
+            .rows
+            .iter()
+            .filter(|row| row.section == section && row.period == "all")
+            .collect();
+        names.sort_by(|a, b| b.tokens.cmp(&a.tokens).then(a.name.cmp(&b.name)));
+        names.into_iter().map(|row| row.name.clone()).collect()
+    }
+}
+
+/// How often the team's whole history is read again: it reads every log,
+/// and only new lines of changed ones.
+const HISTORY_EVERY: Duration = Duration::from_secs(120);
 
 pub struct UsageReader {
     every: Duration,
     seen: HashMap<String, (Instant, Option<Usage>)>,
+    history: Option<(Instant, Option<TeamHistory>)>,
 }
 
 impl UsageReader {
@@ -29,6 +106,7 @@ impl UsageReader {
         Self {
             every,
             seen: HashMap::new(),
+            history: None,
         }
     }
 
@@ -98,6 +176,27 @@ impl UsageReader {
                 None => usages.by_role.push((agent.role.clone(), usage)),
             }
         }
+        // A reader that reads every time (the tests') reads this every time
+        // too; the board's, every two minutes.
+        let every = if self.every.is_zero() {
+            Duration::ZERO
+        } else {
+            HISTORY_EVERY
+        };
+        let stale = self
+            .history
+            .as_ref()
+            .is_none_or(|(at, _)| at.elapsed() >= every);
+        if stale {
+            let read = devws
+                .team_usage(&config.id)?
+                .map(|text| TeamHistory::parse(&text));
+            self.history = Some((Instant::now(), read));
+        }
+        usages.history = self
+            .history
+            .as_ref()
+            .and_then(|(_, history)| history.clone());
         Ok(usages)
     }
 }
@@ -124,6 +223,40 @@ mod tests {
             cost,
             unpriced: false,
         }
+    }
+
+    #[test]
+    fn a_teams_history_reads_every_line_it_can() {
+        let history = TeamHistory::parse(
+            "total\tteam\tall\t2000\t12.50\t0\nagent\texecutor-1\tall\t1500\t9.00\t1\nagent\tleader\tall\t500\t3.50\t0\nnot a line\n",
+        );
+        assert_eq!(history.rows.len(), 3);
+        let total = history.get("total", "team", "all").unwrap();
+        assert_eq!(
+            (total.tokens, total.cost, total.unpriced),
+            (2000, 12.5, false)
+        );
+        assert!(history.get("agent", "executor-1", "all").unwrap().unpriced);
+        assert_eq!(
+            history.names("agent"),
+            ["executor-1", "leader"],
+            "the most used first"
+        );
+    }
+
+    #[test]
+    fn the_board_reads_the_teams_history_through_devws() {
+        let dir = TempDir::new().unwrap();
+        let (_home, devws, task, _repo) = started(&dir);
+        let mut reader = UsageReader::new(Duration::ZERO);
+        assert_eq!(
+            reader.of_team(&task, &devws).unwrap().history,
+            None,
+            "devws has none yet"
+        );
+        devws.set_team_usage("total\tteam\tall\t42\t0.10\t0\n");
+        let history = reader.of_team(&task, &devws).unwrap().history.unwrap();
+        assert_eq!(history.get("total", "team", "all").unwrap().tokens, 42);
     }
 
     #[test]

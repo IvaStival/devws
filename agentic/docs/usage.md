@@ -153,8 +153,14 @@ Use Tab / Shift-Tab to move between six views:
 - **Steps** shows unfinished work, each row marked (`✓` accepted, `⠋` ordered,
   `●` to review, `⚠` failed, blocked or sent back). `c` includes completed steps.
 - **Activity** shows events newest first; Enter reveals the complete event text.
-- **Usage** shows account limits and the leader's and agents' token usage,
-  including the team total and estimated API cost (`+` means an unpriced model).
+- **Usage** opens with **TEAM USAGE**: everything the team used, from every
+  log of its leader and its workers, today, in 7 and 30 days and all time:
+  the whole team, then each agent (most used first) and each model, in
+  tokens and in US$ at API prices (`+` means a model without a price in
+  `agent_prices.tsv`). It is read in the background every two minutes
+  (`devws usage team <task>`). Below it: account limits and the leader's and
+  running agents' usage. The devws menu's **◷ Usage history** (`devws
+  usage`) sums every team, workspace, account and model on this machine.
 
 The mouse works too: click a row to select it and click it again to open its
 details, click a view's name in the header to show that view, and click

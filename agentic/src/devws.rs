@@ -201,6 +201,12 @@ pub trait Devws: Send + Sync {
     /// What the pane's agent has used; `None` while devws does not know its
     /// conversation yet, or when the pane is gone.
     fn usage(&self, pane: &str) -> Result<Option<Usage>>;
+    /// One agent team's use from every log, by period, agent and model
+    /// (`devws usage team <task>`): tab-separated lines; None when devws
+    /// cannot say.
+    fn team_usage(&self, _task: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
     /// Several panes' usage, in their order: one devws call.
     fn usages(&self, panes: &[String]) -> Result<Vec<Option<Usage>>> {
         panes.iter().map(|pane| self.usage(pane)).collect()
@@ -530,6 +536,15 @@ impl Devws for CommandDevws {
             .collect())
     }
 
+    fn team_usage(&self, task: &str) -> Result<Option<String>> {
+        // Informational, as usage: an older devws or an unreadable log never
+        // stops the board.
+        Ok(self
+            .devws(&["usage", "team", task])
+            .ok()
+            .filter(|text| !text.trim().is_empty()))
+    }
+
     fn usage(&self, pane: &str) -> Result<Option<Usage>> {
         // Informational: a pane that went or a log that cannot be read is no
         // reason to stop the board.
@@ -606,6 +621,7 @@ pub mod fake {
         default_models: BTreeMap<String, String>,
         versions: HashMap<Kind, Option<String>>,
         usages: HashMap<String, Usage>,
+        team_usage: Option<String>,
         roles: HashMap<(String, String), String>,
         options: HashMap<(String, String), String>,
         sent: Vec<(String, String)>,
@@ -732,6 +748,10 @@ pub mod fake {
 
         pub fn fail_interrupt(&self, pane: &str) {
             self.inner.lock().unwrap().interrupt_failure = Some(pane.into());
+        }
+
+        pub fn set_team_usage(&self, text: &str) {
+            self.inner.lock().unwrap().team_usage = Some(text.to_string());
         }
 
         pub fn set_usage(&self, pane: &str, usage: Usage) {
@@ -1015,6 +1035,10 @@ pub mod fake {
         fn default_models(&self) -> Result<BTreeMap<String, String>> {
             let inner = self.record("default-models".into());
             Ok(inner.default_models.clone())
+        }
+
+        fn team_usage(&self, _task: &str) -> Result<Option<String>> {
+            Ok(self.inner.lock().unwrap().team_usage.clone())
         }
 
         fn usage(&self, pane: &str) -> Result<Option<Usage>> {

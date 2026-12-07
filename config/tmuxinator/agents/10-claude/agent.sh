@@ -214,8 +214,8 @@ claude_usage() {
 claude_messages() {
   printf '%s\n' "$2" |
     jq -nRr --rawfile prices "$prices_file" "$epoch $price $(claude_messages_jq)
-      | map(select(.model != \"<synthetic>\") | {id, day: (.at | strflocaltime(\"%Y-%m-%d\"))} + ($(claude_priced_jq)))
-      | .[] | \"\(.id) \(.day) \(.input) \(.output) \(.cache) \(.cost | . * 1000000 | round / 1000000) \(.unpriced)\"" 2>/dev/null
+      | map(select(.model != \"<synthetic>\") | {id, model: (.model // \"-\"), day: (.at | strflocaltime(\"%Y-%m-%d\"))} + ($(claude_priced_jq)))
+      | .[] | \"\(.id) \(.day) \(.input) \(.output) \(.cache) \(.cost | . * 1000000 | round / 1000000) \(.unpriced) \(.model)\"" 2>/dev/null
   return 0
 }
 

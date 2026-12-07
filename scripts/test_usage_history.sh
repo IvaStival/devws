@@ -84,6 +84,58 @@ test_every_section_by_period() {
   ! printf '%s\n' "$output" | grep -q '^  back ' || fail "a team's lane is listed as a workspace"
 }
 
+# Each row names its model, last: what the BY MODEL section and a team's
+# usage add up.
+test_every_row_names_its_model() {
+  local rows
+  rows="$(DEVWS_TOKENS_NOW="$NOW" "$SCRIPTS/usage_history.sh" rows)"
+  printf '%s\n' "$rows" | grep -q "	msg_leader	.*	claude-sonnet-5-5$" ||
+    fail "a Claude row has no model: $rows"
+  printf '%s\n' "$rows" | grep "$TASKS/feat-x/lanes/back" | grep -q "	gpt-6-astra$" ||
+    fail "a Codex row has no model: $rows"
+}
+
+# The menu screen sums each model's use: Sonnet 5.5 for the Claude
+# messages, gpt-6-astra for the Codex ones.
+test_by_model() {
+  local output
+  output="$(history)"
+  printf '%s\n' "$output" | grep -q '^BY MODEL' || fail "no BY MODEL section: $output"
+  expect "$output" claude-sonnet-5-5 '$4.00 2.0M $4.00 2.0M $6.00 3.0M $8.00 4.0M'
+  expect "$output" gpt-6-astra '$20.00 2.0M $20.00 2.0M $20.00 2.0M $20.00 2.0M'
+}
+
+# One team's use, for its board: its leader (the repo worktree), its lane
+# and its workers, per model; another team's rows are left out.
+test_one_teams_use() {
+  local output line
+  output="$(DEVWS_TOKENS_NOW="$NOW" "$SCRIPTS/usage_history.sh" team feat-x)"
+  line() { printf '%s\n' "$output" | awk -F '\t' -v s="$1" -v n="$2" -v p="$3" '$1 == s && $2 == n && $3 == p { print $4, $5, $6 }'; }
+  [ "$(line total team all)" = "2000000 12.00 0" ] || fail "team total: $(line total team all)
+$output"
+  [ "$(line agent leader all)" = "1000000 2.00 0" ] || fail "the leader: $(line agent leader all)"
+  [ "$(line agent 'lane back' all)" = "1000000 10.00 0" ] || fail "its lane: $output"
+  [ "$(line model claude-sonnet-5-5 today)" = "1000000 2.00 0" ] || fail "by model: $output"
+  [ "$(line model gpt-6-astra all)" = "1000000 10.00 0" ] || fail "by model: $output"
+  ! printf '%s\n' "$output" | grep -q 'old-task' || fail "another team's rows: $output"
+  DEVWS_TOKENS_NOW="$NOW" "$SCRIPTS/usage_history.sh" team 2>/dev/null && fail "team needs a task"
+  return 0
+}
+
+# A row cached before rows named their model is read again.
+test_a_row_cached_without_its_model_is_read_again() {
+  local entry rows
+  DEVWS_TOKENS_NOW="$NOW" "$SCRIPTS/usage_history.sh" rows > /dev/null
+  entry="$(grep -l "^msg_leader " "$TMPDIR"devws-usage-*/* | head -1)"
+  [ -n "$entry" ] || fail "no cache entry for the leader's log"
+  # The cache entry as an older devws wrote it: its fingerprint unversioned,
+  # its lines without a model.
+  sed -i.bak -e '1s/^v2-[0-9]*://' -e '3,$s/ claude-sonnet-5-5$//' "$entry" && rm -f "$entry.bak"
+  rows="$(DEVWS_TOKENS_NOW="$NOW" "$SCRIPTS/usage_history.sh" rows)"
+  printf '%s\n' "$rows" | grep -q "	msg_leader	.*	claude-sonnet-5-5$" ||
+    fail "an old cache entry was used as it was: $rows"
+}
+
 # Two teams make the list of their leaders' folders several lines long:
 # macOS's awk refuses a -v value with a newline in it.
 test_several_teams_each_count_their_leader() {
@@ -128,6 +180,8 @@ test_devws_usage_and_the_menu_item() {
   local output
   output="$(DEVWS_TOKENS_NOW="$NOW" zsh "$ROOT/bin/devws" usage </dev/null 2>&1)"
   printf '%s\n' "$output" | grep -q '^USAGE HISTORY' || fail "devws usage did not show the history: $output"
+  output="$(DEVWS_TOKENS_NOW="$NOW" zsh "$ROOT/bin/devws" usage team feat-x </dev/null 2>&1)"
+  printf '%s\n' "$output" | grep -q "^total	team	all	" || fail "devws usage team gave no team total: $output"
   grep -q '^tools|usage-history|◷ Usage history||show_usage_history$' "$SCRIPTS/devws_menu.sh" ||
     fail "the menu has no Usage history item"
   grep -q '^show_usage_history()' "$SCRIPTS/workspace_actions.sh" || fail "the menu item has no action"
@@ -135,6 +189,10 @@ test_devws_usage_and_the_menu_item() {
 
 test_every_section_by_period
 test_several_teams_each_count_their_leader
+test_every_row_names_its_model
+test_by_model
+test_one_teams_use
+test_a_row_cached_without_its_model_is_read_again
 test_an_unchanged_log_is_not_read_again
 test_an_account_from_env_and_billions
 test_devws_usage_and_the_menu_item

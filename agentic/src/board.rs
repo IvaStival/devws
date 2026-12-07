@@ -221,6 +221,9 @@ pub struct Board {
     pub done_specs: Vec<SpecRow>,
     /// The leader and each agent: what they used.
     pub usage: Vec<(String, Usage)>,
+    /// The team's whole use from every log, the workers' too (`devws usage
+    /// team`); None until devws has answered.
+    pub team_history: Option<crate::board_usage::TeamHistory>,
 }
 
 /// The work done out of the work there is. A reviewed task counts its
@@ -1014,6 +1017,7 @@ impl Board {
             queue,
             done,
             done_specs,
+            team_history: usage.history.clone(),
             usage: usage.by_role,
         })
     }
