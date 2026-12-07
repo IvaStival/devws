@@ -128,10 +128,12 @@ show() {
   today="$(days_ago 0)"
   week="$(days_ago 6)"
   month="$(days_ago 29)"
-  rows | awk -F "$tab" -v today="$today" -v week="$week" -v month="$month" \
-    -v tasks="$tasks_dir/" -v home="$HOME" -v teams="$(team_folders)" '
+  # The teams' folders go through the environment: macOS's awk refuses a
+  # -v value with a newline in it, and there is one per team.
+  rows | DEVWS_TEAM_FOLDERS="$(team_folders)" awk -F "$tab" -v today="$today" -v week="$week" \
+    -v month="$month" -v tasks="$tasks_dir/" -v home="$HOME" '
     BEGIN {
-      count = split(teams, lines, "\n")
+      count = split(ENVIRON["DEVWS_TEAM_FOLDERS"], lines, "\n")
       for (line = 1; line <= count; line++) {
         split(lines[line], fields, "\t")
         if (fields[2] != "") leader_team[fields[2]] = fields[1]

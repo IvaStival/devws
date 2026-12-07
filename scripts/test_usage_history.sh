@@ -84,6 +84,19 @@ test_every_section_by_period() {
   ! printf '%s\n' "$output" | grep -q '^  back ' || fail "a team's lane is listed as a workspace"
 }
 
+# Two teams make the list of their leaders' folders several lines long:
+# macOS's awk refuses a -v value with a newline in it.
+test_several_teams_each_count_their_leader() {
+  local output
+  mkdir -p "$TASKS/feat-y" "$HOME/.claude/projects/-team-y"
+  printf 'id = "feat-y"\n[[repos]]\nworktree = "%s"\n' "$WORK/app-feat-y" > "$TASKS/feat-y/task.toml"
+  claude_message "$WORK/app-feat-y" "$TODAY" msg_leader_y > "$HOME/.claude/projects/-team-y/leader.jsonl"
+  output="$(history 2>&1)"
+  expect "$output" feat-y '$2.00 1.0M $2.00 1.0M $2.00 1.0M $2.00 1.0M'
+  expect "$output" feat-x '$12.00 2.0M $12.00 2.0M $12.00 2.0M $12.00 2.0M'
+  rm -rf "$TASKS/feat-y" "$HOME/.claude/projects/-team-y"
+}
+
 test_an_unchanged_log_is_not_read_again() {
   local metrics="$TEST_ROOT/metrics"
   history > /dev/null
@@ -121,6 +134,7 @@ test_devws_usage_and_the_menu_item() {
 }
 
 test_every_section_by_period
+test_several_teams_each_count_their_leader
 test_an_unchanged_log_is_not_read_again
 test_an_account_from_env_and_billions
 test_devws_usage_and_the_menu_item
