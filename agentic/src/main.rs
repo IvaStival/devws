@@ -12,6 +12,7 @@ mod check_profiles;
 mod checks;
 mod code_access;
 mod context_limit;
+mod delegation;
 mod details_view;
 mod devws;
 mod executable;
@@ -20,6 +21,7 @@ mod failures;
 mod graph;
 mod history;
 mod home;
+mod host_load;
 mod http;
 mod idle;
 mod images;
@@ -49,6 +51,7 @@ mod reviews;
 mod roles;
 mod runner;
 mod seen;
+mod slices;
 mod specs;
 mod start;
 mod state;
@@ -61,6 +64,7 @@ mod watch;
 mod web;
 mod web_design;
 mod web_previews;
+mod web_slices;
 mod web_team;
 mod worker;
 mod worker_tools;
@@ -225,6 +229,11 @@ enum Command {
         #[command(subcommand)]
         view: LeaderReadView,
     },
+    /// Your validated slices: list them, and start one
+    Slice {
+        #[command(subcommand)]
+        action: SliceAction,
+    },
     /// The team board and the dispatcher (the workspace's team pane)
     Board {
         task: String,
@@ -320,6 +329,40 @@ enum OrderAction {
 }
 
 #[derive(Subcommand)]
+enum SliceAction {
+    /// Each slice: its check card, your start choice and verdicts, why it waits
+    List { task: String },
+    /// Start a slice: be grilled first, add a note, or let the leader go on
+    /// its recommendations
+    Start {
+        task: String,
+        milestone: String,
+        #[arg(long)]
+        grill: bool,
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(long)]
+        go: bool,
+    },
+    /// Your verdict on a slice's check card: yes, change (with --note: what
+    /// to change) or no (reverts it)
+    Verdict {
+        task: String,
+        milestone: String,
+        verdict: SliceVerdictArg,
+        #[arg(long)]
+        note: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum SliceVerdictArg {
+    Yes,
+    Change,
+    No,
+}
+
+#[derive(Subcommand)]
 enum TaskAction {
     /// Make the task for a worktree, or find it; prints its id, the leader's
     /// agent and the leader's arguments file (what `devws agentic` calls)
@@ -340,6 +383,14 @@ enum TaskAction {
     Approve { task: String },
     /// Where the team stands
     Status { task: String },
+    /// What delegating each step cost: attempts, orders, agents, wall time
+    /// and the workers' tokens
+    Report {
+        task: String,
+        /// The report as JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Stop new deliveries and new agents
     Pause {
         task: String,
@@ -362,6 +413,9 @@ enum TaskAction {
     /// stay in its snapshot and nothing has network, but its shell can read
     /// host files. Restart the leader to move it
     CodexTeam { task: String, switch: Switch },
+    /// You work this task in validated slices (on): small slices you check
+    /// before what builds on them starts; or as milestones as before (off)
+    Slices { task: String, switch: Switch },
     /// Prefer direct CLI reads for a reviewed leader on any program
     LeaderCli { task: String, switch: Switch },
     /// Your agents compact their conversation once it fills this share of
@@ -772,6 +826,14 @@ fn run() -> Result<()> {
                 .approve()?;
                 println!("Plan approved: agents that write may start.");
             }
+            TaskAction::Report { task, json } => {
+                let report = delegation::report_for(&open(&task)?)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    println!("{}", delegation::text(&report));
+                }
+            }
             TaskAction::Status { task } => println!(
                 "{}",
                 serde_json::to_string_pretty(&status::summary(&open(&task)?, &devws, &home)?)?
@@ -865,23 +927,21 @@ fn run() -> Result<()> {
                     }
                 );
             }
+            TaskAction::Slices { task, switch } => {
+                let on = matches!(switch, Switch::On);
+                slices::set_enabled(&open(&task)?, on)?;
+                println!(
+                    "{}",
+                    if on {
+                        "Validated slices are on: the leader plans the remaining work as slices you check."
+                    } else {
+                        "Validated slices are off: milestones work as before."
+                    }
+                );
+            }
             TaskAction::CodexTeam { task, switch } => {
                 let enabled = matches!(switch, Switch::On);
-                open(&task)?.transaction(|tx| {
-                    tx.state.codex_team = enabled;
-                    tx.state.codex_reviewers |= enabled;
-                    tx.log(
-                        log::Kind::Review,
-                        None,
-                        None,
-                        if enabled {
-                            "the user put the whole team on Codex (its shell can read the host)"
-                        } else {
-                            "the team's writers and leader run on Claude again"
-                        },
-                    );
-                    Ok(())
-                })?;
+                accounts::set_codex_team(&open(&task)?, enabled)?;
                 println!(
                     "{}",
                     if enabled {
@@ -1333,6 +1393,37 @@ fn run() -> Result<()> {
             }
             .serve(std::io::stdin().lock(), std::io::stdout().lock())?;
         }
+        Command::Slice { action } => match action {
+            SliceAction::List { task } => println!(
+                "{}",
+                serde_json::to_string_pretty(&slices::overview(&open(&task)?.state()?))?
+            ),
+            SliceAction::Start {
+                task,
+                milestone,
+                grill,
+                note,
+                go,
+            } => {
+                let (choice, note) = slices::choice_of(grill, note, go)?;
+                slices::start(&open(&task)?, &milestone, choice, note)?;
+                println!("Slice {milestone} started: the leader is told.");
+            }
+            SliceAction::Verdict {
+                task,
+                milestone,
+                verdict,
+                note,
+            } => {
+                let verdict = match verdict {
+                    SliceVerdictArg::Yes => slices::Verdict::Yes,
+                    SliceVerdictArg::Change => slices::Verdict::Change,
+                    SliceVerdictArg::No => slices::Verdict::No,
+                };
+                slices::verdict(&open(&task)?, &milestone, verdict, note)?;
+                println!("Your verdict on slice {milestone} went to the leader.");
+            }
+        },
         Command::Board {
             task,
             once,
@@ -1490,6 +1581,7 @@ fn references_command(home: &Home, action: ReferencesAction) -> Result<()> {
 }
 
 fn main() {
+    executable::remember_start();
     if let Err(error) = run() {
         eprintln!("devagentics: {error:#}");
         std::process::exit(1);

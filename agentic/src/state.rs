@@ -16,6 +16,15 @@ pub struct State {
     pub application_proposal: Option<crate::execution::Application>,
     pub application_revisions: Vec<crate::execution::Revision>,
     pub milestone_evidence: std::collections::BTreeMap<String, crate::milestones::Evidence>,
+    /// What each milestone did not verify, by milestone (`milestones::set_unverified`).
+    pub milestone_unverified: std::collections::BTreeMap<String, Vec<String>>,
+    /// The plan is worked in slices the user validates (`slices.rs`).
+    pub validated_slices: bool,
+    /// Each slice's run: start choice, questions, verdicts (`slices.rs`).
+    pub slices: std::collections::BTreeMap<String, crate::slices::Record>,
+    /// Every step merge into the task branch, oldest first: what a slice's
+    /// No reverts (`integration::revert_merges`).
+    pub merges: Vec<crate::integration::MergeRecord>,
     pub integrations: std::collections::BTreeMap<String, crate::integration::Journal>,
     /// Candidate check results, by merge candidate tree.
     pub candidate_evidence:

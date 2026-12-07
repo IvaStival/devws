@@ -139,6 +139,29 @@ pub fn set_enabled_among(
     })
 }
 
+/// The user puts this reviewed task's whole team, leader included, on Codex
+/// or takes it off (`devagentics task codex-team`, the board's Codex team
+/// row). Codex's reviewers come on with it and stay when it goes off.
+pub fn set_codex_team(task: &Task, on: bool) -> Result<()> {
+    task.transaction(|tx| {
+        tx.state.codex_team = on;
+        tx.state.codex_reviewers |= on;
+        let what = if on {
+            "the user put the whole team on Codex (its shell can read the host)"
+        } else {
+            "the team's writers and leader run on Claude again"
+        };
+        tx.state.say(
+            LEADER,
+            format!(
+                "Codex team: {what}. Codex accounts may lead and run writers only while it is on (task_status runner)."
+            ),
+        );
+        tx.log(Kind::Review, None, None, what);
+        Ok(())
+    })
+}
+
 /// The user turns `account` on or off for one worker group of this task. The
 /// group keeps at least one account that is on for it.
 #[cfg(test)]
@@ -318,6 +341,38 @@ mod tests {
         crate::start::start_task(&home, &devws, repo.path(), "d", None).unwrap();
         let task = Task::open(&home, "feat-x").unwrap();
         (dir, repo, task, devws)
+    }
+
+    #[test]
+    fn the_codex_team_is_turned_on_and_off_and_the_leader_hears_it() {
+        let (_dir, _repo, task, _devws) = task();
+        set_codex_team(&task, true).unwrap();
+        let state = task.state().unwrap();
+        assert!(state.codex_team && state.codex_reviewers);
+        assert!(
+            state.queue.iter().any(|message| message.to == LEADER
+                && message.text.contains("put the whole team on Codex"))
+        );
+        assert!(
+            task.log_lines()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains("the user put the whole team on Codex"))
+        );
+
+        set_codex_team(&task, false).unwrap();
+        let state = task.state().unwrap();
+        assert!(!state.codex_team);
+        assert!(
+            state.codex_reviewers,
+            "reviewers stay as codex-reviewers says"
+        );
+        assert!(
+            task.log_lines()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains("the team's writers and leader run on Claude again"))
+        );
     }
 
     #[test]

@@ -58,6 +58,9 @@ pub struct TaskConfig {
     /// 0 keeps every agent until the leader stops it.
     #[serde(default = "default_idle_close_minutes")]
     pub idle_close_minutes: u64,
+    /// When this machine counts as too busy to start another agent.
+    #[serde(default)]
+    pub host: crate::host_load::HostLimits,
     /// Replaced by the devws page (`web.rs`, one port for the machine):
     /// read, so a task file that has it still loads, and never written.
     #[serde(default, skip_serializing)]
@@ -324,6 +327,7 @@ mod tests {
             max_attempts: crate::task::DEFAULT_MAX_ATTEMPTS,
             max_seats: crate::task::DEFAULT_MAX_SEATS,
             idle_close_minutes: crate::task::DEFAULT_IDLE_CLOSE_MINUTES,
+            host: Default::default(),
             references_port: None,
             check_profiles: Default::default(),
             lanes: Vec::new(),

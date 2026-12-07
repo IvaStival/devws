@@ -35,6 +35,10 @@ pub(crate) fn board() -> Board {
             credit: None,
         }],
         switches: vec![],
+        host_busy: None,
+        slices: vec![],
+        reviewed: false,
+        codex_team: false,
         opencode: Default::default(),
         group_models: Default::default(),
         default_models: Default::default(),
@@ -1446,6 +1450,156 @@ fn the_accounts_card_sits_under_the_leader_with_a_switch_for_each() {
 }
 
 #[test]
+fn slices_waiting_for_the_user_are_under_needs_you() {
+    use crate::slices::{Card, CardKind};
+    let mut board = board();
+    let card = |id: &str, kind| Card {
+        id: id.into(),
+        title: format!("Slice {id}"),
+        kind,
+        open: vec!["apps/desktop/dev.sh".into()],
+        steps: vec!["Add 127.0.0.1:8080".into()],
+        expect: vec!["The mock board is listed".into()],
+        assumed: vec!["Units → percent".into()],
+        unverified: vec![],
+    };
+    board.slices = vec![
+        card("M01", CardKind::Check),
+        card("M02", CardKind::Start),
+        card("M03", CardKind::Questions(2)),
+    ];
+    let rows = entries(&board, View::Overview, false, &[], None);
+    let row = |id: &str| {
+        rows.iter()
+            .find(|row| row.id == id)
+            .unwrap_or_else(|| panic!("no {id}"))
+    };
+    assert!(
+        row("slice:M01").label.contains("check slice M01"),
+        "{}",
+        row("slice:M01").label
+    );
+    let detail = &row("slice:M01").detail;
+    for wanted in [
+        "Open\n- apps/desktop/dev.sh",
+        "Expect\n- The mock board is listed",
+        "The leader assumed (look at these)\n- Units → percent",
+    ] {
+        assert!(detail.contains(wanted), "{wanted:?} in {detail}");
+    }
+    assert!(row("slice:M02").label.contains("slice M02 is next"));
+    assert!(
+        row("slice:M03")
+            .label
+            .contains("grilling you on slice M03: 2 questions")
+    );
+    let needs_you = rows
+        .iter()
+        .position(|row| row.id == "heading:NEEDS YOU")
+        .unwrap();
+    assert!(rows.iter().position(|row| row.id == "slice:M01").unwrap() > needs_you);
+}
+
+#[test]
+fn a_busy_machine_shows_why_new_agents_wait() {
+    let mut board = board();
+    let find = |board: &Board| {
+        entries(board, View::Overview, false, &[], None)
+            .into_iter()
+            .find(|entry| entry.id == "host")
+    };
+    assert!(find(&board).is_none(), "no card while the machine has room");
+    board.host_busy = Some("this machine is busy: load 2.3 per CPU (limit 1.5)".into());
+    let card = find(&board).expect("a HOST card");
+    assert!(card.label.contains("new agents wait"), "{}", card.label);
+    assert!(card.detail.contains("load 2.3 per CPU"), "{}", card.detail);
+}
+
+#[test]
+fn the_leader_accounts_switch_the_codex_team_of_a_reviewed_task() {
+    use crate::board::AccountSwitch;
+    let switch = |name: &str, kind, can_lead| AccountSwitch {
+        name: name.into(),
+        enabled: true,
+        five_hour: None,
+        week: None,
+        leader_on: false,
+        leader: true,
+        can_lead,
+        senior: true,
+        floor: true,
+        kind,
+    };
+    let rows_of = |board: &Board| entries(board, View::Overview, false, &[], None);
+    let find = |rows: &[Entry], id: &str| rows.iter().position(|entry| entry.id == id);
+    let mut board = board();
+    board.reviewed = true;
+    board.switches = vec![
+        switch("claude", crate::providers::Kind::Claude, true),
+        switch("codex", crate::providers::Kind::Codex, false),
+    ];
+
+    let rows = rows_of(&board);
+    let row = &rows[find(&rows, "codex-team").expect("a Codex team row")];
+    assert!(
+        row.label.starts_with("[○━━ off]  Codex team"),
+        "{}",
+        row.label
+    );
+    assert!(
+        row.label.contains("Codex may not lead or write here"),
+        "{}",
+        row.label
+    );
+    assert!(
+        row.detail.contains("read host files") && row.detail.contains("restart"),
+        "{}",
+        row.detail
+    );
+    // Codex is listed to lead even before the Codex team is on: its row says
+    // what turning it on takes, so the switch is where the user looks.
+    let codex = &rows[find(&rows, "group:cto:codex").expect("Codex is offered to lead")];
+    assert!(
+        codex.label.contains("off · needs the Codex team"),
+        "{}",
+        codex.label
+    );
+    assert!(codex.detail.contains("read host files"), "{}", codex.detail);
+    assert!(find(&rows, "heading:LEADER ACCOUNTS") < find(&rows, "codex-team"));
+    assert!(find(&rows, "codex-team") < find(&rows, "heading:SENIOR ACCOUNTS"));
+
+    board.codex_team = true;
+    board.switches[1].can_lead = true;
+    let rows = rows_of(&board);
+    let row = &rows[find(&rows, "codex-team").unwrap()];
+    assert!(
+        row.label.starts_with("[━━● on ]  Codex team"),
+        "{}",
+        row.label
+    );
+    assert!(
+        row.label.contains("leader and writers may run on Codex"),
+        "{}",
+        row.label
+    );
+    assert!(find(&rows, "group:cto:codex").is_some());
+
+    board.reviewed = false;
+    assert_eq!(
+        find(&rows_of(&board), "codex-team"),
+        None,
+        "a legacy task has no Codex team"
+    );
+    board.reviewed = true;
+    board.switches.truncate(1);
+    assert_eq!(
+        find(&rows_of(&board), "codex-team"),
+        None,
+        "no account runs Codex"
+    );
+}
+
+#[test]
 fn each_worker_group_has_its_own_account_switches_and_opencode_is_floor_only() {
     use crate::board::AccountSwitch;
     let mut board = board();
@@ -1524,7 +1678,7 @@ fn each_worker_group_has_its_own_account_switches_and_opencode_is_floor_only() {
     assert!(label("group:senior:codex").starts_with("[━━● on ]  codex"));
     assert!(label("group:floor:codex").starts_with("[○━━ off]  codex"));
     assert!(
-        label("group:senior:claude").contains("held off globally"),
+        label("group:senior:claude").contains("off in ACCOUNTS above"),
         "{}",
         label("group:senior:claude")
     );
@@ -1541,7 +1695,7 @@ fn each_worker_group_has_its_own_account_switches_and_opencode_is_floor_only() {
         .iter()
         .find(|entry| entry.id == "opencode:floor")
         .unwrap();
-    assert!(floor.label.starts_with("[○━━ off]") && floor.label.contains("held off globally"));
+    assert!(floor.label.starts_with("[○━━ off]") && floor.label.contains("off in ACCOUNTS above"));
 }
 
 #[test]
@@ -1722,6 +1876,37 @@ fn a_needs_you_row_already_opened_or_answered_no_longer_calls() {
 }
 
 #[test]
+fn a_milestone_shows_what_it_did_not_verify() {
+    use crate::board_plan::PlanPart;
+    let mut board = board();
+    board.plan = vec![PlanPart {
+        id: "m1".into(),
+        version: "1.0.0".into(),
+        title: "Desktop app".into(),
+        description: None,
+        unverified: vec![
+            "not run on macOS".into(),
+            "mock firmware stays 1.0.0".into(),
+        ],
+        items: vec![],
+    }];
+    let rows = entries(&board, View::Plan, false, &[], None);
+    let row = rows
+        .iter()
+        .find(|row| row.id == "unverified:m1")
+        .expect("a not-verified row under the milestone");
+    assert!(
+        row.label
+            .contains("not verified: not run on macOS; mock firmware stays 1.0.0"),
+        "{}",
+        row.label
+    );
+    board.plan[0].unverified.clear();
+    let rows = entries(&board, View::Plan, false, &[], None);
+    assert!(!rows.iter().any(|row| row.id == "unverified:m1"));
+}
+
+#[test]
 fn the_plan_view_says_what_each_code_builds_and_what_serves_it_now() {
     use crate::board_plan::{Helper, PlanItem, PlanPart, PlanTests};
     let mut board = board();
@@ -1766,6 +1951,7 @@ fn the_plan_view_says_what_each_code_builds_and_what_serves_it_now() {
         version: "1.134.0".into(),
         title: "Ledger Live/History workspaces".into(),
         description: None,
+        unverified: vec![],
         items: vec![
             item(
                 "D3",
@@ -1843,6 +2029,7 @@ fn the_overview_says_what_is_being_built_now_in_plain_words() {
             version: "1.134.0".into(),
             title: "Ledger workspaces".into(),
             description: None,
+            unverified: vec![],
             items: vec![item("D6", "Ledger runbook", Some(StepStatus::Accepted))],
         },
         PlanPart {
@@ -1852,6 +2039,7 @@ fn the_overview_says_what_is_being_built_now_in_plain_words() {
             description: Some(
                 "The old observations screens go; their reads move to the new pages.".into(),
             ),
+            unverified: vec![],
             items: vec![
                 item("E0", "Already done", Some(StepStatus::Accepted)),
                 e1,
@@ -2129,6 +2317,7 @@ fn a_step_tells_what_it_does_which_files_and_the_latest_from_its_agent() {
         version: "1.2.0".into(),
         title: "Refactor foundation".into(),
         description: None,
+        unverified: vec![],
         items: vec![PlanItem {
             id: "FR-METRICS".into(),
             title: "Serve KPI tiles per system".into(),

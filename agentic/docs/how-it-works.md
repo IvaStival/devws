@@ -179,10 +179,10 @@ a container on its own snapshot. Its edits become real only through
 | Decision | Who | How |
 |---|---|---|
 | The first baseline | you | the leader asks; `confirm` + `approve` after your yes |
-| Goal, non-goals, decisions, scopes; a milestone added, removed or renamed, or an item taken out of one | you | same; the board shows what the revision changes under NEEDS YOU |
+| Goal, non-goals, decisions, scopes; a milestone added, removed or renamed, or an item not accepted yet taken out of one | you | same; the board shows what the revision changes under NEEDS YOU |
 | Removing an item, taking protected tests away, changing whether an item writes tests | you | same |
 | Weakening a check (changing or removing one you approved) | you | same |
-| How a step is carried out (its files, behavior, acceptance details, tests), new steps, more work in a milestone, new checks | leader | approves itself, tells you in its next summary |
+| How a step is carried out (its files, behavior, acceptance details, tests), new steps, more work in a milestone, an accepted item that stays in the plan taken out of a milestone, new checks | leader | approves itself, tells you in its next summary |
 | More attempts for a step | leader | `allow_attempts` with the cause; you can also run `devagentics task attempts` |
 | Retrying a step for the same cause with the same approach | you | `devagentics task attempts` lets one order through; otherwise the leader changes the approach or closes the step |
 | Workers past the 95% usage guard | you | `set_usage_limit_approval` records your answer |
@@ -191,14 +191,18 @@ a container on its own snapshot. Its edits become real only through
 | Everything else: orders, agents, reviews, accepting | leader | its own tools |
 
 `application_workflow` → `status` → `proposal_approval.needs_user` tells the
-leader which way a pending revision goes.
+leader which way a pending revision goes. Bookkeeping is the leader's: taking
+an item whose step is accepted, and which stays in the plan, out of a
+milestone (another item replaced it there). Its work is done and kept; the
+leader tells you in its next summary. An item not accepted yet, or removed
+from the plan, is still yours.
 
 ## The leader's tools
 
 | Tool | What it does | When the leader uses it |
 |---|---|---|
 | `task_status` | The plan, repos, agents and states, steps, accounts and limits, what waits for you, the recent log | First, after a pause, whenever unsure |
-| `application_workflow` | The reviewed workflow, by `action`: `status`, `propose`/`amend` a revision, `answer`, `confirm`/`approve`, `milestones`, `review_request`, `runner_configure`, `image_build`, `image_check`, `runner_images`, `leader_inbox`/`inbox_ack`, `recover_turn`, `validate_milestone`, `project_overview`, `preflight_retry`, `provision_roles`, `preview_adoption`/`adopt` | Planning, revisions, its inbox, reviews, the runner |
+| `application_workflow` | The reviewed workflow, by `action`: `status`, `propose`/`amend` a revision, `answer`, `confirm`/`approve`, `milestones`, `review_request`, `runner_configure`, `image_build`, `image_check`, `runner_images`, `leader_inbox`/`inbox_ack`, `recover_turn`, `validate_milestone`, `diagnose`, `project_overview`, `preflight_retry`, `provision_roles`, `preview_adoption`/`adopt` | Planning, revisions, its inbox, reviews, the runner |
 | `approve_plan` | Records your approval of the plan | Only after your yes |
 | `spawn_agent` | Starts a role in a repo or lane | When a lane or a review needs an agent |
 | `stop_agent` | Ends an agent; its worktree is free | When its work is done, or to replace it |
@@ -428,7 +432,27 @@ What the leader can see:
 - `task_status` `failures`: why each open step failed before;
 - `snapshot_path`: why a file is or isn't in a container;
 - a lost worker's last error, in its "panel is gone" message;
+- `application_workflow` `diagnose` (`input.item`): the records behind an
+  item's milestone verdict: its step, plan role, merge record, every order
+  with its agent's role and whether it writes, the reviews, and the verdict
+  with every reason;
 - `task_status`, `read_log`, `leader_inbox`.
+
+**A milestone says what it did not verify.** Before calling a milestone
+done, the leader records what its checks did not cover
+(`application_workflow` `milestone_unverified`: "not run on macOS", "the mock
+always reports version 1.0.0"). The board's PLAN view shows it under the
+milestone, and `open_prs` adds a **Not verified** section to each pull
+request, so passing checks are not read as more than they are.
+
+**Every refusal explains itself.** A message the leader or a worker can get
+names the item it is about (step, order, milestone, image), the rule it
+breaks, and what fixes it, so the leader acts on it without asking the user
+to relay it. `milestone implementation lacks reviewed integration:
+desktop-design: the plan gives it to executor, but its last order o63 was
+ui-designer-1's (ui-designer); writer order o26 by executor-1 was never
+integrated` is the bar; a bare `milestone has missing review evidence` is a
+bug. New refusals come with a test on their wording.
 
 When those point at devAgentics itself, the leader escalates. Then read
 `~/.devagentics/tasks/<id>/log.jsonl`, the run folders under `checks/` and

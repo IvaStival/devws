@@ -280,6 +280,9 @@ pub mod tests {
         // could not merge.
         run(dir.path(), &["config", "user.name", "t"]);
         run(dir.path(), &["config", "user.email", "t@t"]);
+        // Nor the user's global ignores: tests commit files like `.env`
+        // that a personal `core.excludesFile` would leave out.
+        run(dir.path(), &["config", "core.excludesFile", "/dev/null"]);
         commit_file(dir.path(), "README.md", "hello\n", "first");
         dir
     }

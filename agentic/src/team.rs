@@ -179,6 +179,11 @@ impl Team<'_> {
                 );
             }
         }
+        // Another agent on a machine past its CPUs or memory slows every
+        // agent and check already running.
+        if let Some(reason) = crate::host_load::busy_now(&config.host) {
+            bail!("{} cannot start now: {reason}", role.name);
+        }
         let kind = self
             .devws
             .agent_kind(&role.agent)

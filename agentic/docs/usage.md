@@ -200,8 +200,8 @@ group's, with each group's picked model).
 These are the global switches. Under them, **LEADER ACCOUNTS**, **SENIOR
 ACCOUNTS** and **FLOOR ACCOUNTS** have a switch per account for that group of
 this task: an agent starts only on an account that is on both globally and for
-its group (a group switch that is on while the global one is off reads `held
-off globally`). Each group keeps at least one account on.
+its group (a group switch that is on while the global one is off reads `off
+in ACCOUNTS above`). Each group keeps at least one account on.
 
 LEADER ACCOUNTS lists the accounts that can lead this task. The leader never
 starts on, moves to or is picked onto an account that is off for it, even
@@ -209,6 +209,45 @@ when its own has run out, while the workers may keep using that account.
 Turned off for the account it leads on now, the leader moves to its other
 program once its turn is over; when that one cannot take over, the switch
 stays on and the board says why.
+
+In a reviewed task Codex leads and runs writers only once you put the team
+on Codex, because Codex cannot turn its shell off: a worker's writes stay in
+its snapshot and nothing has network, but its shell can read host files.
+Until then LEADER ACCOUNTS lists each Codex account as `off · needs the
+Codex team`, and Space on it turns the team on: one switch lets Codex lead.
+The **Codex team** row switches it either way, as
+`devagentics task codex-team <task> on|off` does,
+and the leader hears it. Codex reviewers come on with it. The leader moves to
+Codex only when a Codex account is on for the leader and the leader restarts.
+
+## Validated slices
+
+A new reviewed task is worked in **validated slices**: wrong small, wrong
+cheap. The leader first grills you about the whole system, then agrees the
+**slice map** with you: how many slices, what each one lets you see, and
+which ones build on which. Nothing is ordered before you approve it.
+
+- **A slice** holds at most 3 steps and ends in a **check card** you can do
+  in five minutes: what to open, at most 5 steps, and what you should see.
+  Work you would not see (refactors, test setup, images) is an *internal*
+  slice that checks and reviewers validate without you.
+- **Starting it is yours** (NEEDS YOU, the devws page's Slices section, or
+  `devagentics slice start`): **Grill me** (the leader asks at most 7
+  questions in its pane, each with its recommendation), **Add a note**, or
+  **Go** (the leader goes on its recommendations, listed on the check card
+  as assumptions).
+- **Checking it is yours** once its steps are accepted and its checks pass:
+  **Yes** (what builds on it may start), **Change** with a note (it becomes
+  a small follow-up slice; nothing done is reset), or **No** (its merges are
+  reverted on the task branch and it starts again; a revert that would
+  conflict with later work is refused, so you answer Change instead).
+- Slices that build on one you have not checked wait; independent ones go
+  on, with at most 2 waiting for your check at once. Silence is never a Yes.
+- Changing the slice map is yours; only the follow-up of your own Change is
+  the leader's.
+
+`devagentics task slices <task> off` works a task in milestones as before;
+`on` makes an existing task plan its remaining work as slices.
 
 OpenCode is offered to the floor only. The `opencode` row under ACCOUNTS is
 OpenCode's global switch and the one under FLOOR ACCOUNTS its floor switch.
@@ -269,7 +308,12 @@ waiting for you takes it as your answer.
   again.
 - At most `max_agents` writers running (6), and as many read-only agents
   (planners, reviewers) apart, so an idle senior never keeps a writer from
-  starting. An agent with nothing open (no order, message, question or review, and for a
+  starting. No new agent starts while this machine is busy: a 1-minute load
+  above 1.5 per CPU or under 10% memory free (`task.toml` `[host]`
+  `load_per_cpu`, `memory_free_percent`). The leader is told why, the board
+  shows a HOST card, and an idle agent can still be reused. Check containers
+  are counted against Docker's own CPUs and memory (on macOS, Docker
+  Desktop's VM), so they never overcommit it. An agent with nothing open (no order, message, question or review, and for a
   writer no step waiting to merge) is closed after `idle_close_minutes` (30, in
   `task.toml`; 0 keeps them), a reviewer after 5: idle, it uses no tokens but
   holds memory, and woken hours later it pays for its whole conversation again.
@@ -325,6 +369,11 @@ waiting for you takes it as your answer.
 | `devagentics task leader <folder>` | The devws agent that leads the worktree's team now, or the leader role's with no task yet |
 | `devagentics task approve <task>` | Approve the plan (the leader does it when you say yes) |
 | `devagentics task status <task>` | Where the team stands, as JSON |
+| `devagentics task slices <task> on\|off` | Work the task in validated slices (on by default for new reviewed tasks): small slices you check before what builds on them starts |
+| `devagentics slice list <task>` | Each slice: its check card, your start choice, the leader's questions, your verdicts and why it waits |
+| `devagentics slice start <task> <milestone> --grill\|--note "…"\|--go` | Start a slice: be grilled first, add a note, or let the leader go on its recommendations |
+| `devagentics slice verdict <task> <milestone> yes\|change\|no [--note "…"]` | Your verdict on a slice's check card |
+| `devagentics task report <task> [--json]` | What delegating each step cost: attempts, orders, agents, wall time and the workers' tokens (from their turns), with how many steps were accepted on the first try; the leader reads it as `application_workflow` `delegation_report` |
 | `devagentics task pause\|resume\|cancel <task>` | Stop new deliveries and agents; start again the agents whose panels went; stop every agent |
 | `devagentics task list` | The tasks |
 | `devagentics leader switch <task> [--reason "<why>"]` | Move the leader to its other program once its turn is over |

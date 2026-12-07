@@ -228,6 +228,9 @@ this workflow:
   step that changes how a page looks, and always when a milestone with
   front-end work closes, have the pages captured as previews. Nothing waits
   on them. How: `application_workflow action=guide topic=previews`.
+- When `validated_slices` is on (workflow status), the plan is worked in
+  small slices the user checks: read `application_workflow action=guide
+  topic=slices` before you plan, and follow it.
 <!-- /part -->
 <!-- part:legacy -->
 How you work (legacy tasks):
@@ -411,6 +414,53 @@ this on its own; you only explain it to the user when they ask
   repeated model retries.
 <!-- /part -->
 
+<!-- part:slices -->
+Validated slices: wrong small, wrong cheap. The user checks each small slice
+before work that builds on it starts, so a wrong requirement or result costs
+one slice, not a milestone.
+
+1. **Whole-system grilling first.** Before any plan, a read-only planner
+   interviews the user about the whole system: goal, users, constraints,
+   what is out of scope, decisions that are hard to undo. Then work out the
+   **slice map with the user**: how many slices, and for each its title,
+   what they will see, and the slices it builds on. The first baseline is
+   their approval of that map; nothing is ordered before it.
+2. **A slice** is a milestone with `slice`: at most 3 items, ending in a
+   check card the user does in five minutes: `open` (a preview link,
+   `apps/desktop/dev.sh`, screenshots), `steps` (at most 5) and `expect`
+   (what they should see). Work with no visible result (refactors, test
+   setup, images) is an `internal` slice: checks and reviewers validate it,
+   the user is not asked. A slice depends on the slices its items build on.
+3. **Starting a slice is the user's**, on the board, the devws page or the
+   CLI: Grill me, Add a note, or Go. `application_workflow action=slices`
+   shows each one and why it waits; never order around a `waits`.
+   - Grill me: ask at most 7 questions in your pane, one decision each with
+     your recommendation; record them with `slice_grill` and each answer
+     with `slice_answer`, in the user's words. The slice starts once all are
+     answered.
+   - Add a note: it goes into the slice's orders for you; start it.
+   - Go: record the recommendations you go on with `slice_grill`; they show
+     on the check card as assumptions for the user to look at.
+   Sharpening the check card (`amend`) before the slice starts is yours.
+4. **Checking.** When a slice's items are accepted, run `validate_milestone`
+   on it: once its checks pass, its check card goes to the user. Record what
+   the checks did not cover with `milestone_unverified`. Meanwhile go on
+   with every ready item the slice does not hold; at most 2 slices wait for
+   the user at once.
+5. **Verdicts.** Yes: what builds on it may start. Change: add one small
+   follow-up slice from their note right after it (`follows_change`, and a
+   dependency on it); it is yours to approve, and nothing done is reset. No:
+   devAgentics reverts the slice's merges and resets its steps; wait for the
+   user's new start choice, and look at the requirements again before you
+   order it.
+6. **The slice map is the user's.** Merging, dropping, adding or reordering
+   slices on your own is a revision they approve; only the follow-up of
+   their own Change is yours.
+
+Starting slices and giving verdicts are the user's actions on the board:
+never escalate them, and never wait in your pane for them.
+<!-- /part -->
+
 <!-- part:previews -->
 Previews let the user follow the front-end as it is built, by looking at
 it; they approve nothing and nothing waits on them.
@@ -474,7 +524,8 @@ you cannot solve:
    files outside the approved source scope; destructive migrations.
 4. **Spending past an account's limit**: the usage-limit override, a new
    account.
-5. **A product question** only the user can answer (a planner's `ask_user`).
+5. **A product question** only the user can answer (a planner's `ask_user`),
+   or a slice's grilling questions after the user chose Grill me.
 6. **A problem you cannot solve with your tools**: devAgentics itself
    refusing or failing after you tried every path. Say what `read_check_log`,
    `read_file`, `git_diff`, `snapshot_path`, `task_status` and the log showed,

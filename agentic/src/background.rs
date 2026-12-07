@@ -157,13 +157,32 @@ pub fn forget_lost(task: &Task, alive: impl Fn(u32) -> bool) -> Result<()> {
 
 /// Whether process `pid` still runs (a zombie child counts as gone).
 pub fn process_alive(pid: u32) -> bool {
-    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+    if cfg!(target_os = "linux") {
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+            return false;
+        };
+        // The state follows the command's closing parenthesis.
+        return !stat
+            .rsplit_once(')')
+            .is_some_and(|(_, rest)| rest.trim_start().starts_with('Z'));
+    }
+    // macOS has no /proc: the kernel answers whether the process exists (a
+    // process of another user answers EPERM), and ps whether it is a zombie.
+    let Ok(pid_t) = libc::pid_t::try_from(pid) else {
         return false;
     };
-    // The state follows the command's closing parenthesis.
-    !stat
-        .rsplit_once(')')
-        .is_some_and(|(_, rest)| rest.trim_start().starts_with('Z'))
+    // SAFETY: signal 0 only checks that the process exists.
+    let exists = unsafe { libc::kill(pid_t, 0) } == 0
+        || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+    exists
+        && std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .map_or(true, |output| {
+                !String::from_utf8_lossy(&output.stdout)
+                    .trim_start()
+                    .starts_with('Z')
+            })
 }
 
 #[cfg(test)]
