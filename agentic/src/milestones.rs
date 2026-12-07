@@ -67,18 +67,48 @@ fn validate_item(state: &State, item: &str) -> Result<()> {
         .items
         .get(item)
         .context("milestone contract missing")?;
-    let mut orders = state.orders.iter().rev().filter(|order| order.step == item);
-    let latest = orders
-        .next()
-        .context("milestone implementation lacks reviewed integration")?;
+    let orders: Vec<_> = state
+        .orders
+        .iter()
+        .filter(|order| order.step == item)
+        .collect();
+    let latest = orders.last().with_context(|| {
+        format!("milestone implementation lacks reviewed integration: {item} has neither a merge nor an order")
+    })?;
+    // Every reason, so the leader can tell which step to fix and how.
+    let mut reasons = Vec::new();
+    if !latest.delivered || latest.status != OrderStatus::Closed {
+        reasons.push(format!(
+            "its last order {} is not delivered and closed",
+            latest.id
+        ));
+    }
+    if let Some(agent) = state
+        .agent(&latest.agent)
+        .filter(|agent| agent.role != contract.role)
+    {
+        reasons.push(format!(
+            "the plan gives it to {}, but its last order {} was {}'s ({})",
+            contract.role, latest.id, latest.agent, agent.role
+        ));
+    }
+    for order in &orders {
+        match state.agent(&order.agent) {
+            Some(agent) if !agent.writes => {}
+            Some(_) => reasons.push(format!(
+                "writer order {} by {} was never integrated",
+                order.id, order.agent
+            )),
+            None => reasons.push(format!(
+                "order {} was {}'s, an agent the task no longer knows",
+                order.id, order.agent
+            )),
+        }
+    }
     ensure!(
-        latest.delivered
-            && latest.status == OrderStatus::Closed
-            && state
-                .agent(&latest.agent)
-                .is_some_and(|agent| !agent.writes && agent.role == contract.role)
-            && orders.all(|order| state.agent(&order.agent).is_some_and(|agent| !agent.writes)),
-        "milestone implementation lacks reviewed integration"
+        reasons.is_empty(),
+        "milestone implementation lacks reviewed integration: {item}: {}",
+        reasons.join("; ")
     );
     Ok(())
 }
@@ -424,7 +454,24 @@ mod tests {
         writing_order.agent = writer.id.clone();
         state.agents.push(writer);
         state.orders.insert(0, writing_order);
-        let error = validate_item(&state, "audit").unwrap_err();
-        assert!(error.to_string().contains("lacks reviewed integration"));
+        let error = validate_item(&state, "audit").unwrap_err().to_string();
+        assert!(error.contains("lacks reviewed integration"), "{error}");
+        assert!(
+            error.contains("audit: writer order o0 by executor-1 was never integrated"),
+            "the error names the step, the order and its agent: {error}"
+        );
+    }
+
+    #[test]
+    fn a_read_only_order_in_another_role_names_the_plans_role() {
+        let mut state = audit();
+        state.agents[0].role = "ui-designer".into();
+        let error = validate_item(&state, "audit").unwrap_err().to_string();
+        assert!(
+            error.contains(
+                "audit: the plan gives it to planner, but its last order o1 was planner-1's (ui-designer)"
+            ),
+            "{error}"
+        );
     }
 }
