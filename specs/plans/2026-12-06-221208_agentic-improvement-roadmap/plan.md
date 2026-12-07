@@ -2,7 +2,7 @@
 
 - **Date:** 06-12-2026
 - **Branch:** one per phase, from `main` (P1: `fix/green-baseline`)
-- **Status:** In progress (P1)
+- **Status:** Executed (PRs #56–#63, stacked)
 - **Spec:** `spec.md` in this folder
 
 ## Context
@@ -121,3 +121,16 @@ that a failing suite on `main` is fixed first, not ignored.
 1. Each phase's PR passes `./scripts/check.sh`.
 2. Each phase's success criterion from the spec is checked and noted here
    with its PR number.
+
+## Outcome (07-12-2026)
+
+| Phase | PR | Notes |
+| ----- | -- | ----- |
+| P1 Green baseline | #56 | `check.sh` passes on macOS; found a real template-save bug under linked folders |
+| P2 macOS parity | #57 | Reinstall handover verified live; containers now counted against Docker Desktop's VM (4.8 GB, it had been overcommitted up to 4× 4 GB) |
+| P3 Explained refusals | #58 | `diagnose` leader tool; every milestone refusal names item, rule, fix (includes #54) |
+| P4 Load-aware admission | #59 | New agents wait past `[host]` limits; HOST board card; `DEVAGENTICS_HOST_CHECK=off` for integration tests. Progress for long tool calls left for later |
+| P5 Risk-tiered approvals | #60 | Accepted items may leave a milestone without the user; questions were already batched |
+| P6 Fewer switches | #61 | One Space lets Codex lead (includes #55); "off in ACCOUNTS above"; no advanced view needed (rare settings are CLI-only) |
+| P7 Honest milestones | #62 | `milestone_unverified`, PLAN row, PR "Not verified" section |
+| P8 Measure the design | #63 | `task report` / `delegation_report`; Roboto: 48% of steps accepted first try, 3-attempt steps cost ~2× tokens. Leader context per step not recorded |

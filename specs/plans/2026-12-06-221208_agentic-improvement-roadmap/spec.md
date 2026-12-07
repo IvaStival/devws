@@ -2,7 +2,7 @@
 
 - **Date:** 06-12-2026
 - **Branch:** one branch per phase (`fix/green-baseline`, …), each from `main`
-- **Status:** Specified
+- **Status:** Executed
 
 ## Context
 
