@@ -191,7 +191,11 @@ a container on its own snapshot. Its edits become real only through
 | Everything else: orders, agents, reviews, accepting | leader | its own tools |
 
 `application_workflow` → `status` → `proposal_approval.needs_user` tells the
-leader which way a pending revision goes.
+leader which way a pending revision goes. Bookkeeping is the leader's: taking
+an item whose step is accepted, and which stays in the plan, out of a
+milestone (another item replaced it there). Its work is done and kept; the
+leader tells you in its next summary. An item not accepted yet, or removed
+from the plan, is still yours.
 
 ## The leader's tools
 

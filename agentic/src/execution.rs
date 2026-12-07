@@ -1317,7 +1317,7 @@ pub fn confirm(task: &Task, revision: u64, approve: bool) -> Result<()> {
             "resolve open interview/contract questions first"
         );
         if approve {
-            let needs_user = user_approval_needed(&tx.state.application, &application);
+            let needs_user = user_approval_needed_in(&tx.state, &application);
             // A revision of the leader's has no understanding to confirm.
             ensure!(
                 needs_user.is_none() || application.confirmed_revision == Some(revision),
@@ -1501,6 +1501,32 @@ pub fn confirm(task: &Task, revision: u64, approve: bool) -> Result<()> {
 /// behavior, acceptance details, tests) and new steps are the leader's, who
 /// tells the user in its next summary.
 pub fn user_approval_needed(approved: &Application, proposal: &Application) -> Option<String> {
+    user_approval_needed_given(approved, proposal, &BTreeSet::new())
+}
+
+/// `user_approval_needed` for a task: its accepted steps' items may leave a
+/// milestone without the user (`user_approval_needed_given`).
+pub fn user_approval_needed_in(
+    state: &crate::state::State,
+    proposal: &Application,
+) -> Option<String> {
+    let accepted: BTreeSet<String> = state
+        .steps
+        .iter()
+        .filter(|step| step.status == crate::state::StepStatus::Accepted)
+        .map(|step| step.id.clone())
+        .collect();
+    user_approval_needed_given(&state.application, proposal, &accepted)
+}
+
+/// Why the user must approve `proposal`, if they must. An `accepted` item
+/// that stays in the plan may leave a milestone: bookkeeping, its work is
+/// done and kept (another item replaced it there).
+pub fn user_approval_needed_given(
+    approved: &Application,
+    proposal: &Application,
+    accepted: &BTreeSet<String>,
+) -> Option<String> {
     if approved.revision == 0 {
         return Some("it is the first baseline".into());
     }
@@ -1543,7 +1569,8 @@ pub fn user_approval_needed(approved: &Application, proposal: &Application) -> O
     {
         return Some("it changes the plan (goal, non-goals, decisions or scopes)".into());
     }
-    if let Some(why) = milestones_changed(&approved.milestones, &proposal.milestones) {
+    let bookkeeping = |item: &String| accepted.contains(item) && proposal.items.contains_key(item);
+    if let Some(why) = milestones_changed(&approved.milestones, &proposal.milestones, bookkeeping) {
         return Some(why);
     }
     for (repo, old) in &approved.check_configuration {
@@ -1719,6 +1746,7 @@ fn files(globs: &[String]) -> String {
 fn milestones_changed(
     old: &BTreeMap<String, Milestone>,
     new: &BTreeMap<String, Milestone>,
+    may_leave: impl Fn(&String) -> bool,
 ) -> Option<String> {
     if let Some(id) = new.keys().find(|id| !old.contains_key(*id)) {
         return Some(format!("it adds the milestone {id}"));
@@ -1730,7 +1758,7 @@ fn milestones_changed(
         if let Some(item) = before
             .required
             .iter()
-            .find(|item| !after.required.contains(item))
+            .find(|item| !after.required.contains(item) && !may_leave(item))
         {
             return Some(format!("it takes {item} out of the milestone {id}"));
         }
@@ -2109,6 +2137,40 @@ pub mod tests {
             proposal.items.insert("S01-B02".into(), item);
         });
         assert_eq!(user_approval_needed(&approved(), &added), None);
+    }
+
+    // Bookkeeping: an accepted item that stays in the plan, taken out of a
+    // milestone (another item replaced it), is the leader's; its work is done
+    // and kept. An item not accepted yet, or removed from the plan, is yours.
+    #[test]
+    fn an_accepted_item_taken_out_of_a_milestone_is_bookkeeping() {
+        let milestone = approved().milestones.keys().next().unwrap().clone();
+        let taken_out = next(|proposal| {
+            proposal
+                .milestones
+                .get_mut(&milestone)
+                .unwrap()
+                .required
+                .retain(|item| item != "S01-B01");
+        });
+        let accepted = BTreeSet::from(["S01-B01".to_string()]);
+        assert_eq!(
+            user_approval_needed_given(&approved(), &taken_out, &accepted),
+            None
+        );
+        let why = user_approval_needed_given(&approved(), &taken_out, &BTreeSet::new()).unwrap();
+        assert!(why.contains("takes S01-B01 out of the milestone"), "{why}");
+        let removed_from_plan = next(|proposal| {
+            proposal
+                .milestones
+                .get_mut(&milestone)
+                .unwrap()
+                .required
+                .retain(|item| item != "S01-B01");
+            proposal.items.remove("S01-B01");
+        });
+        let why = user_approval_needed_given(&approved(), &removed_from_plan, &accepted).unwrap();
+        assert!(why.contains("removes the item S01-B01"), "{why}");
     }
 
     // More work in a milestone makes it harder to finish, not weaker: like a

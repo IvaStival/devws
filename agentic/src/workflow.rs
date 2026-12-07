@@ -136,11 +136,11 @@ pub fn status(task: &Task) -> Result<Value> {
     // Who approves the pending proposal: the user for a change to what the
     // work is for or what judges it, the leader for the rest.
     let proposal_approval = state.application_proposal.as_ref().map(|proposal| {
-        let why = execution::user_approval_needed(&state.application, proposal);
+        let why = execution::user_approval_needed_in(&state, proposal);
         let changes = execution::changes(&state.application, proposal);
         match why {
             Some(why) => json!({"needs_user": true, "why": why, "changes": changes, "ask": "the board shows the user these changes under NEEDS YOU; ask in plain words: the problem with a concrete example, what each change does, what it must not touch, what yes and what no lead to, and your recommendation"}),
-            None => json!({"needs_user": false, "why": "it changes only how steps are carried out, adds steps, adds work to a milestone or adds checks: confirm nothing, approve it yourself and tell the user in one line of your next summary what changed and why", "changes": changes}),
+            None => json!({"needs_user": false, "why": "it changes only how steps are carried out, adds steps, adds work to a milestone, adds checks, or takes an accepted item that stays in the plan out of a milestone: confirm nothing, approve it yourself and tell the user in one line of your next summary what changed and why", "changes": changes}),
         }
     });
     Ok(
