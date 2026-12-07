@@ -75,6 +75,29 @@ fn tools() -> Vec<Value> {
             &["order"],
         ),
         tool(
+            "pair",
+            "Pair programming with the user, for a step whose every attempt is used (task_status failures next: \"pair with the user\"). Actions: story (input.step: what to show the user first: what the step is for, every try and why it failed, the reviews' findings, where its latest change is; tell them in plain words, propose a fix and wait for their yes); start (input.step, input.text: the fix you agreed on, input.diagnosis as for send_order when it failed: opens the pairing, or its next round after a review asked for changes); execute (input.command: runs in the step's sealed copy of the code, as a worker's execute: edit files and run tests there, explaining each change to the user as you go); checkpoint (input.summary: keeps the edits, within the step's files); check (the step's checks); report (input.summary: reports it done; then review_request as usual); stop (ends the pairing). The user watches and may redirect you at any time.",
+            json!({
+                "action": {"type":"string","enum":["story","start","execute","checkpoint","check","report","stop"]},
+                "step": text("The step's id (story, start)"),
+                "text": text("The fix you and the user agreed on (start)"),
+                "diagnosis": {"type":"object","description":"As send_order's diagnosis {cause, evidence, change[, premise]} (start, when the step failed since its last order)"},
+                "command": text("The shell command (execute)"),
+                "summary": text("What changed (checkpoint, report)"),
+            }),
+            &["action"],
+        ),
+        tool(
+            "reset_seat",
+            "Reset a stale work seat to the task's branch, when no order may run there (\"divergent lane requires a separately reviewed integration\") or a step is tied to a seat you cannot use (\"<step>'s work is in seat N\"). Its old work is kept on a backup branch (uncommitted edits too) and stays readable with git_diff at=<the commit it gives>; the steps whose unaccepted work was there are released, to be ordered in any seat with what to keep from the old work in the order's text. Stop the seat's worker first. Your decision: do not ask the user for it.",
+            json!({
+                "lane": text("The lane"),
+                "seat": { "type": "integer", "description": "The seat's number (1 is the lane's own)" },
+                "reason": text("Why it is reset"),
+            }),
+            &["lane", "seat", "reason"],
+        ),
+        tool(
             "amend_order",
             "Amend an open order allowlist, preserving its identity and base.",
             json!({"order": text("Order ID"), "allowed": globs("Additional allowed paths or globs"), "reason": text("Authorization reason")}),
@@ -967,6 +990,20 @@ impl Server<'_> {
             }
             // Its checks take minutes: they run in the background, and the
             // result comes to the leader's inbox (background.rs).
+            "pair" => Ok(serde_json::to_string(&crate::pairing::call(
+                &self.team(),
+                &string(arguments, "action")?,
+                arguments,
+            )?)?),
+            "reset_seat" => crate::lanes::reset_seat(
+                self.task,
+                &string(arguments, "lane")?,
+                arguments["seat"]
+                    .as_u64()
+                    .and_then(|seat| u32::try_from(seat).ok())
+                    .context("seat must be a whole number")?,
+                &string(arguments, "reason")?,
+            ),
             "run_check" => Ok(serde_json::to_string(&crate::workflow::call(
                 self.task,
                 "run_check",
@@ -1920,6 +1957,8 @@ mod tests {
                 "resume_task",
                 "configure_checks",
                 "run_check",
+                "pair",
+                "reset_seat",
                 "amend_order",
                 "task_status",
                 "approve_plan",

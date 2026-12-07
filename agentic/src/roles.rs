@@ -617,6 +617,21 @@ mod tests {
         );
     }
 
+    // A reviewed task's leader knows the expert and the pairing from its
+    // prompt: the legacy part never reaches it.
+    #[test]
+    fn a_reviewed_leader_is_told_about_the_expert_and_the_pairing() {
+        let reviewed = for_workflow(LEADER, crate::execution::Workflow::Reviewed);
+        assert!(reviewed.contains("After 3 failures") || reviewed.contains("after 3 failures"));
+        assert!(reviewed.contains("`pair` action `story`"));
+        assert!(
+            reviewed.contains("`reset_seat`"),
+            "a stale seat is the leader's"
+        );
+        let legacy = for_workflow(LEADER, crate::execution::Workflow::Legacy);
+        assert!(!legacy.contains("`pair` action"));
+    }
+
     #[test]
     fn every_part_of_the_leader_can_be_read_alone() {
         assert_eq!(

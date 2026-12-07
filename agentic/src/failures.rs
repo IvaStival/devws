@@ -256,10 +256,12 @@ pub fn work_failures(state: &State, step: &str) -> u32 {
     })
 }
 
-/// The factory floor's attempts at a step before an expert takes it over.
-pub const FLOOR_TRIES: u32 = 2;
-/// The expert's attempts before the user decides.
-pub const EXPERT_TRIES: u32 = 2;
+/// The factory floor's attempts at a step before an expert takes it over;
+/// the expert has the rest of the step's attempts, and then the user pairs
+/// with the leader (pairing.rs).
+pub const FLOOR_TRIES: u32 = 3;
+/// What `next_worker` says once every attempt is used.
+pub const PAIR: &str = "pair with the user";
 
 /// The counted failures of `step` whose order went to an agent `of`.
 fn failures_of(state: &State, step: &str, of: impl Fn(&crate::state::Agent) -> bool) -> u32 {
@@ -282,7 +284,7 @@ fn failures_of(state: &State, step: &str, of: impl Fn(&crate::state::Agent) -> b
 /// The failures of the factory floor's work on `step`.
 pub fn floor_failures(state: &State, step: &str) -> u32 {
     failures_of(state, step, |agent| {
-        agent.group() == crate::roles::Group::Floor
+        agent.group() == crate::roles::Group::Floor && !agent.paired
     })
 }
 
@@ -291,22 +293,15 @@ pub fn expert_failures(state: &State, step: &str) -> u32 {
     failures_of(state, step, crate::state::Agent::is_expert)
 }
 
-/// The expert attempts `step` gets: EXPERT_TRIES, or what the user allowed.
-pub fn expert_limit(state: &State, step: &str) -> u32 {
-    state
-        .expert_allowed
-        .get(step)
-        .copied()
-        .unwrap_or(EXPERT_TRIES)
-}
-
 /// Who works on `step` next: the floor, an expert once the floor failed it
-/// FLOOR_TRIES times, or the user's decision once the expert failed too.
-pub fn next_worker(state: &State, step: &str) -> &'static str {
+/// FLOOR_TRIES times, and the user with the leader (PAIR) once every attempt
+/// is used.
+pub fn next_worker(state: &State, step: &str, max_attempts: u32) -> &'static str {
     if state.workflow != crate::execution::Workflow::Reviewed {
         "floor"
-    } else if expert_failures(state, step) >= expert_limit(state, step) {
-        "ask the user"
+    } else if work_failures(state, step) >= crate::orders::attempt_limit(state, step, max_attempts)
+    {
+        PAIR
     } else if floor_failures(state, step) >= FLOOR_TRIES {
         "expert"
     } else {
@@ -315,22 +310,15 @@ pub fn next_worker(state: &State, step: &str) -> &'static str {
 }
 
 /// Refuses `agent` an order of `step` when it is not its turn: the floor
-/// after FLOOR_TRIES failures, an expert after its own limit. The reviewed
-/// workflow's rule: the legacy one keeps its plain attempt limit.
+/// after FLOOR_TRIES failures; the expert, like the floor, once the step's
+/// attempts are used (orders::ensure_attempt_left). The pairing of the user
+/// and the leader has no limit. The reviewed workflow's rule: the legacy one
+/// keeps its plain attempt limit.
 pub fn ensure_may_take(state: &State, step: &str, agent: &crate::state::Agent) -> Result<()> {
-    if state.workflow != crate::execution::Workflow::Reviewed {
+    if state.workflow != crate::execution::Workflow::Reviewed || agent.paired {
         return Ok(());
     }
-    if agent.is_expert() {
-        let failed = expert_failures(state, step);
-        if failed >= expert_limit(state, step) {
-            bail!(
-                "the expert failed {step} {failed} times: ask the user (escalate) in plain words: \
-                 what the step is for, what was tried and why each try failed, and the options. \
-                 Once they allow more attempts (devagentics task attempts), order it again"
-            );
-        }
-    } else if agent.group() == crate::roles::Group::Floor {
+    if agent.group() == crate::roles::Group::Floor {
         let failed = floor_failures(state, step);
         if failed >= FLOOR_TRIES {
             bail!(
@@ -523,7 +511,7 @@ pub fn guidance(step: &str, order: Option<&str>) -> String {
 
 /// The step's failures as `task_status` shows them: what counts, whether the
 /// next order needs a diagnosis, and the newest few.
-pub fn status_json(state: &State, step: &str) -> serde_json::Value {
+pub fn status_json(state: &State, step: &str, max_attempts: u32) -> serde_json::Value {
     let failures = state
         .step_failures
         .get(step)
@@ -548,7 +536,7 @@ pub fn status_json(state: &State, step: &str) -> serde_json::Value {
         "work_failures": work_failures(state, step),
         "floor_failures": floor_failures(state, step),
         "expert_failures": expert_failures(state, step),
-        "next": next_worker(state, step),
+        "next": next_worker(state, step, max_attempts),
         "needs_diagnosis": needs_diagnosis(state, step),
         "failures": newest,
     })
@@ -1131,7 +1119,7 @@ mod tests {
                 index as u64,
             );
         }
-        let status = status_json(&state, "B3");
+        let status = status_json(&state, "B3", 5);
         assert_eq!(status["work_failures"], 4);
         assert_eq!(status["needs_diagnosis"], true);
         assert_eq!(status["failures"].as_array().unwrap().len(), 3);
@@ -1176,7 +1164,7 @@ mod tests {
     }
 
     #[test]
-    fn the_floor_hands_a_step_to_the_expert_and_the_expert_to_the_user() {
+    fn the_floor_hands_a_step_to_the_expert_and_then_to_the_pairing() {
         use crate::roles::Group;
         let agents = [
             ("hammer-1", true, Group::Floor),
@@ -1194,22 +1182,25 @@ mod tests {
         assert!(expert.is_expert() && !hammer.is_expert());
         // A stale check is not the floor's failure.
         assert_eq!(floor_failures(&state, "P-I"), 1);
-        assert_eq!(next_worker(&state, "P-I"), "floor");
+        assert_eq!(next_worker(&state, "P-I", 5), "floor");
         ensure_may_take(&state, "P-I", &hammer).unwrap();
 
-        let state = reviewed_with(
-            &agents,
-            &[
-                ("o1", "hammer-1", FailureKind::ChangesRequested),
-                ("o2", "hammer-1", FailureKind::CheckFailed),
-            ],
-        );
-        assert_eq!(next_worker(&state, "P-I"), "expert");
+        let floor = [
+            ("o1", "hammer-1", FailureKind::ChangesRequested),
+            ("o2", "hammer-1", FailureKind::CheckFailed),
+            ("o3", "hammer-1", FailureKind::CheckFailed),
+        ];
+        let state = reviewed_with(&agents, &floor[..2]);
+        assert_eq!(next_worker(&state, "P-I", 5), "floor");
+        ensure_may_take(&state, "P-I", &hammer).unwrap();
+
+        let state = reviewed_with(&agents, &floor);
+        assert_eq!(next_worker(&state, "P-I", 5), "expert");
         let error = ensure_may_take(&state, "P-I", &hammer)
             .unwrap_err()
             .to_string();
         assert!(
-            error.contains("failed 2 times on the factory floor: start an expert"),
+            error.contains("failed 3 times on the factory floor: start an expert"),
             "{error}"
         );
         ensure_may_take(&state, "P-I", &expert).unwrap();
@@ -1224,30 +1215,28 @@ mod tests {
             "{tried}"
         );
 
-        let mut state = reviewed_with(
-            &agents,
-            &[
-                ("o1", "hammer-1", FailureKind::ChangesRequested),
-                ("o2", "hammer-1", FailureKind::CheckFailed),
-                ("o3", "expert-1", FailureKind::ChangesRequested),
-                ("o4", "expert-1", FailureKind::CheckFailed),
-            ],
-        );
+        // The expert has the rest of the step's attempts, then the user
+        // pairs with the leader.
+        let mut all = floor.to_vec();
+        all.push(("o4", "expert-1", FailureKind::ChangesRequested));
+        let state = reviewed_with(&agents, &all);
+        assert_eq!(next_worker(&state, "P-I", 5), "expert");
+        all.push(("o5", "expert-1", FailureKind::CheckFailed));
+        let mut state = reviewed_with(&agents, &all);
         assert_eq!(expert_failures(&state, "P-I"), 2);
-        assert_eq!(next_worker(&state, "P-I"), "ask the user");
-        let error = ensure_may_take(&state, "P-I", &expert)
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("ask the user"), "{error}");
-        // The user allowed the expert more.
-        state.expert_allowed.insert("P-I".into(), 4);
-        ensure_may_take(&state, "P-I", &expert).unwrap();
-        assert_eq!(next_worker(&state, "P-I"), "expert");
+        assert_eq!(next_worker(&state, "P-I", 5), PAIR);
+        // The user's extra attempt goes to the expert.
+        state.attempt_limits.insert("P-I".into(), 6);
+        assert_eq!(next_worker(&state, "P-I", 5), "expert");
+        // A pairing takes the step at any count.
+        let mut pair = hammer.clone();
+        pair.paired = true;
+        ensure_may_take(&state, "P-I", &pair).unwrap();
+        assert_eq!(floor_failures(&state, "P-I"), 3);
 
         // The legacy workflow keeps its plain attempt limit.
         state.workflow = crate::execution::Workflow::Legacy;
-        state.expert_allowed.clear();
         ensure_may_take(&state, "P-I", &hammer).unwrap();
-        assert_eq!(status_json(&state, "P-I")["next"], "floor");
+        assert_eq!(status_json(&state, "P-I", 5)["next"], "floor");
     }
 }

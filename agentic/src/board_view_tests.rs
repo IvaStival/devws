@@ -674,10 +674,12 @@ fn a_step_past_the_floor_says_who_takes_it_next() {
         step("f", StepStatus::Failed),
         step("x", StepStatus::Rejected),
         step("o", StepStatus::Ordered),
+        step("p", StepStatus::Ordered),
     ];
+    board.step_next.insert("p".into(), "pairing");
     board.step_next.insert("f".into(), "expert");
     board.step_tries.insert("f".into(), (2, 5));
-    board.step_next.insert("x".into(), "ask the user");
+    board.step_next.insert("x".into(), crate::failures::PAIR);
     board.step_next.insert("o".into(), "expert");
     let rows = entries(&board, View::Steps, true, &[], None);
     let tail = |label: &str| {
@@ -692,8 +694,9 @@ fn a_step_past_the_floor_says_who_takes_it_next() {
             .any(|entry| entry.label.contains("f  2/5  title of f")),
         "a row shows its failed and allowed tries"
     );
-    assert_eq!(tail("title of x"), "the expert failed twice: your call");
+    assert_eq!(tail("title of x"), "needs you: pair with the leader");
     assert_eq!(tail("title of o"), "ordered", "the expert is on it already");
+    assert_eq!(tail("title of p"), "pairing with you");
 }
 
 #[test]

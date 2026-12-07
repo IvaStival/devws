@@ -360,6 +360,7 @@ pub fn start(
         "review_request",
         serde_json::json!({"order": order_id, "reviewer": reviewer}),
         command,
+        Some(reviewer),
     )?;
     Ok(serde_json::json!({
         "started": order_id,
@@ -397,12 +398,8 @@ pub fn request(task: &Task, order_id: &str, reviewer: &str) -> Result<Review> {
             .any(|step| step.id == order.step && step.status == StepStatus::Reported),
         "implementation must report passing checks first"
     );
-    // An expert's work is past the step's attempts by design: its own
-    // limit holds it (failures::ensure_may_take).
-    if !state
-        .agent(&order.agent)
-        .is_some_and(crate::state::Agent::is_expert)
-    {
+    // The user's pairing with the leader has no attempt limit.
+    if !state.agent(&order.agent).is_some_and(|agent| agent.paired) {
         crate::orders::ensure_attempt_left(
             &state,
             crate::failures::work_failures(&state, &order.step),

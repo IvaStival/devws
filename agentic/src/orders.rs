@@ -84,19 +84,16 @@ pub fn allow_attempts(task: &Task, step: &str, limit: u32) -> Result<()> {
     )?;
     task.transaction(|tx| {
         tx.state.diagnosis_waivers.insert(step.to_string());
-        // The expert gets a fresh pair of tries.
-        let failed = crate::failures::expert_failures(&tx.state, step);
-        if failed > 0 {
-            tx.state
-                .expert_allowed
-                .insert(step.to_string(), failed + crate::failures::EXPERT_TRIES);
-        }
         // The leader may have ended its turn waiting for this answer.
+        let who = if crate::failures::floor_failures(&tx.state, step) >= crate::failures::FLOOR_TRIES {
+            " (the expert)"
+        } else {
+            ""
+        };
         tx.state.say(
             crate::state::LEADER,
             format!(
-                "The user allowed {step} {limit} attempts in all{}: order it again when you are ready.",
-                if failed > 0 { ", and the expert two more tries" } else { "" }
+                "The user allowed {step} {limit} attempts in all: order it again{who} when you are ready."
             ),
         );
         Ok(())
@@ -121,11 +118,11 @@ pub fn leader_allows_attempts(task: &Task, step: &str, limit: u32, reason: &str)
     anyhow::ensure!(!reason.is_empty(), "say why the next attempt can succeed");
     {
         let state = task.state()?;
-        let failed = crate::failures::expert_failures(&state, step);
+        let failed = crate::failures::floor_failures(&state, step);
         anyhow::ensure!(
-            failed < crate::failures::expert_limit(&state, step),
-            "the expert failed {step} {failed} times: only the user allows more now. Escalate in \
-             plain words: what the step is for, what was tried, why it failed, the options"
+            failed < crate::failures::FLOOR_TRIES,
+            "the factory floor failed {step} {failed} times: only the user allows the expert more. \
+             Once its attempts are used, open pair programming with the user (pair, action story)"
         );
     }
     set_attempt_limit(
@@ -253,6 +250,7 @@ pub fn overlapping_orders<'s>(
             (in_lane
                 && newest
                 && !merged
+                && !state.reset_orders.contains(&order.id)
                 && order.step != step
                 && !checks::disjoint(allowed, &order.allowed))
             .then_some((order, author))
@@ -269,6 +267,10 @@ fn work_in_another_seat<'s>(
 ) -> Option<(&'s crate::state::Order, &'s crate::state::Agent)> {
     writer.lane.as_ref()?;
     let order = state.orders.iter().rev().find(|order| order.step == step)?;
+    // Its seat was reset: the work is not there any more.
+    if state.reset_orders.contains(&order.id) {
+        return None;
+    }
     let author = state.agent(&order.agent)?;
     let merged = state.steps.iter().any(|found| {
         found.id == step && matches!(found.status, StepStatus::Accepted | StepStatus::Closed)
@@ -468,9 +470,8 @@ pub fn send_order(task: &Task, mut request: OrderRequest) -> Result<String> {
                 &id,
                 crate::log::now(),
             )?;
-            // An expert takes over a step past its attempts: its own limit
-            // applies (failures::ensure_may_take).
-            if !agent.is_expert() {
+            // The user's pairing with the leader has no attempt limit.
+            if !agent.paired {
                 let used = crate::failures::work_failures(&tx.state, &request.step);
                 ensure_attempt_left(&tx.state, used, &request.step, max_attempts)?;
             }
@@ -768,10 +769,29 @@ pub fn report(
     summary: &str,
     timeout: Duration,
 ) -> Result<String> {
-    let state = task.state()?;
-    let agent = state
+    let agent = task
+        .state()?
         .agent_in_pane(pane)
         .with_context(|| format!("{pane} is not a team agent's pane"))?
+        .id
+        .clone();
+    report_as(task, &agent, order_id, outcome, summary, timeout)
+}
+
+/// `report` for the agent `agent_id`: the pair agent has no pane
+/// (pairing.rs).
+pub fn report_as(
+    task: &Task,
+    agent_id: &str,
+    order_id: &str,
+    outcome: Outcome,
+    summary: &str,
+    timeout: Duration,
+) -> Result<String> {
+    let state = task.state()?;
+    let agent = state
+        .agent(agent_id)
+        .with_context(|| format!("there is no agent {agent_id}"))?
         .clone();
     let order = authoritative(&state, &agent.id, order_id)?.clone();
     let revision = state.revision(order_id);
@@ -1360,8 +1380,16 @@ pub(crate) fn ensure_contract(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) fn work_in_another_seat_of(
+        state: &crate::state::State,
+        writer: &str,
+        step: &str,
+    ) -> bool {
+        work_in_another_seat(state, state.agent(writer).unwrap(), step).is_some()
+    }
     use crate::checks::tests::{commit_file, repo};
     use crate::home::Home;
     use crate::state::Agent;
@@ -1420,6 +1448,7 @@ mod tests {
                 lost: false,
                 usage: None,
                 shows_references: false,
+                paired: false,
             });
             tx.state.steps.push(Step {
                 id: "p0".to_string(),
@@ -2371,7 +2400,7 @@ mod tests {
     }
 
     // An expert takes a step over with what was tried, may change code, and
-    // once it fails twice only the user allows more.
+    // once the floor failed it only the user allows more.
     #[test]
     fn an_expert_gets_the_history_and_only_the_user_extends_it() {
         let f = fixture(None);
@@ -2407,19 +2436,19 @@ mod tests {
             sent.forbidden
         );
 
-        // Reviewed: the expert failed twice.
+        // Reviewed: the floor failed three times; only the user gives the
+        // expert more.
         f.task
             .transaction(|tx| {
                 tx.state.workflow = crate::execution::Workflow::Reviewed;
                 for number in 0..2 {
                     let mut failed = tx.state.orders[0].clone();
-                    failed.id = format!("o-expert-{number}");
-                    failed.agent = "expert-1".into();
+                    failed.id = format!("o-floor-{number}");
                     tx.state.orders.push(failed);
                     crate::failures::record(
                         &mut tx.state,
                         "s1",
-                        Some(&format!("o-expert-{number}")),
+                        Some(&format!("o-floor-{number}")),
                         crate::failures::FailureKind::CheckFailed,
                         "still red",
                         number,
@@ -2431,10 +2460,20 @@ mod tests {
         let error = leader_allows_attempts(&f.task, "s1", 9, "one more")
             .unwrap_err()
             .to_string();
-        assert!(error.contains("only the user allows more"), "{error}");
+        assert!(
+            error.contains("only the user allows the expert more"),
+            "{error}"
+        );
         allow_attempts(&f.task, "s1", 9).unwrap();
-        assert_eq!(f.task.state().unwrap().expert_allowed["s1"], 4);
-        leader_allows_attempts(&f.task, "s1", 10, "the user allowed the expert more").unwrap();
+        assert!(
+            f.task
+                .state()
+                .unwrap()
+                .queue
+                .iter()
+                .any(|message| message.text.contains("order it again (the expert)")),
+            "the leader hears the expert goes on"
+        );
     }
 
     // A failure that was not the work's (the environment, devAgentics) costs

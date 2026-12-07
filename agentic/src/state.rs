@@ -66,6 +66,10 @@ pub struct State {
     /// Steps that used their attempts, and where devAgentics's one retry of
     /// each stands.
     pub step_retries: std::collections::BTreeMap<String, StepRetry>,
+    /// Orders whose unaccepted work a seat reset left behind
+    /// (lanes::reset_seat): their steps are no longer tied to that seat.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub reset_orders: std::collections::BTreeSet<String>,
     /// Why each step failed, oldest first (failures.rs).
     pub step_failures: std::collections::BTreeMap<String, Vec<crate::failures::Failure>>,
     /// Steps the user let past the same-cause rule once (`task attempts`).
@@ -77,9 +81,6 @@ pub struct State {
     /// The leader's long work running in the background, by key
     /// (background.rs): its tools answer while it runs.
     pub background_runs: std::collections::BTreeMap<String, crate::background::Run>,
-    /// The expert attempts the user allowed a step in all, past the first
-    /// `failures::EXPERT_TRIES` (`task attempts`).
-    pub expert_allowed: std::collections::BTreeMap<String, u32>,
     /// Accounts the user turned off for this task (the board's ACCOUNTS):
     /// no new agent starts on them.
     pub disabled_accounts: std::collections::BTreeSet<String>,
@@ -125,6 +126,10 @@ pub struct State {
     /// The asked move is a restart on the account the leader runs on.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub leader_restart: bool,
+    /// The user asked for the move: it is made at once, not after the
+    /// leader's turn (a leader out of tokens never ends its turn).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub leader_switch_now: bool,
     /// The devws agent the user picked to lead when the team was opened; the
     /// leader's role then runs on it (leader.rs `led_by`). None: the role's.
     pub leader_pick: Option<String>,
@@ -233,6 +238,10 @@ pub struct Agent {
     /// (references.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shows_references: bool,
+    /// The leader's hands in pair programming with the user (pairing.rs):
+    /// it has no panel; the leader edits, checks and reports through it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub paired: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -375,7 +384,7 @@ impl Agent {
     /// A senior that changes the code: it takes over a step the factory
     /// floor keeps failing (failures.rs).
     pub fn is_expert(&self) -> bool {
-        self.group() == Group::Senior && self.writes
+        self.group() == Group::Senior && self.writes && !self.paired
     }
 
     pub fn group(&self) -> Group {

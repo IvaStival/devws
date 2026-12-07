@@ -233,6 +233,7 @@ impl Team<'_> {
                 lost: false,
                 usage: None,
                 shows_references: role.shows_references,
+                paired: false,
             });
             Ok((id, seat))
         })?;
@@ -750,7 +751,7 @@ impl Team<'_> {
         };
         let mut arguments = arguments;
         if !reviewed {
-            let compact = crate::context_limit::flags(
+            let compact = crate::context_limit::for_pane(
                 kind,
                 self.task.state()?.compact_at,
                 role.model.as_deref(),
@@ -1147,7 +1148,7 @@ fn reviewed_adapter(
 /// What a capacity place is for: writers and read-only agents count apart.
 /// The seat a new writer takes: the lowest free one of its lane, up to
 /// `max_seats`. A repo without lanes has one worktree, so one writer.
-fn free_seat(
+pub(crate) fn free_seat(
     state: &crate::state::State,
     repo: &str,
     lane: Option<&str>,
@@ -1212,6 +1213,7 @@ mod tests {
             lost: false,
             usage: None,
             shows_references: false,
+            paired: false,
         };
         let mut state = crate::state::State::default();
         assert_eq!(free_seat(&state, "app", Some("front"), 2).unwrap(), 1);

@@ -649,18 +649,32 @@ and allows one more attempt on its own. If that one fails too, the step is
 and the leader escalates to you; `devagentics task attempts <task> <step>
 <limit>` allows that step more and starts the retry over.
 
-**The expert.** A step the factory floor fails twice (failed checks, reviews
-that ask for changes, failures the leader diagnosed as the work's) is no
-longer the floor's. Stale checks, resets and the environment don't count.
+**The expert.** A step the factory floor fails 3 times (failed checks,
+reviews that ask for changes, failures the leader diagnosed as the work's) is
+no longer the floor's. Stale checks, resets and the environment don't count.
 The leader starts an **expert**: a senior that may change code, on the
 program and model you set for the Seniors on the board, in the step's lane.
 devAgentics adds to its order what was tried before (each attempt, why it
-failed, what changed after it), and the step's attempt limit does not hold
-it. The expert gets 2 tries. If it fails both, the step waits for you: the
-Steps tab shows "the expert failed twice: your call", and the leader must
-explain in plain words what was tried and the options. It cannot allow more
-itself. `devagentics task attempts <task> <step> <limit>` gives the expert 2
-more tries. The expert's role file is `~/.devagentics/roles/expert.md`.
+failed, what changed after it). The expert has the rest of the step's
+attempts (with the default 5, 2 tries); the leader cannot give it more. The
+expert's role file is `~/.devagentics/roles/expert.md`.
+
+**Pair programming.** When every attempt is used, the Steps tab shows "needs
+you: pair with the leader", and the step is yours and the leader's:
+
+1. The leader tells you, in its pane, what the step is for, each try and why
+   it failed, and what the reviewers asked. It proposes a fix and waits.
+2. You settle the fix together.
+3. The leader makes the change while you watch: in the step's own copy of
+   the code, in the same sealed environment the workers use (no network,
+   only the step's files). It says what each change is before the next, and
+   runs the tests there. Type in its pane to stop or redirect it.
+4. The step's checks, the merge check and an independent reviewer follow, as
+   for any work. If the reviewer asks for changes, you pair on them too; no
+   attempt limit holds a pairing. The Steps tab shows "pairing with you".
+
+Rather not pair yet? `+` on the step in the Steps tab (or `devagentics task
+attempts <task> <step> <limit>`) gives the expert one more try.
 
 **Reviews ask for fixes, not for proof.** A review sends work back only with
 a blocking finding about the change: a bug, a missed requirement, or a test

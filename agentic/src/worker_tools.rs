@@ -2289,6 +2289,7 @@ mod tests {
             lost: false,
             usage: None,
             shows_references: false,
+            paired: false,
         };
         task.transaction(|tx| {
             tx.state.agents.push(agent("hammer-1", "hammer", true));
@@ -2383,6 +2384,7 @@ mod tests {
                 lost: false,
                 usage: None,
                 shows_references: false,
+                paired: false,
             });
             tx.state.probe("hammer-1");
             let claimed = tx.state.queue.pop().unwrap();
@@ -2434,6 +2436,7 @@ mod tests {
                 lost: false,
                 usage: None,
                 shows_references: false,
+                paired: false,
             });
             Ok(())
         })
