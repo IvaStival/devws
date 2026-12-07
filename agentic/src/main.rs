@@ -226,6 +226,11 @@ enum Command {
         #[command(subcommand)]
         view: LeaderReadView,
     },
+    /// Your validated slices: list them, and start one
+    Slice {
+        #[command(subcommand)]
+        action: SliceAction,
+    },
     /// The team board and the dispatcher (the workspace's team pane)
     Board {
         task: String,
@@ -317,6 +322,24 @@ enum OrderAction {
         allow: Vec<String>,
         #[arg(long)]
         reason: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum SliceAction {
+    /// Each slice: its check card, your start choice and verdicts, why it waits
+    List { task: String },
+    /// Start a slice: be grilled first, add a note, or let the leader go on
+    /// its recommendations
+    Start {
+        task: String,
+        milestone: String,
+        #[arg(long)]
+        grill: bool,
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(long)]
+        go: bool,
     },
 }
 
@@ -1349,6 +1372,23 @@ fn run() -> Result<()> {
             }
             .serve(std::io::stdin().lock(), std::io::stdout().lock())?;
         }
+        Command::Slice { action } => match action {
+            SliceAction::List { task } => println!(
+                "{}",
+                serde_json::to_string_pretty(&slices::overview(&open(&task)?.state()?))?
+            ),
+            SliceAction::Start {
+                task,
+                milestone,
+                grill,
+                note,
+                go,
+            } => {
+                let (choice, note) = slices::choice_of(grill, note, go)?;
+                slices::start(&open(&task)?, &milestone, choice, note)?;
+                println!("Slice {milestone} started: the leader is told.");
+            }
+        },
         Command::Board {
             task,
             once,

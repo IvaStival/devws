@@ -696,7 +696,7 @@ impl Application {
     }
 
     /// The milestones `id` depends on, directly or through others.
-    fn milestone_ancestors(&self, id: &str) -> BTreeSet<String> {
+    pub(crate) fn milestone_ancestors(&self, id: &str) -> BTreeSet<String> {
         let mut found = BTreeSet::new();
         let mut next: Vec<&String> = self
             .milestones
@@ -1077,6 +1077,9 @@ impl Application {
                     || self.tests_to_build_on(dependency, item, state),
                 "dependency {dependency} is not accepted"
             );
+        }
+        if let Some(why) = crate::slices::hold(state, self, id) {
+            anyhow::bail!(why);
         }
         Ok(item)
     }

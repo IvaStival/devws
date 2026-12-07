@@ -20,6 +20,8 @@ pub struct State {
     pub milestone_unverified: std::collections::BTreeMap<String, Vec<String>>,
     /// The plan is worked in slices the user validates (`slices.rs`).
     pub validated_slices: bool,
+    /// Each slice's run: start choice, questions, verdicts (`slices.rs`).
+    pub slices: std::collections::BTreeMap<String, crate::slices::Record>,
     pub integrations: std::collections::BTreeMap<String, crate::integration::Journal>,
     /// Candidate check results, by merge candidate tree.
     pub candidate_evidence:

@@ -462,6 +462,29 @@ pub fn call(task: &Task, action: &str, input: &Value) -> Result<Value> {
             input["milestone"].as_str().context("milestone required")?,
         )?)?),
         "milestones" => milestones(task),
+        "slices" => Ok(crate::slices::overview(&task.state()?)),
+        "slice_grill" => {
+            let questions: Vec<crate::slices::Question> =
+                serde_json::from_value(input["questions"].clone())
+                    .context("questions required: [{id, question, recommendation}], at most 7")?;
+            crate::slices::grill(
+                task,
+                input["milestone"].as_str().context("milestone required")?,
+                questions,
+            )?;
+            Ok(crate::slices::overview(&task.state()?))
+        }
+        "slice_answer" => {
+            crate::slices::answer(
+                task,
+                input["milestone"].as_str().context("milestone required")?,
+                input["question"].as_str().context("question required")?,
+                input["answer"]
+                    .as_str()
+                    .context("answer required: the user's words")?,
+            )?;
+            Ok(crate::slices::overview(&task.state()?))
+        }
         "delegation_report" => Ok(serde_json::to_value(crate::delegation::report_for(task)?)?),
         "milestone_unverified" => {
             let notes: Vec<String> = input["notes"]
