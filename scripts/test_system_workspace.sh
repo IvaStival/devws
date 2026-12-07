@@ -7,7 +7,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPTS="$ROOT/config/tmuxinator"
 PANEL="$SCRIPTS/system_panel.sh"
-TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/devws-system.XXXXXX")"
+tmp_dir="${TMPDIR:-/tmp}"
+TEST_ROOT="$(mktemp -d "${tmp_dir%/}/devws-system.XXXXXX")"
 REAL_TMUX="$(command -v tmux)"
 SOCKET="devws-system-test-$$"
 

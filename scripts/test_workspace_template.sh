@@ -7,7 +7,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPTS="$ROOT/config/tmuxinator"
-TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/devws-template.XXXXXX")"
+tmp_dir="${TMPDIR:-/tmp}"
+TEST_ROOT="$(mktemp -d "${tmp_dir%/}/devws-template.XXXXXX")"
 REAL_TMUX="$(command -v tmux)"
 SOCKET="devws-template-test-$$"
 
@@ -101,7 +102,7 @@ test_save_keeps_the_panes_commands_and_layout() {
 }
 
 test_a_template_opens_on_another_folder() {
-  local other="$TEST_ROOT/other"
+  local other="$TEST_ROOT/other" other_real
   mkdir -p "$other/api"
   template start watch "$other" dev-again --no-attach >/dev/null 2>&1 || fail "the template did not open"
   wait_for '[ -n "$(sidebar_of dev-again)" ]' || fail "the template's workspace has no sidebar"
@@ -110,7 +111,9 @@ test_a_template_opens_on_another_folder() {
   [ "$(tmux list-panes -t "=dev-again:" -F '#{pane_top}' | sort -u | wc -l | tr -d ' ')" = 1 ] ||
     fail "the panes are not side by side: $(tmux list-panes -t "=dev-again:" -F '#{pane_top} #{pane_left} #{pane_width}')"
   [ "$(tmux display-message -p -t "$(sidebar_of dev-again)" '#{pane_width}')" -le 30 ] || fail "the sidebar is too wide"
-  wait_for 'tmux list-panes -t "=dev-again:" -F "#{pane_current_command} #{pane_current_path}" | grep -qx "sleep $other/api"' ||
+  # tmux reports real paths, and on macOS TEST_ROOT is under the /var link.
+  other_real="$(cd "$other" && pwd -P)"
+  wait_for 'tmux list-panes -t "=dev-again:" -F "#{pane_current_command} #{pane_current_path}" | grep -qx "sleep $other_real/api"' ||
     fail "the program did not run in its folder: $(tmux list-panes -t "=dev-again:" -F '#{pane_current_command} #{pane_current_path}')"
   [ "$(tmux show-options -qv -t "=dev-again:" @devws_template)" = watch ] || fail "the template is not recorded"
   [ "$(tmux show-options -qv -t "=dev-again:" @devws_root)" = "$other" ] || fail "the workspace is not on the folder"

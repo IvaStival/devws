@@ -29,7 +29,7 @@ pub fn has_nothing_open(state: &State, agent: &Agent) -> bool {
             .reviews
             .iter()
             .any(|review| review.reviewer == agent.id && review.verdict.is_none());
-    !busy && !(agent.writes && holds_unmerged_work(state, agent))
+    !(busy || agent.writes && holds_unmerged_work(state, agent))
 }
 
 /// Its newest step is not accepted or closed yet: the work is still in its
