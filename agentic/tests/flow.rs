@@ -365,6 +365,8 @@ esac
             .env("DEVAGENTICS_GH", self.path("bin/gh"))
             .env("DEVAGENTICS_PROGRAM_CLAUDE", self.path("bin/claude"))
             .env("DEVAGENTICS_TEST_DIR", self.dir.path())
+            // How busy the machine running the tests is decides nothing.
+            .env("DEVAGENTICS_HOST_CHECK", "off")
             .env_remove("TMUX_PANE");
         if let Some(pane) = pane {
             command.env("TMUX_PANE", pane);
