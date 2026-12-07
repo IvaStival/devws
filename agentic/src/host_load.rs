@@ -129,12 +129,17 @@ pub fn busy(load: HostLoad, limits: &HostLimits) -> Option<String> {
 }
 
 /// This machine against `limits` now. Tests never depend on how busy the
-/// machine running them is.
+/// machine running them is; `DEVAGENTICS_HOST_CHECK=off` turns the check
+/// off (the integration tests, a machine whose load figures mislead).
 pub fn busy_now(limits: &HostLimits) -> Option<String> {
-    if cfg!(test) {
+    if cfg!(test) || check_is_off(std::env::var("DEVAGENTICS_HOST_CHECK").ok().as_deref()) {
         return None;
     }
     busy(current(), limits)
+}
+
+fn check_is_off(setting: Option<&str>) -> bool {
+    setting.is_some_and(|value| value.eq_ignore_ascii_case("off"))
 }
 
 #[cfg(test)]
@@ -186,6 +191,14 @@ mod tests {
         assert!(reason.contains("load 2.3 per CPU (limit 1.5)"), "{reason}");
         assert!(reason.contains("6% memory free (limit 10%)"), "{reason}");
         assert!(reason.contains("reuse an idle agent, stop one"), "{reason}");
+    }
+
+    #[test]
+    fn the_check_can_be_turned_off() {
+        assert!(check_is_off(Some("off")));
+        assert!(check_is_off(Some("OFF")));
+        assert!(!check_is_off(Some("on")));
+        assert!(!check_is_off(None));
     }
 
     #[test]
