@@ -37,6 +37,9 @@ if ! /bin/pwd -P >/dev/null 2>&1; then
   fi
 fi
 
+# The arguments as given: the runner starts again with them inside the
+# agent's resource limits (agent_limits.sh).
+runner_arguments=("$@")
 agent="${1:-}"
 [ "$#" -eq 0 ] || shift
 extra=""
@@ -62,6 +65,18 @@ link_dir="$(cd "$(dirname "$0")" && pwd)"
 if ! kind="$(agent_kind "$agent")"; then
   printf 'Unsupported devws agent: %s (register it in the devws menu)\n' "$agent" >&2
   exit 2
+fi
+
+# Every agent, and every program its panel starts, runs inside its resource
+# limits: the runner starts again inside them, once, before anything runs.
+# exec keeps the pane's process, which suspend_workspace.sh freezes.
+if [ -z "${DEVWS_IN_LIMITS:-}" ]; then
+  # shellcheck source=agent_limits.sh
+  . "$link_dir/agent_limits.sh"
+  agent_limit_wrapper "$agent"
+  if [ "${#agent_limit_wrapper[@]}" -gt 0 ]; then
+    exec "${agent_limit_wrapper[@]}" env DEVWS_IN_LIMITS=1 "$0" "${runner_arguments[@]}"
+  fi
 fi
 
 extra_args=()

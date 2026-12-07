@@ -313,7 +313,10 @@ waiting for you takes it as your answer.
   `load_per_cpu`, `memory_free_percent`). The leader is told why, the board
   shows a HOST card, and an idle agent can still be reused. Check containers
   are counted against Docker's own CPUs and memory (on macOS, Docker
-  Desktop's VM), so they never overcommit it. An agent with nothing open (no order, message, question or review, and for a
+  Desktop's VM), so they never overcommit it. Every agent panel, and the
+  programs a worker panel starts for its turns, run inside devws's agent
+  resource limits: a systemd slice on Linux, a lower priority on macOS
+  (`devws agent resources`). An agent with nothing open (no order, message, question or review, and for a
   writer no step waiting to merge) is closed after `idle_close_minutes` (30, in
   `task.toml`; 0 keeps them), a reviewer after 5: idle, it uses no tokens but
   holds memory, and woken hours later it pays for its whole conversation again.
