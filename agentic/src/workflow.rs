@@ -462,6 +462,9 @@ pub fn call(task: &Task, action: &str, input: &Value) -> Result<Value> {
             input["milestone"].as_str().context("milestone required")?,
         )?)?),
         "milestones" => milestones(task),
+        "diagnose" => {
+            crate::milestones::diagnose(task, input["item"].as_str().context("item required")?)
+        }
         _ => bail!("unknown workflow action: {action}"),
     }
 }
@@ -897,6 +900,19 @@ mod tests {
         assert!(missing.to_string().contains("image required"), "{missing}");
         let tag = call(&task, "image_check", &json!({"image": "php:8.3"})).unwrap_err();
         assert!(tag.to_string().contains("sha256"), "{tag}");
+    }
+
+    #[test]
+    fn the_leader_diagnoses_an_item_itself() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, _repo) = crate::board::tests::started(&directory);
+        let missing = call(&task, "diagnose", &json!({})).unwrap_err();
+        assert!(missing.to_string().contains("item required"), "{missing}");
+        let unknown = call(&task, "diagnose", &json!({"item": "nothing"})).unwrap_err();
+        assert!(
+            unknown.to_string().contains("no plan item or step nothing"),
+            "{unknown}"
+        );
     }
 
     #[test]

@@ -198,7 +198,7 @@ leader which way a pending revision goes.
 | Tool | What it does | When the leader uses it |
 |---|---|---|
 | `task_status` | The plan, repos, agents and states, steps, accounts and limits, what waits for you, the recent log | First, after a pause, whenever unsure |
-| `application_workflow` | The reviewed workflow, by `action`: `status`, `propose`/`amend` a revision, `answer`, `confirm`/`approve`, `milestones`, `review_request`, `runner_configure`, `image_build`, `image_check`, `runner_images`, `leader_inbox`/`inbox_ack`, `recover_turn`, `validate_milestone`, `project_overview`, `preflight_retry`, `provision_roles`, `preview_adoption`/`adopt` | Planning, revisions, its inbox, reviews, the runner |
+| `application_workflow` | The reviewed workflow, by `action`: `status`, `propose`/`amend` a revision, `answer`, `confirm`/`approve`, `milestones`, `review_request`, `runner_configure`, `image_build`, `image_check`, `runner_images`, `leader_inbox`/`inbox_ack`, `recover_turn`, `validate_milestone`, `diagnose`, `project_overview`, `preflight_retry`, `provision_roles`, `preview_adoption`/`adopt` | Planning, revisions, its inbox, reviews, the runner |
 | `approve_plan` | Records your approval of the plan | Only after your yes |
 | `spawn_agent` | Starts a role in a repo or lane | When a lane or a review needs an agent |
 | `stop_agent` | Ends an agent; its worktree is free | When its work is done, or to replace it |
@@ -428,7 +428,20 @@ What the leader can see:
 - `task_status` `failures`: why each open step failed before;
 - `snapshot_path`: why a file is or isn't in a container;
 - a lost worker's last error, in its "panel is gone" message;
+- `application_workflow` `diagnose` (`input.item`): the records behind an
+  item's milestone verdict: its step, plan role, merge record, every order
+  with its agent's role and whether it writes, the reviews, and the verdict
+  with every reason;
 - `task_status`, `read_log`, `leader_inbox`.
+
+**Every refusal explains itself.** A message the leader or a worker can get
+names the item it is about (step, order, milestone, image), the rule it
+breaks, and what fixes it, so the leader acts on it without asking the user
+to relay it. `milestone implementation lacks reviewed integration:
+desktop-design: the plan gives it to executor, but its last order o63 was
+ui-designer-1's (ui-designer); writer order o26 by executor-1 was never
+integrated` is the bar; a bare `milestone has missing review evidence` is a
+bug. New refusals come with a test on their wording.
 
 When those point at devAgentics itself, the leader escalates. Then read
 `~/.devagentics/tasks/<id>/log.jsonl`, the run folders under `checks/` and
