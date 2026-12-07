@@ -177,3 +177,16 @@ assumptions. The design was settled in a 21-question grilling.
    6. confirm the limit of 2 holds a third independent slice.
 4. **End of P6:** `devagentics task report` shows waits and verdicts.
 5. Each phase's PR body lists what it did not verify.
+
+## Outcome (07-12-2026)
+
+| Phase | PR |
+| ----- | -- |
+| P1 Slice plan fields, validation, approval rules, setting | #64 |
+| P2 Slice start, per-slice grilling, the gate | #65 |
+| P3 Check card, verdicts, board/web/CLI | #66 |
+| P4 No: revert and reset | #67 |
+| P5 Leader guidance, default on | #68 |
+| P6 Report | #69 |
+
+Not verified: the live end-to-end walk on a new task with real agents (Verification 3); each phase is covered by unit tests, the revert by real temporary git repos.

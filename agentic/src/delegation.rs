@@ -38,6 +38,64 @@ pub struct Report {
     /// totals, not in any one step.
     pub shared_agents: Vec<String>,
     pub note: &'static str,
+    /// Each validated slice: how long it waited for the user, and their
+    /// verdicts. Empty for a task without slices.
+    pub slices: Vec<SliceWait>,
+    /// Seconds the team waited for the user's answers and checks, in all.
+    pub user_wait_seconds: u64,
+    /// The user's verdicts: Yes, Change, No.
+    pub verdicts: (usize, usize, usize),
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct SliceWait {
+    pub slice: String,
+    pub title: String,
+    pub internal: bool,
+    /// Rounds it took: a No starts another.
+    pub rounds: u32,
+    pub verdicts: Vec<crate::slices::Verdict>,
+    /// Waiting for the user's check cards, all rounds.
+    pub check_seconds: u64,
+    /// Waiting for the user's answers after Grill me, this round.
+    pub grill_seconds: u64,
+    pub reverted: usize,
+}
+
+/// How long each slice waited for the user and what they said: whether
+/// slices are the right size, and whether checks catch what the user would.
+fn slice_waits(state: &State) -> Vec<SliceWait> {
+    state
+        .application
+        .milestones
+        .iter()
+        .filter_map(|(id, milestone)| {
+            let slice = milestone.slice.as_ref()?;
+            let record = state.slices.get(id).cloned().unwrap_or_default();
+            let grill_seconds = match (&record.start, record.grilled_at) {
+                (Some(start), Some(grilled)) => grilled.saturating_sub(start.at),
+                _ => 0,
+            };
+            Some(SliceWait {
+                slice: id.clone(),
+                title: milestone.title.clone(),
+                internal: slice.internal,
+                rounds: record.round + 1,
+                verdicts: record
+                    .verdicts
+                    .iter()
+                    .map(|verdict| verdict.verdict)
+                    .collect(),
+                check_seconds: record.verdicts.iter().map(|verdict| verdict.waited).sum(),
+                grill_seconds,
+                reverted: record
+                    .verdicts
+                    .iter()
+                    .map(|verdict| verdict.reverted.len())
+                    .sum(),
+            })
+        })
+        .collect()
 }
 
 pub fn report_for(task: &Task) -> Result<Report> {
@@ -177,7 +235,27 @@ pub fn report(state: &State, log: &[Entry], tokens: &BTreeMap<String, u64>) -> R
         .fold((0, 0.0), |(tokens, cost), (more, extra)| {
             (tokens + more, cost + extra)
         });
+    let slices = slice_waits(state);
+    let count = |wanted: crate::slices::Verdict| {
+        slices
+            .iter()
+            .flat_map(|slice| slice.verdicts.iter())
+            .filter(|verdict| **verdict == wanted)
+            .count()
+    };
+    let verdicts = (
+        count(crate::slices::Verdict::Yes),
+        count(crate::slices::Verdict::Change),
+        count(crate::slices::Verdict::No),
+    );
+    let user_wait_seconds = slices
+        .iter()
+        .map(|slice| slice.check_seconds + slice.grill_seconds)
+        .sum();
     Report {
+        slices,
+        user_wait_seconds,
+        verdicts,
         accepted: accepted.len(),
         accepted_first_try: accepted.iter().filter(|step| step.attempts <= 1).count(),
         mean_attempts,
@@ -224,6 +302,37 @@ pub fn text(report: &Report) -> String {
             "Shared across steps (in the totals only): {}",
             report.shared_agents.join(", ")
         ));
+    }
+    if !report.slices.is_empty() {
+        let (yes, change, no) = report.verdicts;
+        lines.push(format!(
+            "Slices: {} · your verdicts {yes} Yes, {change} Change, {no} No · the team waited {}m for you",
+            report.slices.len(),
+            report.user_wait_seconds / 60
+        ));
+        for slice in &report.slices {
+            let said: Vec<String> = slice
+                .verdicts
+                .iter()
+                .map(|verdict| format!("{verdict:?}").to_lowercase())
+                .collect();
+            lines.push(format!(
+                "  {:<10} {:<28} {} round(s)  check {:>4}m  grill {:>4}m  {}{}",
+                slice.slice,
+                slice.title,
+                slice.rounds,
+                slice.check_seconds / 60,
+                slice.grill_seconds / 60,
+                if slice.internal {
+                    "internal"
+                } else if said.is_empty() {
+                    "not checked yet"
+                } else {
+                    ""
+                },
+                said.join(", ")
+            ));
+        }
     }
     lines.push(format!("Note: {}", report.note));
     lines.join("\n")
@@ -282,6 +391,72 @@ mod tests {
         assert_eq!(report.mean_attempts, 2.0);
         assert_eq!((report.worker_tokens, report.worker_cost), (1100, 1.75));
         assert_eq!(report.shared_agents, ["reviewer-1"]);
+    }
+
+    #[test]
+    fn each_slice_shows_how_long_it_waited_for_the_user_and_what_they_said() {
+        use crate::execution::{CheckCard, Milestone, Slice};
+        use crate::slices::{Choice, Record, Start, Verdict, VerdictRecord};
+        let mut state = state();
+        state.application.milestones.insert(
+            "M01".into(),
+            Milestone {
+                version: "1.1.0".into(),
+                title: "Device list".into(),
+                required: vec!["a".into()],
+                slice: Some(Slice {
+                    check: CheckCard {
+                        expect: vec!["it shows".into()],
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+        );
+        let verdict = |verdict, waited, round, reverted: usize| VerdictRecord {
+            verdict,
+            note: None,
+            at: 0,
+            round,
+            waited,
+            reverted: vec!["c".into(); reverted],
+        };
+        state.slices.insert(
+            "M01".into(),
+            Record {
+                round: 1,
+                start: Some(Start {
+                    choice: Choice::Grill,
+                    note: None,
+                    at: 100,
+                }),
+                grilled_at: Some(400),
+                verdicts: vec![
+                    verdict(Verdict::No, 600, 0, 2),
+                    verdict(Verdict::Yes, 120, 1, 0),
+                ],
+                ..Default::default()
+            },
+        );
+        let report = report(&state, &[], &BTreeMap::new());
+        let slice = &report.slices[0];
+        assert_eq!(slice.rounds, 2);
+        assert_eq!(slice.verdicts, [Verdict::No, Verdict::Yes]);
+        assert_eq!(
+            (slice.check_seconds, slice.grill_seconds, slice.reverted),
+            (720, 300, 2)
+        );
+        assert_eq!(report.verdicts, (1, 0, 1));
+        assert_eq!(report.user_wait_seconds, 1020);
+        let text = text(&report);
+        assert!(
+            text.contains(
+                "Slices: 1 · your verdicts 1 Yes, 0 Change, 1 No · the team waited 17m for you"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("M01        Device list"), "{text}");
     }
 
     #[test]

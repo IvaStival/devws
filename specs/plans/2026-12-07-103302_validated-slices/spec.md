@@ -2,7 +2,7 @@
 
 - **Date:** 07-12-2026
 - **Branch:** feat/slices-plan, then one branch per phase (stacked)
-- **Status:** Specified (settled in a 21-question grilling with the user)
+- **Status:** Executed (PRs #64–#69, stacked)
 
 ## Context
 
