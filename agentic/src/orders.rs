@@ -332,6 +332,9 @@ pub fn send_order(task: &Task, mut request: OrderRequest) -> Result<String> {
         request.allowed = item.allowed.clone();
         request.profiles = item.profiles.clone();
         request.forbidden = state.application.order_forbidden(&item, &request.forbidden);
+        if let Some(guidance) = crate::slices::guidance(&state, &request.step) {
+            request.text.push_str(&guidance);
+        }
         Some(item)
     } else {
         None
@@ -480,6 +483,7 @@ pub fn send_order(task: &Task, mut request: OrderRequest) -> Result<String> {
                 );
             }
         }
+        crate::slices::stamp_first_order(&mut tx.state, &request.step, crate::log::now());
         match tx.state.step_mut(&request.step) {
             Some(step) => {
                 step.title = request.title.clone();
@@ -1400,6 +1404,7 @@ mod tests {
             max_attempts: 3,
             max_seats: crate::task::DEFAULT_MAX_SEATS,
             idle_close_minutes: crate::task::DEFAULT_IDLE_CLOSE_MINUTES,
+            host: Default::default(),
             references_port: None,
             check_profiles: Default::default(),
             lanes: Vec::new(),

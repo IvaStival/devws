@@ -55,7 +55,8 @@ fn validate_item(state: &State, item: &str) -> Result<()> {
                         && review.verdict == Some(crate::reviews::Verdict::Approved)
                         && review.candidate == journal.candidate
                 }),
-            "milestone has missing review evidence"
+            "milestone item {item} has a merge record without its approved review: review {} must be approved on the candidate it merged; diagnose {item} shows both",
+            journal.review
         );
         return Ok(());
     }
@@ -66,21 +67,158 @@ fn validate_item(state: &State, item: &str) -> Result<()> {
         .application
         .items
         .get(item)
-        .context("milestone contract missing")?;
-    let mut orders = state.orders.iter().rev().filter(|order| order.step == item);
-    let latest = orders
-        .next()
-        .context("milestone implementation lacks reviewed integration")?;
+        .with_context(|| format!("milestone item {item} has no contract in the plan: drop it from the milestone or add it back"))?;
+    let orders: Vec<_> = state
+        .orders
+        .iter()
+        .filter(|order| order.step == item)
+        .collect();
+    let latest = orders.last().with_context(|| {
+        format!("milestone implementation lacks reviewed integration: {item} has neither a merge nor an order")
+    })?;
+    // Every reason, so the leader can tell which step to fix and how.
+    let mut reasons = Vec::new();
+    if !latest.delivered || latest.status != OrderStatus::Closed {
+        reasons.push(format!(
+            "its last order {} is not delivered and closed",
+            latest.id
+        ));
+    }
+    if let Some(agent) = state
+        .agent(&latest.agent)
+        .filter(|agent| agent.role != contract.role)
+    {
+        reasons.push(format!(
+            "the plan gives it to {}, but its last order {} was {}'s ({})",
+            contract.role, latest.id, latest.agent, agent.role
+        ));
+    }
+    for order in &orders {
+        match state.agent(&order.agent) {
+            Some(agent) if !agent.writes => {}
+            Some(_) => reasons.push(format!(
+                "writer order {} by {} was never integrated",
+                order.id, order.agent
+            )),
+            None => reasons.push(format!(
+                "order {} was {}'s, an agent the task no longer knows",
+                order.id, order.agent
+            )),
+        }
+    }
     ensure!(
-        latest.delivered
-            && latest.status == OrderStatus::Closed
-            && state
-                .agent(&latest.agent)
-                .is_some_and(|agent| !agent.writes && agent.role == contract.role)
-            && orders.all(|order| state.agent(&order.agent).is_some_and(|agent| !agent.writes)),
-        "milestone implementation lacks reviewed integration"
+        reasons.is_empty(),
+        "milestone implementation lacks reviewed integration: {item}: {}",
+        reasons.join("; ")
     );
     Ok(())
+}
+
+/// The leader's `milestone_unverified`: what a milestone's checks did not
+/// verify (not run on the target platform, a mock's limits), shown with it
+/// on the board and in its pull request, so passing checks are not read as
+/// more than they are. An empty list clears it.
+pub fn set_unverified(task: &Task, milestone: &str, notes: &[String]) -> Result<()> {
+    task.transaction(|tx| {
+        record_unverified(&mut tx.state, milestone, notes)?;
+        let what = match tx.state.milestone_unverified.get(milestone) {
+            Some(notes) => format!("milestone {milestone} did not verify: {}", notes.join("; ")),
+            None => format!("milestone {milestone} has no unverified notes"),
+        };
+        tx.log(crate::log::Kind::Leader, None, None, &what);
+        Ok(())
+    })
+}
+
+fn record_unverified(state: &mut State, milestone: &str, notes: &[String]) -> Result<()> {
+    ensure!(
+        state.application.milestones.contains_key(milestone),
+        "unknown milestone {milestone}: application_workflow milestones lists them"
+    );
+    let notes: Vec<String> = notes
+        .iter()
+        .map(|note| note.trim().to_string())
+        .filter(|note| !note.is_empty())
+        .collect();
+    if notes.is_empty() {
+        state.milestone_unverified.remove(milestone);
+    } else {
+        state
+            .milestone_unverified
+            .insert(milestone.to_string(), notes);
+    }
+    Ok(())
+}
+
+/// The leader's `diagnose`: the records behind one plan item's milestone
+/// verdict, read-only, so a refusal is understood without the user relaying
+/// it to whoever maintains devAgentics.
+pub fn diagnose(task: &Task, item: &str) -> Result<serde_json::Value> {
+    diagnosis(&task.state()?, item)
+}
+
+fn diagnosis(state: &State, item: &str) -> Result<serde_json::Value> {
+    let step = state.steps.iter().find(|step| step.id == item);
+    let contract = state.application.items.get(item);
+    ensure!(
+        step.is_some() || contract.is_some(),
+        "no plan item or step {item}: application_workflow status lists the items"
+    );
+    let orders: Vec<_> = state
+        .orders
+        .iter()
+        .filter(|order| order.step == item)
+        .map(|order| {
+            let agent = state.agent(&order.agent);
+            serde_json::json!({
+                "id": order.id,
+                "agent": order.agent,
+                "role": agent.map(|agent| agent.role.clone()),
+                "writes": agent.map(|agent| agent.writes),
+                "delivered": order.delivered,
+                "status": order.status,
+            })
+        })
+        .collect();
+    let order_ids: BTreeSet<&str> = state
+        .orders
+        .iter()
+        .filter(|order| order.step == item)
+        .map(|order| order.id.as_str())
+        .collect();
+    let reviews: Vec<_> = state
+        .reviews
+        .iter()
+        .filter(|review| order_ids.contains(review.order.as_str()))
+        .map(|review| {
+            serde_json::json!({
+                "id": review.id, "order": review.order,
+                "reviewer": review.reviewer, "verdict": review.verdict,
+            })
+        })
+        .collect();
+    let milestones: Vec<_> = state
+        .application
+        .milestones
+        .iter()
+        .filter(|(_, milestone)| milestone.required.iter().any(|required| required == item))
+        .map(|(id, _)| id.clone())
+        .collect();
+    Ok(serde_json::json!({
+        "item": item,
+        "step": step.map(|step| serde_json::json!({"status": step.status, "attempts": step.attempts})),
+        "plan_role": contract.map(|contract| contract.role.clone()),
+        "integration": state.integrations.get(item).map(|journal| serde_json::json!({
+            "review": journal.review, "merged": journal.merged, "accepted": journal.accepted,
+        })),
+        "orders": orders,
+        "reviews": reviews,
+        "required_by_milestones": milestones,
+        "verdict": match validate_item(state, item) {
+            Ok(()) => "ok".to_string(),
+            Err(error) => format!("{error:#}"),
+        },
+    }))
 }
 
 pub fn ready(task: &Task, id: &str) -> Result<bool> {
@@ -124,7 +262,7 @@ fn profiles(
         let contract = application
             .items
             .get(item)
-            .context("milestone contract missing")?;
+            .with_context(|| format!("milestone item {item} has no contract in the plan: drop it from the milestone or add it back"))?;
         let repo = selected.entry(contract.repo.clone()).or_default();
         repo.extend(contract.profiles.iter().cloned());
         repo.extend(
@@ -173,12 +311,13 @@ fn placements(
 pub fn validate(task: &Task, id: &str) -> Result<Evidence> {
     let _operation = task.control_lock()?;
     let state = task.state()?;
-    ensure!(state.application.approved(), "baseline must be approved");
-    let milestone = state
-        .application
-        .milestones
-        .get(id)
-        .context("unknown milestone")?;
+    ensure!(
+        state.application.approved(),
+        "the plan is not approved at its current revision: approve it before validating a milestone"
+    );
+    let milestone = state.application.milestones.get(id).with_context(|| {
+        format!("unknown milestone {id}: application_workflow milestones lists them")
+    })?;
     for item in &milestone.required {
         validate_item(&state, item)?;
     }
@@ -193,7 +332,7 @@ pub fn validate(task: &Task, id: &str) -> Result<Evidence> {
                     .phases
                     .iter()
                     .all(|phase| phase.outcome == crate::check_profiles::Outcome::Passed)),
-            "milestone dependency has not passed integration validation"
+            "milestone {id} depends on {dependency}, which has not passed validation: validate {dependency} first"
         );
     }
     let captured = code(task)?;
@@ -210,7 +349,9 @@ pub fn validate(task: &Task, id: &str) -> Result<Evidence> {
             .repos
             .iter()
             .find(|repo| repo.name == repo_name)
-            .context("unknown milestone repo")?;
+            .with_context(|| {
+                format!("milestone {id} checks repo {repo_name}, which the task does not have")
+            })?;
         let generation = directory
             .file_name()
             .context("missing validation generation")?
@@ -220,7 +361,7 @@ pub fn validate(task: &Task, id: &str) -> Result<Evidence> {
         let definitions = config
             .check_profiles
             .get(&repo_name)
-            .context("final named checks are missing")?;
+            .with_context(|| format!("repo {repo_name} has no named checks for milestone {id}: configure its check profiles"))?;
         for (lane, names) in placements(definitions, &profiles) {
             let checks = definitions.for_lane(lane.as_deref());
             for (name, profile, environment) in crate::check_profiles::named(&checks, names)? {
@@ -266,7 +407,7 @@ pub fn validate(task: &Task, id: &str) -> Result<Evidence> {
         code(task)? == evidence.code
             && configuration(task)? == evidence.configuration
             && task.state()?.application.revision == evidence.baseline,
-        "final integration inputs changed; rerun"
+        "the code, check configuration or plan changed while milestone {id} was validated: validate it again"
     );
     std::fs::write(
         directory.join("evidence.json"),
@@ -279,6 +420,17 @@ pub fn validate(task: &Task, id: &str) -> Result<Evidence> {
         tx.state
             .milestone_evidence
             .insert(id.into(), evidence.clone());
+        // Checked by the machines: now the user checks it.
+        let passed = evidence
+            .phases
+            .iter()
+            .all(|phase| phase.outcome == crate::check_profiles::Outcome::Passed);
+        if passed && crate::slices::card_ready(&mut tx.state, id, crate::log::now()) {
+            tx.state.say(
+                crate::state::LEADER,
+                format!("Slice {id}'s work passed its checks: its check card is with the user (Yes, Change or No). Go on with work it does not hold."),
+            );
+        }
         Ok(())
     })?;
     Ok(evidence)
@@ -402,6 +554,40 @@ mod tests {
     }
 
     #[test]
+    fn a_milestone_records_what_it_did_not_verify() {
+        let mut state = audit();
+        state
+            .application
+            .milestones
+            .insert("m1".into(), crate::execution::Milestone::default());
+        record_unverified(
+            &mut state,
+            "m1",
+            &[
+                " not run on macOS ".into(),
+                "".into(),
+                "mock firmware stays 1.0.0".into(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            state.milestone_unverified["m1"],
+            ["not run on macOS", "mock firmware stays 1.0.0"],
+            "trimmed, blanks dropped"
+        );
+        record_unverified(&mut state, "m1", &[]).unwrap();
+        assert!(
+            !state.milestone_unverified.contains_key("m1"),
+            "an empty list clears it"
+        );
+        let unknown = record_unverified(&mut state, "m9", &["x".into()]).unwrap_err();
+        assert!(
+            unknown.to_string().contains("unknown milestone m9"),
+            "{unknown}"
+        );
+    }
+
+    #[test]
     fn a_completed_read_only_audit_does_not_require_a_merge() {
         let mut state = audit();
         validate_item(&state, "audit").unwrap();
@@ -424,7 +610,51 @@ mod tests {
         writing_order.agent = writer.id.clone();
         state.agents.push(writer);
         state.orders.insert(0, writing_order);
-        let error = validate_item(&state, "audit").unwrap_err();
-        assert!(error.to_string().contains("lacks reviewed integration"));
+        let error = validate_item(&state, "audit").unwrap_err().to_string();
+        assert!(error.contains("lacks reviewed integration"), "{error}");
+        assert!(
+            error.contains("audit: writer order o0 by executor-1 was never integrated"),
+            "the error names the step, the order and its agent: {error}"
+        );
+    }
+
+    #[test]
+    fn diagnose_shows_the_records_behind_an_items_verdict() {
+        let mut state = audit();
+        state.agents[0].role = "ui-designer".into();
+        let report = diagnosis(&state, "audit").unwrap();
+        assert_eq!(report["item"], "audit");
+        assert_eq!(report["step"]["status"], "accepted");
+        assert_eq!(report["plan_role"], "planner");
+        assert_eq!(report["integration"], serde_json::Value::Null);
+        assert_eq!(report["orders"][0]["id"], "o1");
+        assert_eq!(report["orders"][0]["agent"], "planner-1");
+        assert_eq!(report["orders"][0]["role"], "ui-designer");
+        assert_eq!(report["orders"][0]["writes"], false);
+        let verdict = report["verdict"].as_str().unwrap();
+        assert!(
+            verdict.contains("the plan gives it to planner"),
+            "the same reason validate_milestone gives: {verdict}"
+        );
+        assert!(
+            diagnosis(&state, "nothing").is_err(),
+            "an unknown item says so"
+        );
+
+        state.agents[0].role = "planner".into();
+        assert_eq!(diagnosis(&state, "audit").unwrap()["verdict"], "ok");
+    }
+
+    #[test]
+    fn a_read_only_order_in_another_role_names_the_plans_role() {
+        let mut state = audit();
+        state.agents[0].role = "ui-designer".into();
+        let error = validate_item(&state, "audit").unwrap_err().to_string();
+        assert!(
+            error.contains(
+                "audit: the plan gives it to planner, but its last order o1 was planner-1's (ui-designer)"
+            ),
+            "{error}"
+        );
     }
 }

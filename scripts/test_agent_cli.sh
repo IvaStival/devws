@@ -5,7 +5,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/devws-agent-cli.XXXXXX")"
+tmp_dir="${TMPDIR:-/tmp}"
+TEST_ROOT="$(mktemp -d "${tmp_dir%/}/devws-agent-cli.XXXXXX")"
 SCRIPTS_SRC="$ROOT/config/tmuxinator"
 REAL_TMUX="$(command -v tmux)"
 SOCKET="devws-agent-cli-test-$$"
@@ -455,7 +456,7 @@ test_limits_are_the_ones_the_header_shows() {
   [ "$("$SCRIPTS/agent_cli.sh" limits codex)" = "37 12" ] || fail "Codex limits are not its log's: $("$SCRIPTS/agent_cli.sh" limits codex)"
   # Reading Codex's logs takes a second or two: a reading under a minute old
   # is answered again, and an older one is read anew.
-  sed -i 's/"used_percent":37.6/"used_percent":50.1/' "$logs/rollout-limits.jsonl"
+  perl -pi -e 's/"used_percent":37.6/"used_percent":50.1/' "$logs/rollout-limits.jsonl"
   [ "$("$SCRIPTS/agent_cli.sh" limits codex)" = "37 12" ] || fail "a fresh Codex reading was read again: $("$SCRIPTS/agent_cli.sh" limits codex)"
   tmux set-option -g @devws_limits_cache_codex "37 12 $(($(date +%s) - 61))"
   [ "$("$SCRIPTS/agent_cli.sh" limits codex)" = "50 12" ] || fail "an old Codex reading was answered: $("$SCRIPTS/agent_cli.sh" limits codex)"

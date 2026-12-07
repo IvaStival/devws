@@ -54,6 +54,8 @@ pub enum FailureKind {
     RevisionReset,
     /// Its agent was stopped with the order open.
     AgentStopped,
+    /// The user said No to its slice: reverted, to be done again.
+    SliceRejected,
 }
 
 /// Whether a failure counts as an attempt.
@@ -80,7 +82,8 @@ impl FailureKind {
             FailureKind::CheckEnvironment
             | FailureKind::StaleEvidence
             | FailureKind::RevisionReset
-            | FailureKind::AgentStopped => Weight::NotWork,
+            | FailureKind::AgentStopped
+            | FailureKind::SliceRejected => Weight::NotWork,
         }
     }
 }

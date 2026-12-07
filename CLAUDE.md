@@ -1,27 +1,30 @@
 # CLAUDE.md
 
-> Per-project instructions for Claude Code. Copy this file to a project root and
-> fill in the `{{PLACEHOLDERS}}`. Keep it short and specific — it is loaded into
-> context every session, so every line should earn its place.
+> Per-project instructions for Claude Code. Keep it short and specific — it is
+> loaded into context every session, so every line should earn its place.
 
 ## Project overview
 
-- **Name:** {{PROJECT_NAME}}
-- **What it does:** {{ONE_OR_TWO_SENTENCES}}
-- **Stack:** {{LANGUAGES_FRAMEWORKS}}
-- **Entry points:** {{MAIN_FILES_OR_DIRS}}
+- **Name:** devws
+- **What it does:** Terminal workspaces (tmux) per project and branch, with an
+  editor, coding agents and a sidebar; devAgentics runs reviewed agent teams.
+- **Stack:** Bash/Zsh scripts and tmuxinator templates; Rust (`agentic/`:
+  devagentics, `devws-ui/`); Neovim Lua config.
+- **Entry points:** `install.sh`, `config/tmuxinator/` (devws scripts, agent
+  modules under `agents/`), `agentic/src/main.rs`, `scripts/test_*.sh`.
 
 ## How to run / test / build
 
 ```bash
-{{INSTALL_CMD}}     # install dependencies
-{{RUN_CMD}}         # run locally
-{{TEST_CMD}}        # run the test suite
-{{LINT_CMD}}        # lint / format
-{{BUILD_CMD}}       # build / type-check
+./install.sh </dev/null               # install devws and rebuild the Rust programs
+scripts/check.sh                      # everything: syntax, Rust fmt/clippy/tests, every suite
+scripts/check.sh --quick              # syntax and the fast suites
+scripts/test_<name>.sh                # one suite
+cd agentic && cargo test              # devagentics only (also fmt --check, clippy -D warnings)
 ```
 
-Always run the test and lint commands above before considering a change done.
+`scripts/check.sh` must pass before a change is merged. A suite that fails on
+`main` is fixed first, never ignored: a red baseline hides new failures.
 
 ## Code rules
 
@@ -74,8 +77,11 @@ Always run the test and lint commands above before considering a change done.
 
 ## Conventions specific to this project
 
-- {{PROJECT_SPECIFIC_RULE_1}}
-- {{PROJECT_SPECIFIC_RULE_2}}
+- devws runs on macOS and Linux: no GNU-only flags (`sed -i`, `date -d`
+  without a BSD fallback), no `/proc` or `XDG_*` without a macOS path, and
+  compare paths by their real form (`pwd -P`; macOS `/var` is a link and
+  `$TMPDIR` ends in `/`).
+- Tests never depend on the user's own config (git, shell, tmux).
 
 ## Do NOT
 

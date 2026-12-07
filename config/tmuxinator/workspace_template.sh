@@ -163,6 +163,9 @@ save_template() {
   window="$(main_window "$session")"
   root="$(tmux show-options -qv -t "=$session:" @devws_root)"
   root="${root:-$(tmux display-message -p -t "$window" '#{pane_current_path}')}"
+  # tmux reports a pane's folder with links resolved (macOS: /var is
+  # /private/var): compare against the root's real path too.
+  root="$(cd "$root" 2>/dev/null && pwd -P || printf '%s' "$root")"
   layout="$(tmux display-message -p -t "$window" '#{window_layout}')"
   file="$(template_file "$name")"
   mkdir -p "$templates_dir" || fail "cannot create $templates_dir"

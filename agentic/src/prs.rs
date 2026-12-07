@@ -35,6 +35,29 @@ fn succeed(program: &str, worktree: &Path, arguments: &[&str]) -> Result<String>
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+const NOT_VERIFIED: &str = "## Not verified";
+
+/// What the task's milestones did not verify, as a pull request section;
+/// None when they noted nothing (`milestones::set_unverified`).
+fn not_verified_section(state: &crate::state::State) -> Option<String> {
+    if state.milestone_unverified.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = state
+        .milestone_unverified
+        .iter()
+        .flat_map(|(milestone, notes)| {
+            notes
+                .iter()
+                .map(move |note| format!("- {milestone}: {note}"))
+        })
+        .collect();
+    Some(format!(
+        "{NOT_VERIFIED}\n\nThe checks passed, but they did not cover:\n\n{}",
+        lines.join("\n")
+    ))
+}
+
 /// A pull request for each repo of the task, as (repo, url). Only when every
 /// step is accepted and every worktree is clean.
 pub fn open_prs(task: &Task, gh: &str) -> Result<Vec<(String, String)>> {
@@ -121,6 +144,22 @@ pub fn open_prs(task: &Task, gh: &str) -> Result<Vec<(String, String)>> {
         }
     }
 
+    // Passing checks are not read as more than they are: what the milestones
+    // did not verify goes in each pull request, once.
+    if let Some(section) = not_verified_section(&task.state()?) {
+        for (repo, url) in &requests {
+            let body = succeed(
+                gh,
+                &repo.worktree,
+                &["pr", "view", url, "--json", "body", "-q", ".body"],
+            )?;
+            if !body.contains(NOT_VERIFIED) {
+                let noted = format!("{body}\n\n{section}");
+                succeed(gh, &repo.worktree, &["pr", "edit", url, "--body", &noted])?;
+            }
+        }
+    }
+
     let opened: Vec<_> = requests
         .into_iter()
         .map(|(repo, url)| (repo.name, url))
@@ -200,6 +239,7 @@ esac
             max_attempts: crate::task::DEFAULT_MAX_ATTEMPTS,
             max_seats: crate::task::DEFAULT_MAX_SEATS,
             idle_close_minutes: crate::task::DEFAULT_IDLE_CLOSE_MINUTES,
+            host: Default::default(),
             references_port: None,
             check_profiles: Default::default(),
             lanes: Vec::new(),
@@ -322,6 +362,28 @@ esac
             !fs::read_to_string(bin.path().join("gh.log"))
                 .unwrap()
                 .contains("pr edit")
+        );
+    }
+
+    #[test]
+    fn a_pr_says_what_its_milestones_did_not_verify() {
+        let (repo, _origin) = pushable_repo();
+        let bin = TempDir::new().unwrap();
+        let gh = stub_gh(bin.path());
+        let (_dir, task) = task_with(&[("app", repo.path())], true);
+        task.transaction(|tx| {
+            tx.state
+                .milestone_unverified
+                .insert("m1".into(), vec!["not run on macOS".into()]);
+            Ok(())
+        })
+        .unwrap();
+        open_prs(&task, &gh).unwrap();
+        let log = fs::read_to_string(bin.path().join("gh.log")).unwrap();
+        assert!(log.contains("pr edit"), "{log}");
+        assert!(
+            log.contains("## Not verified") && log.contains("- m1: not run on macOS"),
+            "{log}"
         );
     }
 

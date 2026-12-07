@@ -136,15 +136,15 @@ pub fn status(task: &Task) -> Result<Value> {
     // Who approves the pending proposal: the user for a change to what the
     // work is for or what judges it, the leader for the rest.
     let proposal_approval = state.application_proposal.as_ref().map(|proposal| {
-        let why = execution::user_approval_needed(&state.application, proposal);
+        let why = execution::user_approval_needed_in(&state, proposal);
         let changes = execution::changes(&state.application, proposal);
         match why {
             Some(why) => json!({"needs_user": true, "why": why, "changes": changes, "ask": "the board shows the user these changes under NEEDS YOU; ask in plain words: the problem with a concrete example, what each change does, what it must not touch, what yes and what no lead to, and your recommendation"}),
-            None => json!({"needs_user": false, "why": "it changes only how steps are carried out, adds steps, adds work to a milestone or adds checks: confirm nothing, approve it yourself and tell the user in one line of your next summary what changed and why", "changes": changes}),
+            None => json!({"needs_user": false, "why": "it changes only how steps are carried out, adds steps, adds work to a milestone, adds checks, or takes an accepted item that stays in the plan out of a milestone: confirm nothing, approve it yourself and tell the user in one line of your next summary what changed and why", "changes": changes}),
         }
     });
     Ok(
-        json!({"workflow":state.workflow,"attention":attention(&state),"proposal_approval":proposal_approval,"candidate_checks":candidate_checks,"running_in_background":crate::background::running(&state),"application":state.application,"proposal":state.application_proposal,"interview_frontier":execution::question_frontier(state.application_proposal.as_ref().unwrap_or(&state.application)),"assumed_decisions":execution::assumed(state.application_proposal.as_ref().unwrap_or(&state.application)),"ready_work":items,"reviews":state.reviews,"performance":performance::update(task)?,"capacity":{"limit":config.max_agents,"writers":state.live_agents(true),"read_only":state.live_agents(false)},"runner":{"configured":state.runner.is_some(),"available":state.runner.is_some(),"adapter":if state.codex_team {"claude_mcp_only or opencode_mcp_only or codex_sandbox: the user put the whole team on Codex (task codex-team); Codex workers write only their snapshot, without network"} else {"claude_mcp_only or opencode_mcp_only"},"worker_programs":if state.codex_team {vec!["claude","opencode","codex"]} else {vec!["claude","opencode"]},"reviewer_adapter":if state.codex_reviewers || state.codex_team {"codex_read_only_sandbox: cannot write; its shell can read host files"} else {"claude_mcp_only or opencode_mcp_only"},"network":"none","live_project_mounts":false,"configuration":state.runner}}),
+        json!({"workflow":state.workflow,"validated_slices":state.validated_slices,"attention":attention(&state),"proposal_approval":proposal_approval,"candidate_checks":candidate_checks,"running_in_background":crate::background::running(&state),"application":state.application,"proposal":state.application_proposal,"interview_frontier":execution::question_frontier(state.application_proposal.as_ref().unwrap_or(&state.application)),"assumed_decisions":execution::assumed(state.application_proposal.as_ref().unwrap_or(&state.application)),"ready_work":items,"reviews":state.reviews,"performance":performance::update(task)?,"capacity":{"limit":config.max_agents,"host_busy":crate::host_load::busy_now(&config.host),"writers":state.live_agents(true),"read_only":state.live_agents(false)},"runner":{"configured":state.runner.is_some(),"available":state.runner.is_some(),"adapter":if state.codex_team {"claude_mcp_only or opencode_mcp_only or codex_sandbox: the user put the whole team on Codex (task codex-team); Codex workers write only their snapshot, without network"} else {"claude_mcp_only or opencode_mcp_only"},"worker_programs":if state.codex_team {vec!["claude","opencode","codex"]} else {vec!["claude","opencode"]},"reviewer_adapter":if state.codex_reviewers || state.codex_team {"codex_read_only_sandbox: cannot write; its shell can read host files"} else {"claude_mcp_only or opencode_mcp_only"},"network":"none","live_project_mounts":false,"configuration":state.runner}}),
     )
 }
 /// The status small enough to come back in one call: the baseline and the
@@ -556,6 +556,53 @@ pub fn call(task: &Task, action: &str, input: &Value) -> Result<Value> {
             input["milestone"].as_str().context("milestone required")?,
         )?)?),
         "milestones" => milestones(task),
+        "slices" => Ok(crate::slices::overview(&task.state()?)),
+        "slice_grill" => {
+            let questions: Vec<crate::slices::Question> =
+                serde_json::from_value(input["questions"].clone())
+                    .context("questions required: [{id, question, recommendation}], at most 7")?;
+            crate::slices::grill(
+                task,
+                input["milestone"].as_str().context("milestone required")?,
+                questions,
+            )?;
+            Ok(crate::slices::overview(&task.state()?))
+        }
+        "slice_answer" => {
+            crate::slices::answer(
+                task,
+                input["milestone"].as_str().context("milestone required")?,
+                input["question"].as_str().context("question required")?,
+                input["answer"]
+                    .as_str()
+                    .context("answer required: the user's words")?,
+            )?;
+            Ok(crate::slices::overview(&task.state()?))
+        }
+        "delegation_report" => Ok(serde_json::to_value(crate::delegation::report_for(task)?)?),
+        "milestone_unverified" => {
+            let notes: Vec<String> = input["notes"]
+                .as_array()
+                .context(
+                    "notes required: a list of what the milestone did not verify, [] clears it",
+                )?
+                .iter()
+                .map(|note| {
+                    note.as_str()
+                        .map(str::to_string)
+                        .context("each note is a string")
+                })
+                .collect::<Result<_>>()?;
+            crate::milestones::set_unverified(
+                task,
+                input["milestone"].as_str().context("milestone required")?,
+                &notes,
+            )?;
+            milestones(task)
+        }
+        "diagnose" => {
+            crate::milestones::diagnose(task, input["item"].as_str().context("item required")?)
+        }
         _ => bail!("unknown workflow action: {action}"),
     }
 }
@@ -584,7 +631,7 @@ pub fn milestones(task: &Task) -> Result<Value> {
         } else {
             "planned"
         };
-        result.push(json!({"id":id,"version":milestone.version,"title":milestone.title,"status":status,"required":milestone.required,"dependencies":milestone.dependencies}));
+        result.push(json!({"id":id,"version":milestone.version,"title":milestone.title,"status":status,"required":milestone.required,"dependencies":milestone.dependencies,"unverified":state.milestone_unverified.get(id).cloned().unwrap_or_default()}));
     }
     Ok(json!(result))
 }
@@ -991,6 +1038,49 @@ mod tests {
         assert!(missing.to_string().contains("image required"), "{missing}");
         let tag = call(&task, "image_check", &json!({"image": "php:8.3"})).unwrap_err();
         assert!(tag.to_string().contains("sha256"), "{tag}");
+    }
+
+    #[test]
+    fn the_leader_reads_what_delegating_each_step_cost() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, _repo) = crate::board::tests::started(&directory);
+        let report = call(&task, "delegation_report", &json!({})).unwrap();
+        assert!(report["steps"].is_array(), "{report}");
+        assert!(
+            report["note"].as_str().unwrap().contains("not recorded"),
+            "{report}"
+        );
+    }
+
+    #[test]
+    fn the_leader_records_what_a_milestone_did_not_verify() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, _repo) = crate::board::tests::started(&directory);
+        let missing = call(&task, "milestone_unverified", &json!({"milestone": "m1"})).unwrap_err();
+        assert!(missing.to_string().contains("notes required"), "{missing}");
+        let unknown = call(
+            &task,
+            "milestone_unverified",
+            &json!({"milestone": "m9", "notes": ["x"]}),
+        )
+        .unwrap_err();
+        assert!(
+            unknown.to_string().contains("unknown milestone m9"),
+            "{unknown}"
+        );
+    }
+
+    #[test]
+    fn the_leader_diagnoses_an_item_itself() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, _repo) = crate::board::tests::started(&directory);
+        let missing = call(&task, "diagnose", &json!({})).unwrap_err();
+        assert!(missing.to_string().contains("item required"), "{missing}");
+        let unknown = call(&task, "diagnose", &json!({"item": "nothing"})).unwrap_err();
+        assert!(
+            unknown.to_string().contains("no plan item or step nothing"),
+            "{unknown}"
+        );
     }
 
     #[test]

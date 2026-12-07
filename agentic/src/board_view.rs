@@ -448,8 +448,13 @@ fn building_about(part: &crate::board_plan::PlanPart, done: usize, total: usize)
         Some(description) => description.clone(),
         None => format!("It builds: {}.", steps.join("; ")),
     };
+    let not_verified = if part.unverified.is_empty() {
+        String::new()
+    } else {
+        format!("\n\nNot verified: {}", part.unverified.join("; "))
+    };
     let mut detail = format!(
-        "{} · {}\n\n{summary}\n\n{done} of {total} steps done:\n",
+        "{} · {}\n\n{summary}{not_verified}\n\n{done} of {total} steps done:\n",
         part.id, part.title
     );
     for item in &part.items {
@@ -507,6 +512,20 @@ fn plan_entries(board: &Board) -> Vec<Entry> {
             .expect("just pushed")
             .label
             .push_str(&format!("  {done}/{total}"));
+        if !part.unverified.is_empty() {
+            let notes = part.unverified.join("; ");
+            entries.push(Entry::text(
+                format!("unverified:{}", part.id),
+                format!("! not verified: {notes}"),
+                format!(
+                    "{} · {}: what its checks did not verify, so passing checks are not read as more than they are:\n\n- {}",
+                    part.id,
+                    part.title,
+                    part.unverified.join("\n- ")
+                ),
+                false,
+            ));
+        }
         for item in &part.items {
             entries.extend(item_rows(part, item, width));
         }
@@ -829,6 +848,62 @@ fn opencode_entry(key: &str, effective: bool, enabled: bool, status: &str, what:
     ])
 }
 
+/// A Codex account under LEADER ACCOUNTS while the Codex team is off: Space
+/// turns the team on, and then the account is an ordinary leader switch.
+fn codex_needs_team_entry(account: &str) -> Entry {
+    let (pill, tone) = switch_pill(false);
+    Entry::text(
+        format!("group:cto:{account}"),
+        String::new(),
+        format!(
+            "{account} may not lead this task yet: Codex leads a reviewed task only with the Codex team on.\nCodex cannot turn its shell off. A worker's writes stay in its snapshot and nothing has network, but its shell can read host files.\nSpace turns the Codex team on (its writers and reviewers may run on Codex too); the Codex team row below turns it off. The leader moves to Codex when it restarts."
+        ),
+        false,
+    )
+    .toned(vec![
+        (format!("{pill}  "), tone),
+        (format!("{account:<13}"), Tone::Muted),
+        ("off · needs the Codex team".to_string(), Tone::Muted),
+    ])
+    .with_tail("space: allow")
+}
+
+/// The Codex team switch under LEADER ACCOUNTS: in a reviewed task Codex
+/// leads and writes only with it on (`devagentics task codex-team`).
+fn codex_team_entry(on: bool) -> Entry {
+    let (pill, tone) = switch_pill(on);
+    let status = if on {
+        "on · leader and writers may run on Codex"
+    } else {
+        "off · Codex may not lead or write here"
+    };
+    Entry::text(
+        "codex-team".into(),
+        String::new(),
+        format!(
+            "The Codex team is {}: {}\nCodex cannot turn its shell off. A worker's writes stay in its snapshot and nothing has network, but its shell can read host files.\nThe leader moves to Codex only when a Codex account is on for the leader and the leader restarts.\nSpace turns it {} (like `devagentics task codex-team <task> {}`).",
+            if on { "on" } else { "off" },
+            if on {
+                "Codex accounts may lead this task and run its writers; Codex reviewers are on too."
+            } else {
+                "Codex accounts may not lead this task or run its writers, so none is listed above."
+            },
+            if on { "off" } else { "on" },
+            if on { "off" } else { "on" },
+        ),
+        false,
+    )
+    .toned(vec![
+        (format!("{pill}  "), tone),
+        (
+            format!("{:<13}", "Codex team"),
+            if on { Tone::Strong } else { Tone::Muted },
+        ),
+        (status.to_string(), Tone::Muted),
+    ])
+    .with_tail("space: switch")
+}
+
 /// A group's card under ACCOUNTS (`LEADER ACCOUNTS`, `SENIOR ACCOUNTS`):
 /// each account's switch for that group; the floor's also has OpenCode's.
 /// The leader's lists the accounts that can lead this task.
@@ -845,14 +920,27 @@ fn group_account_entries(board: &Board, group: Group) -> Vec<Entry> {
     ];
     // A program on its own switches (OpenCode) is offered to the floor only,
     // through those, below.
+    // Codex is offered to lead a reviewed task even before its Codex team is
+    // on: the row says what turning it on takes, where the user looks.
+    let needs_codex_team = |switch: &crate::board::AccountSwitch| {
+        group == Group::Cto
+            && board.reviewed
+            && !switch.can_lead
+            && switch.kind == crate::providers::Kind::Codex
+    };
     for switch in board.switches.iter().filter(|switch| {
-        !switch.kind.provider().own_switches() && (group != Group::Cto || switch.can_lead)
+        !switch.kind.provider().own_switches()
+            && (group != Group::Cto || switch.can_lead || needs_codex_team(switch))
     }) {
+        if needs_codex_team(switch) {
+            entries.push(codex_needs_team_entry(&switch.name));
+            continue;
+        }
         let group_on = switch.group_on(group);
         let (pill, tone) = switch_pill(group_on && switch.enabled);
         let status = match (group_on, switch.enabled) {
             (true, true) => "on",
-            (true, false) => "on · held off globally",
+            (true, false) => "on · off in ACCOUNTS above",
             (false, _) => "off",
         };
         let model = model_label(board, group, &switch.name);
@@ -893,6 +981,15 @@ fn group_account_entries(board: &Board, group: Group) -> Vec<Entry> {
             .with_tail("enter: model"),
         );
     }
+    if group == Group::Cto
+        && board.reviewed
+        && board
+            .switches
+            .iter()
+            .any(|switch| switch.kind == crate::providers::Kind::Codex)
+    {
+        entries.push(codex_team_entry(board.codex_team));
+    }
     if group == Group::Floor {
         let floor = &board.opencode.floor;
         let model = match (
@@ -905,7 +1002,7 @@ fn group_account_entries(board: &Board, group: Group) -> Vec<Entry> {
         };
         let status = match (floor.enabled, board.opencode.enabled) {
             (true, true) => format!("on · {model}"),
-            (true, false) => format!("on · held off globally · {model}"),
+            (true, false) => format!("on · off in ACCOUNTS above · {model}"),
             (false, _) => format!("off · {model}"),
         };
         entries.push(
@@ -1309,6 +1406,68 @@ fn references_entry(row: &crate::board::ReferencesRow, page: Option<&str>) -> En
     ])
 }
 
+/// A slice waiting for the user: to start, their answers in the leader's
+/// pane, or its check card.
+fn slice_entry(card: &crate::slices::Card) -> Entry {
+    use crate::slices::CardKind;
+    let list = |title: &str, lines: &[String]| {
+        if lines.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\n{title}\n{}\n",
+                lines
+                    .iter()
+                    .map(|line| format!("- {line}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
+        }
+    };
+    let card_text = format!(
+        "{}{}{}{}{}",
+        list("Open", &card.open),
+        list("Do", &card.steps),
+        list("Expect", &card.expect),
+        list("The leader assumed (look at these)", &card.assumed),
+        list("Not verified by the checks", &card.unverified),
+    );
+    let (label, hint, detail) = match card.kind {
+        CardKind::Start => (
+            format!("slice {} is next: {}", card.id, card.title),
+            "  ▸ Enter: start it",
+            format!(
+                "Slice {} · {}\n\nHow do you want to start it?\n- Grill me: the leader asks its questions first, in its pane\n- Add a note: a comment is enough\n- Go: the leader goes on its recommendations, listed on the check card\n\nWhen it is done you will check:{card_text}\nEnter: choose · or `devagentics slice start <task> {} --grill | --note \"…\" | --go`",
+                card.id, card.title, card.id
+            ),
+        ),
+        CardKind::Questions(open) => (
+            format!(
+                "the leader is grilling you on slice {}: {open} questions",
+                card.id
+            ),
+            "  ▸ answer in the leader's pane",
+            format!(
+                "Slice {} · {}\n\nYou asked to be grilled: {open} of the leader's questions wait for your answer in its pane. The slice starts once all are answered.",
+                card.id, card.title
+            ),
+        ),
+        CardKind::Check => (
+            format!("check slice {}: {}", card.id, card.title),
+            "  ▸ Enter: Yes, Change or No",
+            format!(
+                "Slice {} · {}\n\nIts work passed its checks. Check it yourself, in five minutes:{card_text}\nYes: what builds on it may start · Change: your note becomes a small follow-up slice · No: it is reverted and starts again\nEnter: answer · or `devagentics slice verdict <task> {} yes|change|no [--note \"…\"]`",
+                card.id, card.title, card.id
+            ),
+        ),
+    };
+    Entry::text(format!("slice:{}", card.id), String::new(), detail, true).toned(vec![
+        ("◆ ".into(), Tone::Mark),
+        (label, Tone::Link),
+        (hint.into(), Tone::Muted),
+    ])
+}
+
 fn previews_entry(row: &crate::board::PreviewsRow, page: Option<&str>) -> Entry {
     let mut detail = format!(
         "{} captured {} of {} ({}). Nothing waits on you: look, and add notes where something looks wrong.\n\n{}\n\nEnter: see them here, one by one, with a note on each.\nIn the browser: {}previews/{}\n\n",
@@ -1355,6 +1514,8 @@ fn overview(board: &Board, problem: Option<&str>) -> Vec<Entry> {
             true,
         ));
     }
+    // A slice to start or check holds the team's next work.
+    needs_you.extend(board.slices.iter().map(slice_entry));
     // Images to approve come first: nothing is planned until they are answered.
     needs_you.extend(
         board
@@ -1390,6 +1551,15 @@ fn overview(board: &Board, problem: Option<&str>) -> Vec<Entry> {
     if !needs_you.is_empty() {
         entries.push(Entry::section("NEEDS YOU", Some(needs_you.len())));
         entries.append(&mut needs_you);
+    }
+    if let Some(reason) = &board.host_busy {
+        entries.push(Entry::section("HOST", None));
+        entries.push(Entry::text(
+            "host".into(),
+            "● this machine is busy: new agents wait".into(),
+            reason.clone(),
+            true,
+        ));
     }
     entries.extend(building_entries(board));
     if !board.previews.is_empty() {

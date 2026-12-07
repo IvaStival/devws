@@ -15,6 +15,8 @@ pub struct PlanPart {
     /// What it delivers, in plain words, when the plan says.
     pub description: Option<String>,
     pub items: Vec<PlanItem>,
+    /// What its checks did not verify (`milestones::set_unverified`).
+    pub unverified: Vec<String>,
 }
 
 impl PlanPart {
@@ -116,6 +118,11 @@ pub fn parts(state: &State) -> Vec<PlanPart> {
                 .filter(|item| !tested.contains(&item.as_str()))
                 .filter_map(|item| Some(plan_item(state, item, items.get(item)?)))
                 .collect(),
+            unverified: state
+                .milestone_unverified
+                .get(id)
+                .cloned()
+                .unwrap_or_default(),
         })
         .collect()
 }

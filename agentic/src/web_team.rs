@@ -257,6 +257,9 @@ pub fn respond(
     if let Some(response) = crate::web_previews::respond(task, &base, rest, request) {
         return response;
     }
+    if let Some(response) = crate::web_slices::respond(task, &base, rest, request) {
+        return response;
+    }
     let result = match (request.method.as_str(), rest) {
         ("GET", [""]) => team_page(
             home,
@@ -604,6 +607,7 @@ fn team_page(
         let cards: String = waiting.iter().map(|set| waiting_card(&base, set)).collect();
         body.push_str(&section("Images to approve", None, "", &cards));
     }
+    body.push_str(&crate::web_slices::section(&base, &state));
     body.push_str(&crate::web_previews::section(&base, &state));
     let mut rows = String::new();
     for member in &members {

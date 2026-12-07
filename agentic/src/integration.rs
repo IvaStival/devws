@@ -25,6 +25,88 @@ pub struct Journal {
     pub accepted: bool,
 }
 
+/// One step merged into the task branch: the reviewed candidate commit,
+/// whose first parent is the branch before it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MergeRecord {
+    pub step: String,
+    pub repo: String,
+    pub commit: String,
+    pub at: u64,
+}
+
+/// Reverts `commits` (newest first) in each repo's task worktree, all or
+/// nothing: every repo is checked first (on `branch`, clean, each commit on
+/// it), then each commit's own change is undone (`-m 1`: against the branch
+/// it was merged into). A conflict with later work aborts every repo and
+/// fails, so the user answers Change and the team fixes forward instead.
+/// Returns the commits reverted.
+pub fn revert_merges(
+    repos: &[(std::path::PathBuf, Vec<String>)],
+    branch: &str,
+    message: &str,
+) -> Result<Vec<String>> {
+    use crate::runner::{safe_git, safe_git_output};
+    for (worktree, commits) in repos {
+        ensure!(
+            safe_git(worktree, &["symbolic-ref", "--short", "HEAD"])? == branch,
+            "{} is not on the task branch {branch}",
+            worktree.display()
+        );
+        ensure!(
+            checks::inspect(worktree, "HEAD", &[], &[])?
+                .uncommitted
+                .is_empty(),
+            "{} has uncommitted edits: commit or drop them first",
+            worktree.display()
+        );
+        for commit in commits {
+            ensure!(
+                safe_git(worktree, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_ok(),
+                "merge {commit} is not on {branch} in {}",
+                worktree.display()
+            );
+        }
+    }
+    let undo = |worktree: &std::path::Path| {
+        let _ = safe_git_output(worktree, &["revert", "--quit"]);
+        let _ = safe_git_output(worktree, &["reset", "--hard", "HEAD"]);
+    };
+    let mut touched: Vec<&std::path::Path> = Vec::new();
+    for (worktree, commits) in repos.iter().filter(|(_, commits)| !commits.is_empty()) {
+        touched.push(worktree);
+        let mut arguments = vec!["revert", "--no-commit", "-m", "1"];
+        arguments.extend(commits.iter().map(String::as_str));
+        let reverted = safe_git_output(worktree, &arguments)?;
+        if !reverted.status.success() {
+            let conflicts = safe_git(worktree, &["diff", "--name-only", "--diff-filter=U"])
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_string)
+                .collect::<Vec<_>>();
+            for worktree in &touched {
+                undo(worktree);
+            }
+            anyhow::bail!(
+                "the revert conflicts with later work in {} ({}): nothing was changed; answer Change with what is wrong, so the team fixes it forward",
+                worktree.display(),
+                if conflicts.is_empty() {
+                    String::from_utf8_lossy(&reverted.stderr).trim().to_string()
+                } else {
+                    conflicts.join(", ")
+                }
+            );
+        }
+    }
+    for worktree in &touched {
+        safe_git(worktree, &["commit", "--allow-empty", "-m", message])?;
+    }
+    Ok(repos
+        .iter()
+        .flat_map(|(_, commits)| commits.iter().cloned())
+        .collect())
+}
+
 pub fn candidate(task: &Task, lane: &crate::task::Lane) -> Result<Candidate> {
     let config = task.config()?;
     let repo = config
@@ -169,6 +251,14 @@ pub fn merge(task: &Task, lane: &crate::task::Lane, step: &str, review: &Review)
             .get_mut(step)
             .context("integration intent missing")?
             .merged = true;
+        if !nothing_to_merge {
+            tx.state.merges.push(MergeRecord {
+                step: step.into(),
+                repo: repo.name.clone(),
+                commit: candidate.commit.clone(),
+                at: crate::log::now(),
+            });
+        }
         Ok(())
     })
 }
@@ -497,6 +587,135 @@ pub fn require_candidate_evidence(task: &Task, repo: &str, review: &Review) -> R
 mod tests {
     use super::*;
     use crate::check_profiles::{Outcome, Phase, RepositoryChecks};
+    use crate::checks::tests::{commit_file, repo, run as git};
+
+    fn rev(dir: &std::path::Path, what: &str) -> String {
+        crate::runner::safe_git(dir, &["rev-parse", what]).unwrap()
+    }
+
+    /// Merges a lane commit adding `file` into `main` the way devAgentics
+    /// does: a two-parent candidate whose first parent is main, fast-forward
+    /// when main did not move, else merged beside main's history.
+    fn merge_step(dir: &std::path::Path, file: &str, history: Option<&str>) -> String {
+        let target = rev(dir, "main");
+        git(
+            dir,
+            &["checkout", "-q", "-b", &format!("lane-{file}"), &target],
+        );
+        commit_file(dir, file, "step\n", file);
+        let source = rev(dir, "HEAD");
+        git(dir, &["checkout", "-q", "main"]);
+        if let Some(history) = history {
+            commit_file(dir, history, "history\n", history);
+        }
+        let tree = crate::runner::safe_git(dir, &["merge-tree", "--write-tree", &target, &source])
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .to_string();
+        let candidate = crate::runner::safe_git(
+            dir,
+            &[
+                "commit-tree",
+                &tree,
+                "-p",
+                &target,
+                "-p",
+                &source,
+                "-m",
+                "Merge independently reviewed implementation",
+            ],
+        )
+        .unwrap();
+        if history.is_some() {
+            git(
+                dir,
+                &["merge", "--no-ff", "-q", "-m", "beside history", &candidate],
+            );
+        } else {
+            git(dir, &["merge", "--ff-only", "-q", &candidate]);
+        }
+        candidate
+    }
+
+    #[test]
+    fn a_slices_merges_are_reverted_newest_first_and_history_stays() {
+        let dir = repo();
+        let first = merge_step(dir.path(), "a.txt", None);
+        let second = merge_step(dir.path(), "b.txt", Some("notes.md"));
+        let reverted = revert_merges(
+            &[(
+                dir.path().to_path_buf(),
+                vec![second.clone(), first.clone()],
+            )],
+            "main",
+            "Revert slice M01: the user said No",
+        )
+        .unwrap();
+        assert_eq!(reverted, [second, first]);
+        assert!(!dir.path().join("a.txt").exists());
+        assert!(!dir.path().join("b.txt").exists());
+        assert!(dir.path().join("notes.md").exists(), "history stays");
+        assert!(dir.path().join("README.md").exists());
+        let subject = crate::runner::safe_git(dir.path(), &["log", "-1", "--format=%s"]).unwrap();
+        assert_eq!(subject, "Revert slice M01: the user said No");
+    }
+
+    #[test]
+    fn a_revert_that_conflicts_changes_nothing() {
+        let dir = repo();
+        let first = merge_step(dir.path(), "a.txt", None);
+        commit_file(
+            dir.path(),
+            "a.txt",
+            "later work on the same line\n",
+            "later",
+        );
+        let head = rev(dir.path(), "HEAD");
+        let error = revert_merges(
+            &[(dir.path().to_path_buf(), vec![first])],
+            "main",
+            "Revert slice M01: the user said No",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("conflicts with later work"), "{error}");
+        assert!(error.contains("a.txt"), "{error}");
+        assert_eq!(rev(dir.path(), "HEAD"), head, "no commit");
+        assert!(
+            crate::checks::inspect(dir.path(), "HEAD", &[], &[])
+                .unwrap()
+                .uncommitted
+                .is_empty(),
+            "the worktree is as it was"
+        );
+    }
+
+    #[test]
+    fn a_revert_checks_every_repo_before_touching_any() {
+        let ready = repo();
+        let first = merge_step(ready.path(), "a.txt", None);
+        let dirty = repo();
+        std::fs::write(dirty.path().join("README.md"), "edited\n").unwrap();
+        let head = rev(ready.path(), "HEAD");
+        let error = revert_merges(
+            &[
+                (ready.path().to_path_buf(), vec![first]),
+                (dirty.path().to_path_buf(), vec![]),
+            ],
+            "main",
+            "x",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("uncommitted edits"), "{error}");
+        assert_eq!(
+            rev(ready.path(), "HEAD"),
+            head,
+            "the first repo is untouched"
+        );
+    }
 
     fn phase(outcome: Outcome) -> Phase {
         Phase {

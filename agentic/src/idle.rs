@@ -35,7 +35,7 @@ pub fn has_nothing_open(state: &State, agent: &Agent) -> bool {
             .background_runs
             .values()
             .any(|run| run.waits_for.as_deref() == Some(agent.id.as_str()));
-    !busy && !(agent.writes && holds_unmerged_work(state, agent))
+    !(busy || agent.writes && holds_unmerged_work(state, agent))
 }
 
 /// Its newest step is not accepted or closed yet: the work is still in its

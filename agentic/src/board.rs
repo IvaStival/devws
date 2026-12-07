@@ -116,7 +116,7 @@ pub fn approval(state: &crate::state::State) -> Option<Approval> {
     if proposal.approved_revision == Some(proposal.revision) {
         return None;
     }
-    let why = crate::execution::user_approval_needed(&state.application, proposal)?;
+    let why = crate::execution::user_approval_needed_in(state, proposal)?;
     Some(Approval {
         revision: proposal.revision,
         why,
@@ -184,6 +184,14 @@ pub struct Board {
     /// Every registered account, and whether this task may start agents on
     /// it (the ACCOUNTS card).
     pub switches: Vec<AccountSwitch>,
+    /// Why new agents wait for this machine (`host_load`); None with room.
+    pub host_busy: Option<String>,
+    /// Slices waiting for the user: to start, answers, or their check.
+    pub slices: Vec<crate::slices::Card>,
+    /// A reviewed task: Codex leads and writes only with its Codex team on.
+    pub reviewed: bool,
+    /// The user put this task's whole team on Codex (`task codex-team`).
+    pub codex_team: bool,
     /// OpenCode master and worker-group switches shown in the account panel.
     pub opencode: crate::opencode::OpencodeSettings,
     /// The models the user picked on the board for this task: group →
@@ -991,6 +999,10 @@ impl Board {
             summary: summary.join(" "),
             accounts: account_rows,
             switches,
+            host_busy: crate::host_load::busy_now(&config.host),
+            slices: crate::slices::cards(&state),
+            reviewed: state.workflow == crate::execution::Workflow::Reviewed,
+            codex_team: state.codex_team,
             opencode,
             group_models: state.group_models.clone(),
             default_models,

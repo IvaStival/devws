@@ -550,7 +550,9 @@ pub fn leader_arguments(
         config.to_string_lossy().into_owned(),
         "--setting-sources".into(),
         "".into(),
-        "--disable-slash-commands".into(),
+        // Slash commands stay: the user types them in the leader's pane
+        // (/compact, /mcp, /context), and under `--tools` the model has no
+        // Skill tool to run one itself.
         "--no-chrome".into(),
         "--permission-mode".into(),
         "dontAsk".into(),
@@ -2600,6 +2602,23 @@ mod tests {
                 .iter()
                 .any(|arg| arg == "--dangerously-skip-permissions")
         );
+    }
+
+    #[test]
+    fn the_leader_keeps_the_users_slash_commands_but_only_devagentics_tools() {
+        let args = leader_arguments(Path::new("/task/mcp.json"), "lead", None, None, None);
+        assert!(
+            !args.contains(&"--disable-slash-commands".to_string()),
+            "the user types /compact, /mcp and /context in the leader's pane"
+        );
+        for flag in ["--restricted", "--strict-mcp-config", "--no-chrome"] {
+            assert!(args.contains(&flag.into()), "{flag}");
+        }
+        let after = |flag: &str| &args[args.iter().position(|arg| arg == flag).unwrap() + 1];
+        assert_eq!(after("--tools"), "");
+        assert_eq!(after("--setting-sources"), "");
+        assert_eq!(after("--permission-mode"), "dontAsk");
+        assert_eq!(after("--allowedTools"), "mcp__devagentics");
     }
 
     fn codex(thread: Option<&str>) -> Vec<String> {

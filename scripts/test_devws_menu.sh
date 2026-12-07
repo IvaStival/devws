@@ -3,7 +3,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/devws-menu.XXXXXX")"
+tmp_dir="${TMPDIR:-/tmp}"
+TEST_ROOT="$(cd "$(mktemp -d "${tmp_dir%/}/devws-menu.XXXXXX")" && pwd -P)"
 SCRIPTS="$ROOT/config/tmuxinator"
 REAL_TMUX="$(command -v tmux)"
 SOCKET="devws-menu-test-$$"
