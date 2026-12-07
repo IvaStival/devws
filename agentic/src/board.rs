@@ -179,6 +179,10 @@ pub struct Board {
     pub switches: Vec<AccountSwitch>,
     /// Why new agents wait for this machine (`host_load`); None with room.
     pub host_busy: Option<String>,
+    /// A reviewed task: Codex leads and writes only with its Codex team on.
+    pub reviewed: bool,
+    /// The user put this task's whole team on Codex (`task codex-team`).
+    pub codex_team: bool,
     /// OpenCode master and worker-group switches shown in the account panel.
     pub opencode: crate::opencode::OpencodeSettings,
     /// The models the user picked on the board for this task: group →
@@ -923,6 +927,8 @@ impl Board {
             accounts: account_rows,
             switches,
             host_busy: crate::host_load::busy_now(&config.host),
+            reviewed: state.workflow == crate::execution::Workflow::Reviewed,
+            codex_team: state.codex_team,
             opencode,
             group_models: state.group_models.clone(),
             default_models,

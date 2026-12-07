@@ -34,6 +34,8 @@ pub(crate) fn board() -> Board {
         }],
         switches: vec![],
         host_busy: None,
+        reviewed: false,
+        codex_team: false,
         opencode: Default::default(),
         group_models: Default::default(),
         default_models: Default::default(),
@@ -1389,6 +1391,86 @@ fn a_busy_machine_shows_why_new_agents_wait() {
     let card = find(&board).expect("a HOST card");
     assert!(card.label.contains("new agents wait"), "{}", card.label);
     assert!(card.detail.contains("load 2.3 per CPU"), "{}", card.detail);
+}
+
+#[test]
+fn the_leader_accounts_switch_the_codex_team_of_a_reviewed_task() {
+    use crate::board::AccountSwitch;
+    let switch = |name: &str, kind, can_lead| AccountSwitch {
+        name: name.into(),
+        enabled: true,
+        five_hour: None,
+        week: None,
+        leader_on: false,
+        leader: true,
+        can_lead,
+        senior: true,
+        floor: true,
+        kind,
+    };
+    let rows_of = |board: &Board| entries(board, View::Overview, false, &[], None);
+    let find = |rows: &[Entry], id: &str| rows.iter().position(|entry| entry.id == id);
+    let mut board = board();
+    board.reviewed = true;
+    board.switches = vec![
+        switch("claude", crate::providers::Kind::Claude, true),
+        switch("codex", crate::providers::Kind::Codex, false),
+    ];
+
+    let rows = rows_of(&board);
+    let row = &rows[find(&rows, "codex-team").expect("a Codex team row")];
+    assert!(
+        row.label.starts_with("[○━━ off]  Codex team"),
+        "{}",
+        row.label
+    );
+    assert!(
+        row.label.contains("Codex may not lead or write here"),
+        "{}",
+        row.label
+    );
+    assert!(
+        row.detail.contains("read host files") && row.detail.contains("restart"),
+        "{}",
+        row.detail
+    );
+    assert_eq!(
+        find(&rows, "group:cto:codex"),
+        None,
+        "Codex cannot lead yet"
+    );
+    assert!(find(&rows, "heading:LEADER ACCOUNTS") < find(&rows, "codex-team"));
+    assert!(find(&rows, "codex-team") < find(&rows, "heading:SENIOR ACCOUNTS"));
+
+    board.codex_team = true;
+    board.switches[1].can_lead = true;
+    let rows = rows_of(&board);
+    let row = &rows[find(&rows, "codex-team").unwrap()];
+    assert!(
+        row.label.starts_with("[━━● on ]  Codex team"),
+        "{}",
+        row.label
+    );
+    assert!(
+        row.label.contains("leader and writers may run on Codex"),
+        "{}",
+        row.label
+    );
+    assert!(find(&rows, "group:cto:codex").is_some());
+
+    board.reviewed = false;
+    assert_eq!(
+        find(&rows_of(&board), "codex-team"),
+        None,
+        "a legacy task has no Codex team"
+    );
+    board.reviewed = true;
+    board.switches.truncate(1);
+    assert_eq!(
+        find(&rows_of(&board), "codex-team"),
+        None,
+        "no account runs Codex"
+    );
 }
 
 #[test]

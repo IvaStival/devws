@@ -864,21 +864,7 @@ fn run() -> Result<()> {
             }
             TaskAction::CodexTeam { task, switch } => {
                 let enabled = matches!(switch, Switch::On);
-                open(&task)?.transaction(|tx| {
-                    tx.state.codex_team = enabled;
-                    tx.state.codex_reviewers |= enabled;
-                    tx.log(
-                        log::Kind::Review,
-                        None,
-                        None,
-                        if enabled {
-                            "the user put the whole team on Codex (its shell can read the host)"
-                        } else {
-                            "the team's writers and leader run on Claude again"
-                        },
-                    );
-                    Ok(())
-                })?;
+                accounts::set_codex_team(&open(&task)?, enabled)?;
                 println!(
                     "{}",
                     if enabled {

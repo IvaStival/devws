@@ -202,6 +202,8 @@ enum Action {
     ToggleAccount(String),
     /// An account's switch for one worker group: `(group, account)`.
     ToggleGroupAccount(Group, String),
+    /// Put this task's whole team on Codex, or take it off.
+    ToggleCodexTeam,
     ToggleOpenCode(String),
     /// Open the model picker of a group's agents on an account.
     ChooseModel(Group, String),
@@ -1017,7 +1019,7 @@ struct Interaction {
     map: ScreenMap,
 }
 
-const HELP: &str = "Board navigation\n\nTab / Shift-Tab: next / previous view\nj/k or arrows: select row; scroll details\nPgUp/PgDn: move a page\ng/G or Home/End: first / last\nOn a references line (DESIGN REFERENCES, or one in NEEDS YOU): y copies the page's address to your clipboard (over SSH too); i lists every image, Enter draws one in this terminal\nIn a dialog (details, help) the mouse selects text, as anywhere in tmux, and copies it; y copies all of it\nEnter: full details (JSON laid out, lists one item per line); a NEEDS YOU row you opened turns grey, one you answered shows ✉\nIn the details of a NEEDS YOU row, a step or the leader: Enter, m, a click in its box or a paste starts a message to the leader (Enter sends it, nothing when empty; Esc cancels)\nSpace on an account: turn it on/off for this task (ACCOUNTS) or for a group (SENIOR/FLOOR ACCOUNTS)\nEnter on an account under SENIOR/FLOOR ACCOUNTS (opencode too): choose the model the group runs on it for this task, or type one\nClick: select a row; click it again for details\nClick a view's name: show that view\nEsc or q: close details\nEsc: close details or cancel peek\no: go to selected agent\nv: peek selected agent\n1–9: go to numbered agent\np then 1–9: peek numbered agent\nL: return to leader\nl: toggle Activity\nc: toggle completed steps or inactive role catalog\nr: refresh\nz: zoom\n?: help\nq: close details, or quit board (dispatcher stops)";
+const HELP: &str = "Board navigation\n\nTab / Shift-Tab: next / previous view\nj/k or arrows: select row; scroll details\nPgUp/PgDn: move a page\ng/G or Home/End: first / last\nOn a references line (DESIGN REFERENCES, or one in NEEDS YOU): y copies the page's address to your clipboard (over SSH too); i lists every image, Enter draws one in this terminal\nIn a dialog (details, help) the mouse selects text, as anywhere in tmux, and copies it; y copies all of it\nEnter: full details (JSON laid out, lists one item per line); a NEEDS YOU row you opened turns grey, one you answered shows ✉\nIn the details of a NEEDS YOU row, a step or the leader: Enter, m, a click in its box or a paste starts a message to the leader (Enter sends it, nothing when empty; Esc cancels)\nSpace on an account: turn it on/off for this task (ACCOUNTS) or for a group (SENIOR/FLOOR ACCOUNTS); on Codex team (LEADER ACCOUNTS): put the whole team on Codex or take it off\nEnter on an account under SENIOR/FLOOR ACCOUNTS (opencode too): choose the model the group runs on it for this task, or type one\nClick: select a row; click it again for details\nClick a view's name: show that view\nEsc or q: close details\nEsc: close details or cancel peek\no: go to selected agent\nv: peek selected agent\n1–9: go to numbered agent\np then 1–9: peek numbered agent\nL: return to leader\nl: toggle Activity\nc: toggle completed steps or inactive role catalog\nr: refresh\nz: zoom\n?: help\nq: close details, or quit board (dispatcher stops)";
 
 impl Interaction {
     /// One event from the terminal: a key, or the wheel, which moves `WHEEL`
@@ -1453,6 +1455,9 @@ impl Interaction {
                 if let Some((group, account)) = self.nav.selected.as_deref().and_then(group_row) {
                     return Action::ToggleGroupAccount(group, account.to_string());
                 }
+                if self.nav.selected.as_deref() == Some("codex-team") {
+                    return Action::ToggleCodexTeam;
+                }
                 if let Some(setting) = self
                     .nav
                     .selected
@@ -1812,6 +1817,13 @@ fn screen_loop(
                         loader.refresh();
                         refreshed = Instant::now() - REFRESH;
                     }),
+                    // The refresh lists or drops the Codex accounts under
+                    // LEADER ACCOUNTS (`can_lead`).
+                    Action::ToggleCodexTeam => toggle_codex_team(task, &mut board).map(|()| {
+                        entries_dirty = true;
+                        loader.refresh();
+                        refreshed = Instant::now() - REFRESH;
+                    }),
                     Action::AnswerReferences(step) => {
                         match board.references.iter().find(|row| row.step == step) {
                             Some(row) => {
@@ -2077,6 +2089,13 @@ fn shown_accounts(board: &Board) -> Vec<String> {
 /// Space on a global switch: the task's state, and the board at once. The
 /// reload after it asks every account for its limits; a switch that waited
 /// for it got pressed twice.
+/// Space on the Codex team row, shown at once.
+fn toggle_codex_team(task: &Task, board: &mut Board) -> Result<()> {
+    crate::accounts::set_codex_team(task, !board.codex_team)?;
+    board.codex_team = !board.codex_team;
+    Ok(())
+}
+
 fn toggle_account(task: &Task, board: &mut Board, account: &str) -> Result<()> {
     let enabled = board
         .switches
@@ -2529,6 +2548,32 @@ mod tests {
             Action::ToggleGroupAccount(Group::Cto, "claude".into()),
             "the leader has its own switch"
         );
+    }
+
+    #[test]
+    fn space_switches_the_codex_team_and_the_board_shows_it_at_once() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (home, devws, task, _repo) = crate::board::tests::started(&dir);
+        let mut board = load(&task, &devws, &home, &mut UsageReader::new(Duration::ZERO)).unwrap();
+        let entries = vec![board_view::Entry::text(
+            "codex-team".into(),
+            "codex-team".into(),
+            String::new(),
+            false,
+        )];
+        let mut ui = Interaction::new(View::Overview);
+        ui.nav.reconcile(&entries);
+        assert_eq!(
+            ui.key(KeyCode::Char(' '), &board, &entries, 10),
+            Action::ToggleCodexTeam
+        );
+
+        toggle_codex_team(&task, &mut board).unwrap();
+        assert!(board.codex_team, "the board shows it on at once");
+        assert!(task.state().unwrap().codex_team);
+        toggle_codex_team(&task, &mut board).unwrap();
+        assert!(!board.codex_team);
+        assert!(!task.state().unwrap().codex_team);
     }
 
     #[test]
