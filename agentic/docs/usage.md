@@ -220,6 +220,35 @@ The **Codex team** row switches it either way, as
 and the leader hears it. Codex reviewers come on with it. The leader moves to
 Codex only when a Codex account is on for the leader and the leader restarts.
 
+## Validated slices
+
+A new reviewed task is worked in **validated slices**: wrong small, wrong
+cheap. The leader first grills you about the whole system, then agrees the
+**slice map** with you: how many slices, what each one lets you see, and
+which ones build on which. Nothing is ordered before you approve it.
+
+- **A slice** holds at most 3 steps and ends in a **check card** you can do
+  in five minutes: what to open, at most 5 steps, and what you should see.
+  Work you would not see (refactors, test setup, images) is an *internal*
+  slice that checks and reviewers validate without you.
+- **Starting it is yours** (NEEDS YOU, the devws page's Slices section, or
+  `devagentics slice start`): **Grill me** (the leader asks at most 7
+  questions in its pane, each with its recommendation), **Add a note**, or
+  **Go** (the leader goes on its recommendations, listed on the check card
+  as assumptions).
+- **Checking it is yours** once its steps are accepted and its checks pass:
+  **Yes** (what builds on it may start), **Change** with a note (it becomes
+  a small follow-up slice; nothing done is reset), or **No** (its merges are
+  reverted on the task branch and it starts again; a revert that would
+  conflict with later work is refused, so you answer Change instead).
+- Slices that build on one you have not checked wait; independent ones go
+  on, with at most 2 waiting for your check at once. Silence is never a Yes.
+- Changing the slice map is yours; only the follow-up of your own Change is
+  the leader's.
+
+`devagentics task slices <task> off` works a task in milestones as before;
+`on` makes an existing task plan its remaining work as slices.
+
 OpenCode is offered to the floor only. The `opencode` row under ACCOUNTS is
 OpenCode's global switch and the one under FLOOR ACCOUNTS its floor switch.
 Both switches are the home-wide settings of the devws menu's OpenCode screen
@@ -340,6 +369,10 @@ waiting for you takes it as your answer.
 | `devagentics task leader <folder>` | The devws agent that leads the worktree's team now, or the leader role's with no task yet |
 | `devagentics task approve <task>` | Approve the plan (the leader does it when you say yes) |
 | `devagentics task status <task>` | Where the team stands, as JSON |
+| `devagentics task slices <task> on\|off` | Work the task in validated slices (on by default for new reviewed tasks): small slices you check before what builds on them starts |
+| `devagentics slice list <task>` | Each slice: its check card, your start choice, the leader's questions, your verdicts and why it waits |
+| `devagentics slice start <task> <milestone> --grill\|--note "…"\|--go` | Start a slice: be grilled first, add a note, or let the leader go on its recommendations |
+| `devagentics slice verdict <task> <milestone> yes\|change\|no [--note "…"]` | Your verdict on a slice's check card |
 | `devagentics task report <task> [--json]` | What delegating each step cost: attempts, orders, agents, wall time and the workers' tokens (from their turns), with how many steps were accepted on the first try; the leader reads it as `application_workflow` `delegation_report` |
 | `devagentics task pause\|resume\|cancel <task>` | Stop new deliveries and agents; start again the agents whose panels went; stop every agent |
 | `devagentics task list` | The tasks |

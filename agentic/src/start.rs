@@ -447,6 +447,9 @@ pub fn start_task_with_workflow(
                     crate::roles::provision_specialists(home)?;
                     task.transaction(|tx| {
                         tx.state.workflow=workflow;
+                        // A new plan is worked in validated slices; a task
+                        // carrying on a plan from history keeps its milestones.
+                        tx.state.validated_slices = tx.state.application.revision == 0;
                         tx.state.approved=tx.state.application.approved();
                         tx.log(Kind::Plan,None,None,"Reviewed workflow: interview and baseline approval required; unsupported runner capabilities remain blocked");
                         Ok(())
@@ -805,6 +808,48 @@ mod tests {
         let args = read(&again.args_file);
         assert!(args.contains("\0--leader-cli\0--\0"), "{args}");
         assert!(args.contains("`d leader-read feat-y progress`"));
+    }
+
+    #[test]
+    fn a_new_reviewed_task_works_in_validated_slices() {
+        let home_dir = TempDir::new().unwrap();
+        let home = Home::at(home_dir.path().to_path_buf());
+        let devws = FakeDevws::new(home_dir.path()).with_kind("claude", Program::Claude);
+        let reviewed = branch_repo("feat/sliced");
+        start_task_with_workflow(
+            &home,
+            &devws,
+            reviewed.path(),
+            "d",
+            None,
+            crate::execution::Workflow::Reviewed,
+        )
+        .unwrap();
+        assert!(
+            Task::open(&home, "feat-sliced")
+                .unwrap()
+                .state()
+                .unwrap()
+                .validated_slices
+        );
+        let legacy = branch_repo("feat/plain");
+        start_task_with_workflow(
+            &home,
+            &devws,
+            legacy.path(),
+            "d",
+            None,
+            crate::execution::Workflow::Legacy,
+        )
+        .unwrap();
+        assert!(
+            !Task::open(&home, "feat-plain")
+                .unwrap()
+                .state()
+                .unwrap()
+                .validated_slices,
+            "a legacy task has no slices"
+        );
     }
 
     #[test]

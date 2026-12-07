@@ -611,7 +611,7 @@ mod tests {
     fn every_part_of_the_leader_can_be_read_alone() {
         assert_eq!(
             parts(LEADER),
-            ["reviewed", "legacy", "accounts", "previews"]
+            ["reviewed", "legacy", "accounts", "slices", "previews"]
         );
         for name in parts(LEADER) {
             let text = part(LEADER, name).unwrap();
