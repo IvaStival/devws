@@ -1250,6 +1250,64 @@ pub fn unsliced(state: &crate::state::State, proposal: &Application) -> Option<S
     })
 }
 
+/// Puts `changed` steps back to be done again and closes `removed` ones:
+/// their orders closed, queued messages about them dropped, their check
+/// evidence and accepted merge records gone, the reason recorded as a
+/// failure that uses no attempt. Returns the steps reset.
+pub(crate) fn reset_steps(
+    state: &mut crate::state::State,
+    changed: &BTreeSet<String>,
+    removed: &BTreeSet<String>,
+    kind: crate::failures::FailureKind,
+    why: &str,
+    now: u64,
+) -> Vec<String> {
+    let affected: BTreeSet<String> = changed.union(removed).cloned().collect();
+    let orders = state
+        .orders
+        .iter()
+        .filter(|order| affected.contains(&order.step))
+        .map(|order| order.id.clone())
+        .collect::<BTreeSet<_>>();
+    for order in &mut state.orders {
+        if orders.contains(&order.id) {
+            order.status = crate::state::OrderStatus::Closed;
+        }
+    }
+    state.queue.retain(|message| {
+        !message
+            .order
+            .as_ref()
+            .is_some_and(|order| orders.contains(order))
+    });
+    state
+        .check_evidence
+        .retain(|order, _| !orders.contains(order));
+    let mut reset = Vec::new();
+    for step in &mut state.steps {
+        if removed.contains(&step.id) {
+            step.set_status(crate::state::StepStatus::Closed, now);
+        } else if changed.contains(&step.id) {
+            step.set_status(crate::state::StepStatus::Rejected, now);
+            reset.push(step.id.clone());
+        }
+    }
+    for step in &reset {
+        // The record of the step's last accepted merge is history now:
+        // left, it made the step's next acceptance look done already.
+        // An unfinished one stays, for recovery to finish or refuse.
+        if state
+            .integrations
+            .get(step)
+            .is_some_and(|journal| journal.accepted)
+        {
+            state.integrations.remove(step);
+        }
+        crate::failures::record(state, step, None, kind, why, now);
+    }
+    reset
+}
+
 pub fn store(task: &Task, mut proposal: Application, reason: &str) -> Result<Vec<String>> {
     let _control = task.control_lock()?;
     text(reason, "change reason")?;
@@ -1523,58 +1581,15 @@ pub fn confirm(task: &Task, revision: u64, approve: bool) -> Result<()> {
                 dependents.extend(additional);
             }
             let affected: BTreeSet<String> = changed.union(&removed).cloned().collect();
-            let orders = tx
-                .state
-                .orders
-                .iter()
-                .filter(|order| affected.contains(&order.step))
-                .map(|order| order.id.clone())
-                .collect::<BTreeSet<_>>();
-            for order in &mut tx.state.orders {
-                if orders.contains(&order.id) {
-                    order.status = crate::state::OrderStatus::Closed;
-                }
-            }
-            tx.state.queue.retain(|message| {
-                !message
-                    .order
-                    .as_ref()
-                    .is_some_and(|order| orders.contains(order))
-            });
-            tx.state
-                .check_evidence
-                .retain(|order, _| !orders.contains(order));
             let now = crate::log::now();
-            let mut reset = Vec::new();
-            for step in &mut tx.state.steps {
-                if removed.contains(&step.id) {
-                    step.set_status(crate::state::StepStatus::Closed, now);
-                } else if changed.contains(&step.id) {
-                    step.set_status(crate::state::StepStatus::Rejected, now);
-                    reset.push(step.id.clone());
-                }
-            }
-            for step in &reset {
-                // The record of the step's last accepted merge is history now:
-                // left, it made the step's next acceptance look done already.
-                // An unfinished one stays, for recovery to finish or refuse.
-                if tx
-                    .state
-                    .integrations
-                    .get(step)
-                    .is_some_and(|journal| journal.accepted)
-                {
-                    tx.state.integrations.remove(step);
-                }
-                crate::failures::record(
-                    &mut tx.state,
-                    step,
-                    None,
-                    crate::failures::FailureKind::RevisionReset,
-                    &format!("revision {revision} changed its contract"),
-                    now,
-                );
-            }
+            let reset = reset_steps(
+                &mut tx.state,
+                &changed,
+                &removed,
+                crate::failures::FailureKind::RevisionReset,
+                &format!("revision {revision} changed its contract"),
+                now,
+            );
             let standing = |id: &String| {
                 let status = tx
                     .state

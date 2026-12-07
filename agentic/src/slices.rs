@@ -416,6 +416,158 @@ pub fn choice_of(grill: bool, note: Option<String>, go: bool) -> Result<(Choice,
     }
 }
 
+/// Why slice `id`'s work cannot be reverted now: an order still open or a
+/// merge still in progress on one of its items.
+fn revert_blocker(state: &State, items: &BTreeSet<String>) -> Option<String> {
+    if let Some(order) = state.orders.iter().find(|order| {
+        items.contains(&order.step) && order.status != crate::state::OrderStatus::Closed
+    }) {
+        return Some(format!(
+            "order {} on {} is still open: wait until it is reported, or close it",
+            order.id, order.step
+        ));
+    }
+    state
+        .integrations
+        .iter()
+        .find(|(step, journal)| items.contains(*step) && !journal.accepted)
+        .map(|(step, _)| format!("{step} is being merged: wait until it is done"))
+}
+
+/// The merge commits of `items`, per repo, newest first: the merge records,
+/// or for a step merged before they were kept, its last accepted merge.
+fn slice_merges(state: &State, items: &BTreeSet<String>) -> Vec<(String, Vec<String>)> {
+    let mut by_repo: Vec<(String, Vec<String>)> = Vec::new();
+    let mut add = |repo: &str, commit: &str| match by_repo.iter_mut().find(|(name, _)| name == repo)
+    {
+        Some((_, commits)) if !commits.iter().any(|known| known == commit) => {
+            commits.push(commit.to_string())
+        }
+        Some(_) => {}
+        None => by_repo.push((repo.to_string(), vec![commit.to_string()])),
+    };
+    let recorded: BTreeSet<&str> = state
+        .merges
+        .iter()
+        .filter(|merge| items.contains(&merge.step))
+        .map(|merge| merge.step.as_str())
+        .collect();
+    for merge in state
+        .merges
+        .iter()
+        .rev()
+        .filter(|merge| items.contains(&merge.step))
+    {
+        add(&merge.repo, &merge.commit);
+    }
+    for (step, journal) in &state.integrations {
+        if items.contains(step)
+            && !recorded.contains(step.as_str())
+            && journal.accepted
+            && journal.candidate.source != journal.candidate.target
+        {
+            add(&journal.repo, &journal.candidate.commit);
+        }
+    }
+    by_repo
+}
+
+/// The state after the user's No and the revert: the verdict kept with what
+/// it reverted, the slice's steps reset (no attempt used), its evidence
+/// dropped, and a new round that waits for the user's start again.
+pub fn record_no(
+    state: &mut State,
+    id: &str,
+    note: Option<String>,
+    reverted: Vec<String>,
+    now: u64,
+) -> Result<()> {
+    record_verdict(state, id, Verdict::No, note, now)?;
+    let items: BTreeSet<String> = state.application.milestones[id]
+        .required
+        .iter()
+        .cloned()
+        .collect();
+    crate::execution::reset_steps(
+        state,
+        &items,
+        &BTreeSet::new(),
+        crate::failures::FailureKind::SliceRejected,
+        &format!("the user said No to slice {id}: its work was reverted"),
+        now,
+    );
+    state.milestone_evidence.remove(id);
+    let record = state
+        .slices
+        .get_mut(id)
+        .expect("the verdict made its record");
+    if let Some(last) = record.verdicts.last_mut() {
+        last.reverted = reverted;
+    }
+    record.round += 1;
+    record.start = None;
+    record.questions.clear();
+    record.grilled_at = None;
+    record.first_order_at = None;
+    record.card_at = None;
+    Ok(())
+}
+
+/// The user's No on slice `id`: its merges are reverted on the task branch
+/// (all or nothing), then it starts again from the user's start choice.
+fn no(task: &Task, id: &str, note: Option<String>) -> Result<()> {
+    let _control = task.control_lock()?;
+    let state = task.state()?;
+    let config = task.config()?;
+    let milestone = visible_slice(&state.application, id)?.clone();
+    // Refused before anything is reverted: no card yet, or answered already.
+    record_verdict(
+        &mut state.clone(),
+        id,
+        Verdict::No,
+        note.clone(),
+        crate::log::now(),
+    )?;
+    let items: BTreeSet<String> = milestone.required.iter().cloned().collect();
+    if let Some(why) = revert_blocker(&state, &items) {
+        bail!("slice {id} cannot be reverted yet: {why}");
+    }
+    let mut repos = Vec::new();
+    for (name, commits) in slice_merges(&state, &items) {
+        let repo = config
+            .repos
+            .iter()
+            .find(|repo| repo.name == name)
+            .with_context(|| {
+                format!("slice {id} merged into {name}, which the task does not have")
+            })?;
+        repos.push((repo.worktree.clone(), commits));
+    }
+    let reverted = crate::integration::revert_merges(
+        &repos,
+        &config.branch,
+        &format!("Revert slice {id} ({}): the user said No", milestone.title),
+    )?;
+    task.transaction(|tx| {
+        record_no(&mut tx.state, id, note.clone(), reverted.clone(), crate::log::now())?;
+        tx.state.say(
+            LEADER,
+            format!(
+                "The user said No to slice {id}{}. Its {} merge(s) are reverted on the task branch, its steps reset (no attempt used). Wait for the user's new start choice (Grill me, Add a note or Go) before you order it again: it was wrong, so look at the requirements again.",
+                note.as_deref().map(|note| format!(": {note}")).unwrap_or_default(),
+                reverted.len()
+            ),
+        );
+        tx.log(
+            Kind::Review,
+            None,
+            None,
+            &format!("the user said No to slice {id}: {} merge(s) reverted", reverted.len()),
+        );
+        Ok(())
+    })
+}
+
 /// What the board and the devws page show the user for a slice.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Card {
@@ -593,7 +745,7 @@ pub fn asked_changes(state: &State) -> BTreeSet<String> {
 /// told what follows.
 pub fn verdict(task: &Task, id: &str, verdict: Verdict, note: Option<String>) -> Result<()> {
     if verdict == Verdict::No {
-        bail!("No reverts the slice, which is not available yet: answer Change with what is wrong");
+        return no(task, id, note);
     }
     task.transaction(|tx| {
         record_verdict(&mut tx.state, id, verdict, note.clone(), crate::log::now())?;
@@ -912,6 +1064,86 @@ mod tests {
             card.assumed,
             ["Units → percent"],
             "Go: the leader's recommendations"
+        );
+    }
+
+    fn accepted_step(state: &mut State, id: &str) {
+        state.steps.push(crate::state::Step {
+            id: id.into(),
+            title: id.into(),
+            status: crate::state::StepStatus::Accepted,
+            attempts: 1,
+            spec: None,
+            review_since: None,
+        });
+    }
+
+    #[test]
+    fn after_a_no_the_slice_is_reset_and_waits_for_a_new_start() {
+        let mut state = state();
+        record_start(&mut state, "M01", Choice::Grill, None, 1).unwrap();
+        stamp_first_order(&mut state, "S01-B01", 2);
+        accepted_step(&mut state, "S01-B01");
+        card_ready(&mut state, "M01", 3);
+        record_no(
+            &mut state,
+            "M01",
+            Some("wrong screen".into()),
+            vec!["abc".into()],
+            9,
+        )
+        .unwrap();
+        let record = &state.slices["M01"];
+        assert_eq!(record.round, 1);
+        assert_eq!(record.verdicts[0].verdict, Verdict::No);
+        assert_eq!(record.verdicts[0].reverted, ["abc"]);
+        assert!(
+            record.start.is_none() && record.card_at.is_none() && record.first_order_at.is_none()
+        );
+        assert_eq!(state.steps[0].status, crate::state::StepStatus::Rejected);
+        let failure = &state.step_failures["S01-B01"][0];
+        assert_eq!(failure.kind, crate::failures::FailureKind::SliceRejected);
+        assert!(!validated(&state, "M01"));
+        let why = hold_of(&state, "S01-B01").unwrap();
+        assert!(why.contains("waits for the user to start it"), "{why}");
+        assert!(
+            in_flight(&state, &state.application).is_empty(),
+            "no longer in flight"
+        );
+    }
+
+    #[test]
+    fn a_no_waits_for_open_work_and_finds_every_merge_of_the_slice() {
+        let mut state = state();
+        let items = BTreeSet::from(["S01-B01".to_string()]);
+        assert_eq!(revert_blocker(&state, &items), None);
+        state.merges = vec![
+            crate::integration::MergeRecord {
+                step: "S01-B01".into(),
+                repo: "app".into(),
+                commit: "old".into(),
+                at: 1,
+            },
+            crate::integration::MergeRecord {
+                step: "S01-B03".into(),
+                repo: "app".into(),
+                commit: "other".into(),
+                at: 2,
+            },
+            crate::integration::MergeRecord {
+                step: "S01-B01".into(),
+                repo: "app".into(),
+                commit: "new".into(),
+                at: 3,
+            },
+        ];
+        assert_eq!(
+            slice_merges(&state, &items),
+            [(
+                "app".to_string(),
+                vec!["new".to_string(), "old".to_string()]
+            )],
+            "newest first, only the slice's"
         );
     }
 
