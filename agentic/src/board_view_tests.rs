@@ -33,6 +33,7 @@ pub(crate) fn board() -> Board {
             credit: None,
         }],
         switches: vec![],
+        host_busy: None,
         opencode: Default::default(),
         group_models: Default::default(),
         default_models: Default::default(),
@@ -1373,6 +1374,21 @@ fn the_accounts_card_sits_under_the_leader_with_a_switch_for_each() {
         "{}",
         leader_detail(&board)
     );
+}
+
+#[test]
+fn a_busy_machine_shows_why_new_agents_wait() {
+    let mut board = board();
+    let find = |board: &Board| {
+        entries(board, View::Overview, false, &[], None)
+            .into_iter()
+            .find(|entry| entry.id == "host")
+    };
+    assert!(find(&board).is_none(), "no card while the machine has room");
+    board.host_busy = Some("this machine is busy: load 2.3 per CPU (limit 1.5)".into());
+    let card = find(&board).expect("a HOST card");
+    assert!(card.label.contains("new agents wait"), "{}", card.label);
+    assert!(card.detail.contains("load 2.3 per CPU"), "{}", card.detail);
 }
 
 #[test]

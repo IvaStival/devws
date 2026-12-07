@@ -269,7 +269,12 @@ waiting for you takes it as your answer.
   again.
 - At most `max_agents` writers running (6), and as many read-only agents
   (planners, reviewers) apart, so an idle senior never keeps a writer from
-  starting. An agent with nothing open (no order, message, question or review, and for a
+  starting. No new agent starts while this machine is busy: a 1-minute load
+  above 1.5 per CPU or under 10% memory free (`task.toml` `[host]`
+  `load_per_cpu`, `memory_free_percent`). The leader is told why, the board
+  shows a HOST card, and an idle agent can still be reused. Check containers
+  are counted against Docker's own CPUs and memory (on macOS, Docker
+  Desktop's VM), so they never overcommit it. An agent with nothing open (no order, message, question or review, and for a
   writer no step waiting to merge) is closed after `idle_close_minutes` (30, in
   `task.toml`; 0 keeps them), a reviewer after 5: idle, it uses no tokens but
   holds memory, and woken hours later it pays for its whole conversation again.

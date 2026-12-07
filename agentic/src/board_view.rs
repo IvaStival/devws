@@ -1304,6 +1304,15 @@ fn overview(board: &Board, problem: Option<&str>) -> Vec<Entry> {
         entries.push(Entry::section("NEEDS YOU", Some(needs_you.len())));
         entries.append(&mut needs_you);
     }
+    if let Some(reason) = &board.host_busy {
+        entries.push(Entry::section("HOST", None));
+        entries.push(Entry::text(
+            "host".into(),
+            "● this machine is busy: new agents wait".into(),
+            reason.clone(),
+            true,
+        ));
+    }
     entries.extend(building_entries(board));
     if !board.previews.is_empty() {
         entries.push(Entry::section("PREVIEWS", Some(board.previews.len())));

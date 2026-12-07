@@ -19,6 +19,7 @@ mod failures;
 mod graph;
 mod history;
 mod home;
+mod host_load;
 mod http;
 mod idle;
 mod images;

@@ -200,6 +200,7 @@ esac
             max_attempts: crate::task::DEFAULT_MAX_ATTEMPTS,
             max_seats: crate::task::DEFAULT_MAX_SEATS,
             idle_close_minutes: crate::task::DEFAULT_IDLE_CLOSE_MINUTES,
+            host: Default::default(),
             references_port: None,
             check_profiles: Default::default(),
             lanes: Vec::new(),

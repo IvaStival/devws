@@ -177,6 +177,8 @@ pub struct Board {
     /// Every registered account, and whether this task may start agents on
     /// it (the ACCOUNTS card).
     pub switches: Vec<AccountSwitch>,
+    /// Why new agents wait for this machine (`host_load`); None with room.
+    pub host_busy: Option<String>,
     /// OpenCode master and worker-group switches shown in the account panel.
     pub opencode: crate::opencode::OpencodeSettings,
     /// The models the user picked on the board for this task: group →
@@ -920,6 +922,7 @@ impl Board {
             summary: summary.join(" "),
             accounts: account_rows,
             switches,
+            host_busy: crate::host_load::busy_now(&config.host),
             opencode,
             group_models: state.group_models.clone(),
             default_models,
