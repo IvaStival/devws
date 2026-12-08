@@ -92,7 +92,7 @@ pub fn archive(home: &Home, task: &Task, delete_lanes: bool, force: bool) -> Res
             config.id
         )
     })?;
-    let _dispatcher = crate::watch::lock(task).with_context(|| {
+    let _dispatcher = crate::watch::lock_within(task, STOP_WAIT).with_context(|| {
         format!(
             "task {} has a dispatcher running: close its board or `devagentics watch` first",
             config.id

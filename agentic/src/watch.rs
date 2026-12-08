@@ -950,6 +950,21 @@ pub fn lock(task: &Task) -> Result<WatchLock> {
     Ok(WatchLock { _file: file })
 }
 
+/// The lock, tried again for at most `wait`. Right after its holder lets go
+/// (`stop`, or a probe like `is_running`), a process another thread forks at
+/// that moment still holds a copy of the lock until it execs: a single try
+/// can fail with no dispatcher running.
+pub fn lock_within(task: &Task, wait: Duration) -> Result<WatchLock> {
+    let until = Instant::now() + wait;
+    loop {
+        match lock(task) {
+            Ok(held) => return Ok(held),
+            Err(error) if Instant::now() >= until => return Err(error),
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
 /// A log line for the pane: "14:03:22 order     backend-1 s2  Write src/…".
 /// Epoch seconds as local time, in `format`.
 fn local_time(seconds: i64, format: &str) -> Option<String> {
@@ -2276,6 +2291,26 @@ mod tests {
             problem_for_board(true, Some(&status(80, None)), 100)
                 .unwrap()
                 .contains("has not answered for 20 s")
+        );
+    }
+
+    #[test]
+    fn the_lock_is_taken_once_a_brief_holder_lets_go() {
+        let f = fixture();
+        let wait = Duration::from_secs(3);
+        let brief = lock_within(&f.task, wait).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(Duration::from_millis(150));
+                drop(brief);
+            });
+            assert!(lock(&f.task).is_err(), "held at first");
+            lock_within(&f.task, wait).unwrap();
+        });
+        let _held = lock_within(&f.task, wait).unwrap();
+        assert!(
+            lock_within(&f.task, Duration::from_millis(100)).is_err(),
+            "a holder that stays is still refused"
         );
     }
 
