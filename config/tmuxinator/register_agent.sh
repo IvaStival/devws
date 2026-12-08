@@ -271,10 +271,11 @@ remove() {
   default="${DEVWS_DEFAULT_AGENT:-}"
   [ "$default" != "$name" ] || default="${list%% *}"
 
-  rewrite -v name="$name" -v list="$list" -v default="$default" '
+  # Not `default`: gawk reserves it (switch), and refused the whole program.
+  rewrite -v name="$name" -v list="$list" -v chosen="$default" '
     index($0, "DEVWS_AGENT_" name "=") == 1 { next }
     /^DEVWS_AGENTS=/ { print "DEVWS_AGENTS=\"" list "\""; next }
-    /^DEVWS_DEFAULT_AGENT=/ && default != "" { print "DEVWS_DEFAULT_AGENT=\"" default "\""; next }
+    /^DEVWS_DEFAULT_AGENT=/ && chosen != "" { print "DEVWS_DEFAULT_AGENT=\"" chosen "\""; next }
     { print }'
   rm -f "$checks_dir/$name"
   restart_header

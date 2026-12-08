@@ -1,4 +1,6 @@
 # The system monitor (system.yml): btop here, lazydocker below.
+# devws's scripts need bash 4 or later (mapfile, read -i); macOS ships 3.2.
+brew "bash"
 brew "btop"
 brew "fd"
 brew "fzf"

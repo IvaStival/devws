@@ -28,7 +28,8 @@ jobs:
       # old for devws (--id-nth), and tmuxinator starts every workspace.
       - name: Tools on macOS
         if: runner.os == 'macOS'
-        run: brew install tmux tmuxinator zsh zstd jq fzf neovim
+        # bash: macOS's own is 3.2, and devws needs 4 or later (Brewfile).
+        run: brew install bash tmux tmuxinator zsh zstd jq fzf neovim
       - name: Tools on Linux
         if: runner.os == 'Linux'
         run: |
