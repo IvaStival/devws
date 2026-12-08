@@ -100,4 +100,4 @@ This is a candidate for a later phase: re-check such a step automatically instea
 ## Commits
 
 - `5f80cc4` fix(agentic): board survives an agent reserved before its pane opens
-- `d0965ad` feat(agentic): per-turn usage ledger, real costs in bench, failures by cause
+- `b418b62` feat(agentic): per-turn usage ledger, real costs in bench, failures by cause
