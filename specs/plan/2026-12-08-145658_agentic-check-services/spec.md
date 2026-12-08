@@ -2,7 +2,7 @@
 
 - **Date:** 08-12-2026
 - **Branch:** `feat/agentic-check-services`, from `feat/agentic-ci`
-- **Status:** Specified; waiting for the user's review (security-sensitive)
+- **Status:** Specified; decisions made
 
 ## Context
 
@@ -48,14 +48,10 @@ The goal is a service the check can reach, while keeping the sealed model:
 - Only checks use services, not a worker's `execute`. That keeps the change small; it can follow later if the floor needs it.
 - No new task.toml setting beyond the check profiles' `services` keys.
 
-## Decisions for the user
+## Decisions (the user's, 08-12-2026)
 
-1. **Who may add a service.** Today the leader may add checks to an approved baseline itself. A service changes what a check can reach: other containers on an internal network. Options:
-   - **(a)** The user approves the revision that adds or changes a service. This is what I'd recommend.
-   - **(b)** The leader decides, as with other checks.
-2. **Images that refuse `--cap-drop=ALL` or `--read-only`.** Official Postgres images need `CHOWN`, `SETUID`, `SETGID` and `DAC_OVERRIDE` at start. Options:
-   - **(a)** Allow a short, fixed list of capabilities per service (`caps = ["CHOWN", …]`), shown in the status. This is what I'd recommend.
-   - **(b)** Require images that run unprivileged.
+1. **Who may add a service:** the user. A plan revision that adds, removes or changes a service needs the user's approval (`execution::user_approval_needed_given`), like changing a decision.
+2. **Capabilities:** a service may ask for capabilities from a fixed short list, `CHOWN`, `SETUID`, `SETGID`, `DAC_OVERRIDE`, `FOWNER`, with `caps = [...]`. Anything else is refused. The caps are shown in the status and are part of the check signature.
 
 ## Files Involved
 
