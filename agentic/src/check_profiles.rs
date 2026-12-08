@@ -1404,6 +1404,7 @@ mod tests {
                 routing: Default::default(),
                 budget: Default::default(),
                 router: Default::default(),
+                reviews: Default::default(),
             },
         )
         .unwrap();

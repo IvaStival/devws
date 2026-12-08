@@ -404,12 +404,8 @@ pub fn merge_into_task(task: &Task, lane: &Lane, step: &str) -> Result<()> {
                     lane.name
                 )
             })?;
-        let review = state
-            .reviews
-            .iter()
-            .rev()
-            .find(|review| review.order == order.id)
-            .context("independent review required")?;
+        let review =
+            crate::reviews::deciding(&state, &order.id).context("independent review required")?;
         anyhow::ensure!(
             review.verdict == Some(crate::reviews::Verdict::Approved),
             "independent review not approved"

@@ -840,7 +840,7 @@ impl Board {
                 state
                     .reviews
                     .iter()
-                    .filter(|review| review.verdict.is_none())
+                    .filter(|review| crate::reviews::is_open(&state, review))
                     .count()
             ));
         }

@@ -114,6 +114,7 @@ summary trimmed:
 | Hand over | The reviewer is told to read `review_diff`, try to break each acceptance line, and block only on the change | `reviews::request` |
 | Result | The leader hears "Merge check for o343 passed; review r377 handed to code-reviewer-23. Wait for its verdict.", or "The review request for o343 did not go through: …" | `reviews::finish_background`, `background::finish` |
 | Submit | The verdict is checked, then recorded; a non-approval records a failure | `reviews::submit_with_questions` |
+| Quiet reviewer | No turn for 20 minutes: the reviewer is reminded once. For 40: the review is abandoned and moves to another idle reviewer, or the leader is told to spawn one. A lost or stopped reviewer's review moves at once | `reviews::quiet_reviews`, `Dispatcher::watch_pending_reviews` |
 
 A background run whose process died (a restart, a kill) is dropped by the
 dispatcher, and the leader is told to ask again (`background::forget_lost`).
@@ -284,6 +285,36 @@ files it does change.
 After accepting, the leader also hears when a cause repeats in other items of
 the same lane: "make it impossible instead of noting it again"
 (`failures::repeated`).
+
+### Quiet reviewers and abandoned reviews
+
+A pending review whose reviewer never submits would hold its step back
+forever. The dispatcher watches every pending review
+(`Dispatcher::watch_pending_reviews`, using `reviews::quiet_reviews`):
+
+| The reviewer | What happens |
+| --- | --- |
+| In a turn, or its merge check still runs | Nothing: it is working |
+| No turn for `[reviews] nudge_minutes` (20) since the request or its last turn | Reminded once with the review's resumption text (`reviews_nudged`) |
+| No turn for `reassign_minutes` (40) | The review is abandoned and moves to another idle code-reviewer, whose merge check runs again. The leader gets a notice |
+| Lost, stopped or gone | Abandoned and moved at once |
+| No other code-reviewer is free | Abandoned. The leader is told to spawn one, then `review_request` (code never spawns) |
+| Its order was superseded or its step moved on | Abandoned without a word |
+
+The clock is the review's `requested_at` and the reviewer's last turn in its
+usage ledger (`usage_ledger::read`), so it survives a dispatcher restart.
+
+An abandoned review keeps its record in `reviews`, with no verdict. Why it
+ended is in `State.abandoned_reviews` (reason, time, who took it over):
+`Review` refuses unknown fields, and an older build keeps a top-level field it
+doesn't know. An abandoned review:
+- isn't pending (`reviews::is_open`): its reviewer is free and may be closed
+  when idle;
+- can't be submitted;
+- is skipped by the gate, which reads the newest review that was not
+  abandoned (`reviews::deciding`);
+- isn't counted as a review round in `bench`, which counts it under `reviews
+  abandoned`.
 
 ### Reminded reviews
 

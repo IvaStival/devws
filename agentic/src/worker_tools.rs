@@ -857,7 +857,7 @@ fn reviewed_contracts(
     state
         .reviews
         .iter()
-        .filter(|review| review.reviewer == reviewer && review.verdict.is_none())
+        .filter(|review| review.reviewer == reviewer && crate::reviews::is_open(state, review))
         .filter_map(|review| state.orders.iter().find(|order| order.id == review.order))
         .filter_map(|order| {
             state

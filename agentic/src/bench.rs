@@ -26,6 +26,9 @@ pub struct Report {
     /// Independent reviews: a light acceptance signed by the leader is not one.
     pub reviews: u64,
     pub reviews_asking_changes: u64,
+    /// Reviews that ended without a verdict: their reviewer went quiet, was
+    /// lost or was stopped (`reviews::abandon`). Not counted in `reviews`.
+    pub reviews_abandoned: u64,
     /// Light items the leader accepted on its reason, without a reviewer.
     pub light_acceptances: u64,
     /// Items by the rigor they are routed at now.
@@ -400,6 +403,7 @@ pub fn build(
             .iter()
             .filter(|review| review.verdict.is_some() && review.reviewer != crate::state::LEADER)
             .count() as u64,
+        reviews_abandoned: state.abandoned_reviews.len() as u64,
         light_acceptances: state
             .reviews
             .iter()
@@ -662,6 +666,10 @@ fn lines(report: &Report) -> Vec<(String, String)> {
         (
             "reviews (asking changes)".into(),
             format!("{} ({})", report.reviews, report.reviews_asking_changes),
+        ),
+        (
+            "reviews abandoned (quiet or gone reviewer)".into(),
+            report.reviews_abandoned.to_string(),
         ),
         (
             "light acceptances (no reviewer)".into(),

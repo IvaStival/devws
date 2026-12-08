@@ -1512,6 +1512,7 @@ pub(crate) mod tests {
             routing: Default::default(),
             budget: Default::default(),
             router: Default::default(),
+            reviews: Default::default(),
             repos: vec![Repo {
                 name: "app".to_string(),
                 worktree: repo.path().to_path_buf(),
