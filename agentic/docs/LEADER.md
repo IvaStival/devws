@@ -298,8 +298,8 @@ knowledge. `leader.md` asks for it again after a move and after compaction.
 These are every tool the leader MCP server accepts (`mcp.rs`, `tools` and
 `Server::call_inner`). Each description in the catalog starts with its
 effect (`mcp::effect`): `system` runs at once, `external` needs your
-approval first. `pair` and `reset_seat` carry no effect label and run at
-once.
+approval first. A test (`every_leader_tool_has_an_effect`) keeps every
+tool labelled.
 
 | Tool | Effect | What it does | Code |
 | --- | --- | --- | --- |
@@ -318,8 +318,8 @@ once.
 | `reject_step` | system | Sends a reported step back with the reason | `orders::reject_step` |
 | `close_step` | system | Ends a waiting read-only step; nothing merges | `orders::close_step` |
 | `allow_attempts` | system | More attempts for a step, while the factory floor has it | `orders::leader_allows_attempts` |
-| `pair` | none | Pair programming with you on a step whose attempts are used: `story`, `start`, `execute`, `checkpoint`, `check`, `report`, `stop` | `pairing::call` |
-| `reset_seat` | none | Resets a stale lane seat to the task branch; its old work is kept on a backup branch | `lanes::reset_seat` |
+| `pair` | system | Pair programming with you on a step whose attempts are used: `story`, `start`, `execute`, `checkpoint`, `check`, `report`, `stop` | `pairing::call` |
+| `reset_seat` | system | Resets a stale lane seat to the task branch; its old work is kept on a backup branch | `lanes::reset_seat` |
 | `configure_checks` | system | A repo's named checks and environments | `check_profiles::configure` |
 | `set_check` | system | A repo's legacy check command | `Team::set_check` |
 | `run_check` | system | Runs an order's checks in the background; the result comes to the inbox | `workflow::call` action `run_check` |

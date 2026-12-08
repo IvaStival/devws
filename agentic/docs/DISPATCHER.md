@@ -347,7 +347,9 @@ failure leaves the task paused with the reasons.
 1. `recovery::queue_resumption` refuses to go on while a recovering pane is
    still busy ("task remains paused"). Then: the leader gets
    `RESUME: Read task_status and continue the authoritative current work.`;
-   a worker with an open order gets that order again, marked undelivered;
+   a worker with an open order gets that order again, marked undelivered
+   (a managed worker's recovery ends when its turn claims it,
+   `worker_tools::claim_message`; a legacy pane's when it is typed in);
    a reviewer gets its review again (`reviews::resumption`); any other entry
    is removed. Queued copies are replaced, so repeating resume duplicates
    nothing.

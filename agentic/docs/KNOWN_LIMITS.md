@@ -101,7 +101,6 @@ flowchart TB
 | Older tasks lack most timing intervals | Their recorded elapsed time is a lower bound | `bench::Report` (`unknown_historical_timing`) |
 | Codex's read-only sandbox can refuse the ledger write of a `leader-read` | CLI reads are undercounted unless transcripts are passed with `--leader-transcript` | `telemetry::cli`, `bench::leader_calls` |
 | Version 1 Codex worker records can hold cumulative thread counters | Summing them double counts; the delta of a resumed thread is unknown when the previous attempt has no result | `telemetry::worker_usage`, `worker_tools::panel` |
-| The leader tools `pair` and `reset_seat` have no entry in `mcp::effect` | The ledger names their calls `unknown_tool` | `mcp::leader_operation` |
 | Risk routing's comparison runs (milestone M8 of the engineering-workflows plan) have not been done | Whether routing pays is not measured yet | [`../../specs/plan/2026-11-22-135300_engineering-workflows/plan.md`](../../specs/plan/2026-11-22-135300_engineering-workflows/plan.md) |
 
 ---

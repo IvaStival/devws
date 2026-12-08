@@ -143,7 +143,8 @@ A generic role needs no code.
 1. In `mcp.rs`, `effect()`: name its effect. `System` stays in the project
    and runs at once. `External` needs the user's approval for that exact
    call (`Server::authorized_call`, then `authorize_action`). A tool missing
-   here runs without an effect, and telemetry counts it as `unknown_tool`
+   here fails `every_leader_tool_has_an_effect`; without the test it would
+   run unlabelled, and telemetry would count it as `unknown_tool`
    (`leader_operation`).
 1. In `Server::call_inner`: a match arm that calls the module that does the
    work. Keep the arm thin; the rule lives in that module.

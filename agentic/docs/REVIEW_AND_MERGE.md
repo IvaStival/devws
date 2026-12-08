@@ -518,7 +518,7 @@ the wording is the code's. An order of B3 for a floor agent after 3 floor
 failures is refused (`failures::ensure_may_take`):
 
 ```text
-B3 failed 3 times on the factory floor: start an expert in its lane (start_agent role expert) and order it there; devAgentics gives it what was tried
+B3 failed 3 times on the factory floor: start an expert in its lane (spawn_agent with role expert) and order it there; devAgentics gives it what was tried
 ```
 
 The expert's order then ends with what was tried (`failures::tried`):
