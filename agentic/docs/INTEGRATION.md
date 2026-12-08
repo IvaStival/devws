@@ -96,6 +96,25 @@ the same `DEVAGENTICS_TMUX`.
 | `pane_with_role` | The pane of a workspace with a devws role (`agent`, `team-log`) | `tmux list-panes` of `@devws_role` |
 | `set_pane_option` | devAgentics's own markers on a pane (`@devagentics_agent`, `@devws_team`) | `tmux set-option -p` |
 
+These are the commands `CommandDevws` runs to start an executor on the
+floor, give it a message and read its state (illustrative: the session,
+pane and paths are placeholders):
+
+```text
+$ devws agent spawn dev-app-main claude --group Floor --folder ~/.devagentics/tasks/main/lanes/back \
+    --label Executor --agent-args ~/.devagentics/tasks/main/agents/executor-7.args
+%41
+$ printf '%s' "<the order's text>" | devws agent send %41 -
+$ echo $?
+0                      # 3 and "busy (working)" when it works; 4 when the pane is gone
+$ devws agent state %41 %12
+working
+idle
+```
+
+`spawn` prints the new pane id; `state` prints one line per pane, in the
+order asked (`CommandDevws::spawn_panel`, `send`, `pane_states`).
+
 A failing `devws open` or `devws agent spawn` that prints a JSON startup
 record becomes a typed `StartupFailure` (`CommandDevws::succeed`), so the
 dispatcher can move the agent to its next account instead of guessing.
@@ -202,6 +221,22 @@ macOS, or Linux without a user session: `nice` (`DEVWS_AGENT_NICE`), plus
 Because the worker panel runs inside these limits, every program its turns
 start does too.
 
+This is the chain a pane goes through on macOS, from the first start to the
+program (`agent_runner.sh`; the Linux wrapper is `systemd-run --user --scope
+--slice=devws-agents.slice -p MemoryHigh=… -p CPUWeight=50 --`):
+
+```text
+agent_runner.sh claude --args-file ~/.devagentics/tasks/main/agents/executor-7.args
+  # DEVWS_IN_LIMITS unset: re-exec itself inside the wrapper, same pane process
+  exec nice -n 10 /usr/sbin/taskpolicy -c utility \
+       env DEVWS_IN_LIMITS=1 agent_runner.sh claude --args-file …
+    # legacy or panel agent: the module launches the program
+    agent_hook claude launch "" agent_editor_prompt.md <arguments from the file>
+      claude --settings <devws settings> --append-system-prompt "…" <arguments>
+    # reviewed worker (first argument --devagentics-worker) instead:
+    exec ~/.cargo/bin/devagentics worker-panel main executor-7 --identity <file>
+```
+
 ### Agent modules
 
 Each program devws runs is a module: `config/tmuxinator/agents/<n>-<kind>/`.
@@ -237,6 +272,28 @@ needs sit beside it and find devws's scripts two folders up.
 | `default_home` | Its account folder when none is registered |
 | `launch <resume> <prompt-file> <args…>` | Runs it in the pane with devws's editor prompt, hooks and status line, and devAgentics's arguments |
 | `interrupt_keys` | The keys that stop a turn, sent a moment apart (`Escape Escape`) |
+
+These are the four required hooks and two account hooks of the Claude
+module, as `agents/10-claude/agent.sh` defines them (the body of `launch`
+shortened):
+
+```bash
+claude_program() { printf 'claude'; }
+claude_default_home() { printf '%s' "$HOME/.claude"; }
+claude_account_variables() { printf 'CLAUDE_CONFIG_DIR\n'; }
+claude_account_env() { export CLAUDE_CONFIG_DIR="$1"; }
+claude_launch() {
+  local resume="$1" prompt_file="$2" settings arguments=() extra
+  shift 2
+  # … merges a --settings argument into devws's settings.json …
+  claude ${resume:+--continue} --settings "$settings" \
+    --append-system-prompt "$(cat "$prompt_file")" ${arguments[@]+"${arguments[@]}"}
+}
+claude_interrupt_keys() { printf 'C-c'; }
+```
+
+`agent_hook claude program` prints `claude`; `agent_hook claude credit` runs
+`default_credit`, because the Claude module doesn't define it.
 
 **Optional hooks** (the defaults in `agents.sh` do nothing or say no):
 
@@ -340,12 +397,64 @@ not repaint many times a second.
 | `write_args_file` | The file `devws --agent-args` reads: each argument followed by a NUL, so a prompt can hold line breaks |
 | `mcp_arguments`, `write_mcp_config` | The leader's MCP server for Claude and Antigravity, with `alwaysLoad` so its tools are there before the first turn |
 
+This is the `mcp.json` a Claude leader gets (`agent_args::write_mcp_config`;
+`main` is the task id):
+
+```json
+{
+  "mcpServers": {
+    "devagentics": {
+      "alwaysLoad": true,
+      "args": ["mcp", "main"],
+      "command": "~/.cargo/bin/devagentics"
+    }
+  }
+}
+```
+
 Which arguments a pane gets depends on the workflow:
 
 | Pane | Legacy task | Reviewed task |
 | --- | --- | --- |
 | Leader (`start::write_leader_args`, `leader.args`) | The provider's `arguments` with the MCP server | Claude: `worker_tools::leader_arguments` (MCP tools only). Codex with `codex-team` on: `worker_tools::codex_leader_arguments`. OpenCode: `--devagentics-leader … opencode-leader` |
 | Worker (`Team::launch`, `agents/<id>.args`) | The provider's `arguments`; the devAgentics home and git data writable | `--devagentics-worker <devagentics> <task> <id> --identity <file> [--model <m>]`, after `team::reviewed_adapter` allowed the program |
+
+A reviewed Claude leader's `leader.args`, one argument per line here (in
+the file each ends with a NUL), the long prompt cut:
+
+```text
+--restricted
+--tools
+
+--strict-mcp-config
+--mcp-config
+~/.devagentics/tasks/main/mcp.json
+--setting-sources
+
+--no-chrome
+--permission-mode
+dontAsk
+--allowedTools
+mcp__devagentics
+--model
+claude-opus-5-5
+--effort
+medium
+You are the leader of an agent team: its CTO. The user talks to you; …
+```
+
+The empty lines are empty arguments: no built-in tools, no setting sources.
+A reviewed worker's file (`agents/code-reviewer-1.args`) holds only the
+panel's call:
+
+```text
+--devagentics-worker
+~/.cargo/bin/devagentics
+main
+code-reviewer-1
+--identity
+~/.devagentics/tasks/main/workers/code-reviewer-1/identity-<nonce>
+```
 
 A reviewed worker's pane runs `devagentics worker-panel`
 (`worker_tools::panel`). Each message is one turn of its program, started by

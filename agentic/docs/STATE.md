@@ -15,6 +15,55 @@ server, the dispatcher inside the board, each worker's panel, and
 `devagentics` commands. They never collide, because every change goes
 through one locked transaction.
 
+---
+
+## Two folders named `.devagentics`
+
+There are two, in two different places. Don't mix them up.
+
+| | The task folder | The history in the repo |
+| --- | --- | --- |
+| Where | `~/.devagentics/tasks/<task>/`, in your **home** folder | `<repo>/.devagentics/history/<task>/`, **inside the project** |
+| What it is | The team's live working state: everything this page lists | A small copy of the team's history |
+| What it holds | Settings, state, log, locks, lanes, check runs, workers… | Only `history.json`, `plan.md` and `plans/` |
+| In git? | No. It never leaves this machine | Yes. Committed on the task branch at each accepted step |
+| What it's for | Running the team | Going on with the work from another machine |
+
+```text
+~/.devagentics/tasks/feat-system-observer/      in your home: the task folder
+  task.toml  state.json  log.jsonl  ...         (all the files below)
+
+~/Projects/app/.devagentics/history/feat-system-observer/   in the project
+  history.json                                  the accepted steps, in order
+  plan.md                                       the plan
+  plans/                                        the seniors' execution plans
+```
+
+When you open the project in your editor, you see only the second one. To
+see the task folder, open `~/.devagentics/tasks/<task>/`, or run
+`devagentics task status <task>`. The history is described in
+[The history in the repo](#the-history-in-the-repo).
+
+### Which files a task has
+
+Not every task folder has every file:
+
+- **A legacy task** (created before reviews, like `feat-system-observer`)
+  has only the basics: `task.toml`, `state.json`, `log.jsonl`, the locks,
+  `leader.args`, `mcp.json`, `agents/`, `plan.md`, `plans/`, `lanes/` and
+  `checks/`.
+- **A reviewed task** (the default now, like `main-2`) also has the runner,
+  review and worker folders: `workers/`, `candidate-checks/`,
+  `review-candidates/`, `images/`…
+- **Some folders appear only when a feature is used**: `previews/` when the
+  team shows you a preview, `references/` when a designer shows images,
+  `graphs/` when the code graph is on.
+
+The table in [The task folder, file by file](#the-task-folder-file-by-file)
+says when each one exists.
+
+---
+
 This page explains every file and folder, who writes it, who reads it, and
 what is inside, with a short real example. In the examples, project names
 are replaced by `app`, paths under your home folder are written `~`, and
@@ -199,23 +248,23 @@ A task's folder is `~/.devagentics/tasks/<id>/`.
   background/  graphs/  leader/                 optional features
 ```
 
-| Path | In one line |
-| --- | --- |
-| [`task.toml`](#tasktoml) | The task's settings |
-| [`state.json`](#statejson) | The exact state: plan, steps, orders, agents, evidence… |
-| [`state.lock`](#statelock), [`control.lock`](#controllock), [`watch.lock`](#watchlock) | Locks |
-| [`log.jsonl`](#logjsonl) | One line per event |
-| [`plan.md`](#planmd), [`plans/`](#plansstepmd) | The legacy plan, and the seniors' execution plans |
-| [`leader.args`](#leaderargs), [`mcp.json`](#mcpjson), [`agents/`](#agentsagentargs) | How the leader and each worker were started |
-| [`board-seen.json`](#board-seenjson) | Which NEEDS YOU rows you opened or answered |
-| [`benchmark-telemetry`](#benchmark-telemetry-and-benchmark-telemetryjsonl) | Optional payload measurements |
-| [`lanes/`](#laneslane) | One git worktree per lane |
-| [`workers/`](#workersagent) | Each worker's files and snapshot |
-| [`checks/`](#checksrun) and the other `*-checks/` | Check runs and their logs |
-| [`review-candidates/`](#review-candidatesreview-n) | What a reviewer reads |
-| [`runner-probe/`](#runner-probelane-main-or-check), [`images/`](#imagesname), [`operations/`](#operationsorderlock) | Runner probes, lane images, per-order locks |
-| [`references/`](#referencesstepround-and-referencesuser), [`previews/`](#previewsid), [`preview/`](#preview) | Images and previews for you |
-| [`background/`](#backgroundkeylog), [`graphs/`](#graphsrepotree), [`leader/`](#leader) | Background runs, code graphs, an OpenCode leader |
+| Path | In one line | When it exists |
+| --- | --- | --- |
+| [`task.toml`](#tasktoml) | The task's settings | Every task |
+| [`state.json`](#statejson) | The exact state: plan, steps, orders, agents, evidence… | Every task |
+| [`state.lock`](#statelock), [`control.lock`](#controllock), [`watch.lock`](#watchlock) | Locks | Every task (`control.lock` from its first locked effect) |
+| [`log.jsonl`](#logjsonl) | One line per event | Every task |
+| [`plan.md`](#planmd), [`plans/`](#plansstepmd) | The legacy plan, and the seniors' execution plans | `plan.md`: legacy tasks. `plans/`: once a senior writes a plan |
+| [`leader.args`](#leaderargs), [`mcp.json`](#mcpjson), [`agents/`](#agentsagentargs) | How the leader and each worker were started | Every task |
+| [`board-seen.json`](#board-seenjson) | Which NEEDS YOU rows you opened or answered | Once you open a NEEDS YOU row |
+| [`benchmark-telemetry`](#benchmark-telemetry-and-benchmark-telemetryjsonl) | Optional payload measurements | Only when you turn measuring on |
+| [`lanes/`](#laneslane) | One git worktree per lane | Once the leader adds a lane |
+| [`workers/`](#workersagent) | Each worker's files and snapshot | Reviewed tasks |
+| [`checks/`](#checksrun) and the other `*-checks/` | Check runs and their logs | `checks/`: every task that ran a check. The others: reviewed tasks |
+| [`review-candidates/`](#review-candidatesreview-n) | What a reviewer reads | Reviewed tasks |
+| [`runner-probe/`](#runner-probelane-main-or-check), [`images/`](#imagesname), [`operations/`](#operationsorderlock) | Runner probes, lane images, per-order locks | Reviewed tasks |
+| [`references/`](#referencesstepround-and-referencesuser), [`previews/`](#previewsid), [`preview/`](#preview) | Images and previews for you | Only when the team shows you images or a preview |
+| [`background/`](#backgroundkeylog), [`graphs/`](#graphsrepotree), [`leader/`](#leader) | Background runs, code graphs, an OpenCode leader | Only when used |
 
 ### task.toml
 

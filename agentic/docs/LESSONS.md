@@ -2,8 +2,7 @@
 
 This page teaches the most to anyone building a team of agents. It tells
 where devAgentics broke in real runs and what changed because of it. The
-numbers are ratios and durations from real tasks (mostly the Roboto team in
-December 2026), never token or cost totals. Each fix's own lesson, row by
+numbers are ratios and durations from real tasks (mostly one team in December 2026), never token or cost totals. Each fix's own lesson, row by
 row, is in the devws log [`../../docs/LESSONS.md`](../../docs/LESSONS.md);
 this page is about the design.
 
@@ -47,13 +46,13 @@ flowchart TB
 | A worker on the host can reach what it shouldn't | Workers ran in the live project, with `.env` files and the network in reach | Containers on a snapshot, no network, the live project never mounted, an isolation preflight on every image (`runner.rs`) |
 | Retrying isn't fixing | Steps failed again for the same reason, each retry costing a full attempt | A new order after a failure needs a diagnosis, and the same cause with the same approach is refused (`failures.rs`) |
 | Some steps are beyond the floor | A step failed the same way across floor workers | After 3 floor failures an expert takes over; when every attempt is used, the user and the leader pair on it (`failures::FLOOR_TRIES`, `pairing.rs`) |
-| Most lost time was process churn, not wrong agents | On Roboto only 48% of steps were accepted on the first try. A third of the extra attempts came from plan revisions that changed a step's contract (the plan passed revision 27) and from check changes that made evidence stale. A quarter came from agent lifecycle: agents stopped with an order open, or blocked on a missing tool | Validated slices: the user agrees the slice map first, and checks each small slice before work builds on it (`slices.rs`) |
+| Most lost time was process churn, not wrong agents | On one team only 48% of steps were accepted on the first try. A third of the extra attempts came from plan revisions that changed a step's contract (the plan passed revision 27) and from check changes that made evidence stale. A quarter came from agent lifecycle: agents stopped with an order open, or blocked on a missing tool | Validated slices: the user agrees the slice map first, and checks each small slice before work builds on it (`slices.rs`) |
 | Reviews were the longest wait | Workers worked about 51 hours, while steps waited about 15 hours for reviews; testing was about 12% of the time | Reminders to the leader of steps waiting for it more than 10 minutes, and review records that make a stalled review visible (`watch.rs`) |
 | A requirement found wrong late costs a milestone | Whole milestones were built on a misunderstanding the user would have seen in five minutes | Each slice ends in a five-minute check card; a No reverts only that slice (`integration::revert_merges`) |
 | Passing checks are read as more than they are | A milestone's green checks were taken to mean "works on the device" | A milestone records what it did not verify, shown on the board and in a Not verified section of each pull request (`milestones::set_unverified`) |
 | A refusal that doesn't say why stalls the team | "milestone has missing review evidence" sent the leader to the user to ask what it meant | Every refusal names the item, the rule and the fix, with a test on its wording, and the leader can `diagnose` a milestone verdict |
 | The machine is a shared resource | Docker Desktop's VM had 4.8 GB, and up to four check containers of 4 GB ran at once: checks ran several times slower | Host slots counted from what Docker really has, new agents wait while the machine is busy (`host_load.rs`), and agent programs run under resource limits |
-| The leader is the most expensive agent | On Roboto the leader used about two thirds of the team's tokens in a week | Compaction at a share of the context (`context_limit.rs`), and small, focused workers for the work itself |
+| The leader is the most expensive agent | On that team the leader used about two thirds of the team's tokens in a week | Compaction at a share of the context (`context_limit.rs`), and small, focused workers for the work itself |
 | The state can't live in one session | A leader that ran out of usage took what it knew with it | A digest of the task and a saved handoff for the next leader (`leader::hand_over`); history committed to the repo (`history.rs`) |
 | macOS is not Linux | `/proc`, `awk -v` with newlines, `$TMPDIR` ending in `/`, `/var` as a link, Docker in a VM: each broke something | The portability rules in `CLAUDE.md`, and `scripts/check.sh` passing on macOS |
 
@@ -112,5 +111,5 @@ long slices waited for the user. [`BENCH.md`](BENCH.md) compares runs.
 | [`../src/failures.rs`](../src/failures.rs) | Failures, diagnosis, attempts |
 | [`../src/slices.rs`](../src/slices.rs) | Validated slices |
 | [`../src/host_load.rs`](../src/host_load.rs) | The busy-machine gate |
-| [`../../specs/plans/2026-12-06-221208_agentic-improvement-roadmap/`](../../specs/plans/2026-12-06-221208_agentic-improvement-roadmap/) | The roadmap that came from the Roboto analysis |
+| [`../../specs/plans/2026-12-06-221208_agentic-improvement-roadmap/`](../../specs/plans/2026-12-06-221208_agentic-improvement-roadmap/) | The roadmap that came from that analysis |
 | [`../../specs/plans/2026-12-07-103302_validated-slices/`](../../specs/plans/2026-12-07-103302_validated-slices/) | Why slices |

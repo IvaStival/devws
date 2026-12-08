@@ -109,6 +109,35 @@ evidence.
 | Check card | Shown as "Not verified by the checks" | `slices::cards` |
 | Pull requests | A `## Not verified` section in each one, added once | `prs::open_prs` |
 
+No real task has recorded one yet, so this example is illustrative. The
+leader calls `application_workflow` with `action: milestone_unverified`:
+
+```json
+{"milestone": "M03",
+ "notes": ["Not run on macOS: the runner is Linux",
+           "Discovery was checked against the mock device, not a real board"]}
+```
+
+`state.json` then holds, and the log gets "milestone M03 did not verify: …":
+
+```json
+"milestone_unverified": {
+  "M03": ["Not run on macOS: the runner is Linux",
+          "Discovery was checked against the mock device, not a real board"]
+}
+```
+
+Each pull request gets this section (`prs::not_verified_section`):
+
+```markdown
+## Not verified
+
+The checks passed, but they did not cover:
+
+- M03: Not run on macOS: the runner is Linux
+- M03: Discovery was checked against the mock device, not a real board
+```
+
 ### Diagnosing a refusal
 
 `application_workflow diagnose` with `input.item` (`milestones::diagnose`)
@@ -137,6 +166,32 @@ A slice is a milestone with `slice` set. The plan side is in
 `Application::validate` enforces: a visible slice has at most `SLICE_ITEMS`
 (3) items; an item is in one slice only; a slice depends on the slices its
 items build on; a `follows_change` slice follows a slice and depends on it.
+
+No real task has run slices yet, so the examples in this section are
+illustrative, built from the code's types. They follow one slice, `M03`, of
+a desktop app. This is the slice in the baseline, under `milestones`:
+
+```json
+"M03": {
+  "version": "1.2.0",
+  "title": "Device list",
+  "description": "The desktop app lists the boards on the network, online and offline.",
+  "required": ["core-discovery", "desktop-devices"],
+  "dependencies": ["M02"],
+  "release_record": null,
+  "slice": {
+    "internal": false,
+    "check": {
+      "open": ["apps/desktop/dev.sh"],
+      "steps": ["Start the mock device: apps/mock-device/run.sh",
+                "Open the app on the Devices screen",
+                "Stop the mock device and wait 10 seconds"],
+      "expect": ["The board appears within 5 seconds",
+                 "Once stopped, it turns grey and says Offline"]
+    }
+  }
+}
+```
 
 With `State.validated_slices` on, `execution::unsliced` refuses a proposal
 whose open milestones are not all slices. A new reviewed task starts with it
@@ -169,6 +224,43 @@ slices.
 `slices::start` records your choice once a round and tells the leader.
 Questions can be replaced until work is ordered (`slices::record_questions`).
 
+When you choose Grill me on `M03`, the leader hears:
+
+```text
+The user wants to be grilled before slice M03: ask at most 7 questions in your pane, one decision each with your recommendation, record them with application_workflow slice_grill and each answer with slice_answer. The slice starts once all are answered.
+```
+
+After it asked two questions in its pane and recorded your answers, the
+slice's `slices::Record` in `State.slices` is:
+
+```json
+"M03": {
+  "round": 0,
+  "start": {"choice": "grill", "at": 1796500000},
+  "questions": [
+    {"id": "q1", "question": "Should an offline board stay in the list?",
+     "recommendation": "Yes, greyed out, so you still see it exists",
+     "answer": "Yes, but at the bottom of the list"},
+    {"id": "q2", "question": "How often should the list look for boards?",
+     "recommendation": "Every 5 seconds while the screen is open",
+     "answer": "Every 5 seconds is fine"}
+  ],
+  "grilled_at": 1796500900,
+  "first_order_at": null,
+  "card_at": null,
+  "verdicts": []
+}
+```
+
+Each writer's order of `M03` then ends with your answers
+(`slices::guidance`):
+
+```text
+Slice M03: what the user said (it decides over your own reading):
+- Should an offline board stay in the list? → Yes, but at the bottom of the list
+- How often should the list look for boards? → Every 5 seconds is fine
+```
+
 ### Hold rules
 
 `slices::hold` runs inside `Application::ready`, so `send_order` and a
@@ -185,6 +277,17 @@ pairing refuse an item it holds. An item waits, in this order:
 
 `application_workflow slices` (`slices::overview`) shows each slice with the
 reason it waits.
+
+The full texts, in the same order, with the illustrative slices `M03` and
+`M04` (`M04` builds on `M03`):
+
+```text
+desktop-firmware waits for the user's check of slice M03 (Device list), which slice M04 builds on
+slice M05 waits: 2 slices already wait for the user's check (M03, M04), at most 2 at once
+slice M03 (Device list) waits for the user to start it: Grill me, Add a note or Go (the board, the devws page or `devagentics slice start`)
+slice M03: the user asked to be grilled: ask your questions in your pane (at most 7, each with your recommendation) and record them with slice_grill
+slice M03 waits for the user's answers to 2 of your questions (slice_answer)
+```
 
 ### The check card
 
@@ -204,6 +307,38 @@ slice does not hold. The card appears only after the leader runs
 Each card carries `open`, `steps`, `expect`, `assumed` (the questions and
 recommendations, after Go) and `unverified`.
 
+On the board, `M03`'s card shows in NEEDS YOU as
+`◆ check slice M03: Device list  ▸ Enter: Yes, Change or No`. Its detail
+(`board_view::slice_entry`), with the unverified notes from the example
+above, reads:
+
+```text
+Slice M03 · Device list
+
+Its work passed its checks. Check it yourself, in five minutes:
+Open
+- apps/desktop/dev.sh
+
+Do
+- Start the mock device: apps/mock-device/run.sh
+- Open the app on the Devices screen
+- Stop the mock device and wait 10 seconds
+
+Expect
+- The board appears within 5 seconds
+- Once stopped, it turns grey and says Offline
+
+Not verified by the checks
+- Not run on macOS: the runner is Linux
+- Discovery was checked against the mock device, not a real board
+
+Yes: what builds on it may start · Change: your note becomes a small follow-up slice · No: it is reverted and starts again
+Enter: answer · or `devagentics slice verdict <task> M03 yes|change|no [--note "…"]`
+```
+
+After Go instead of Grill me, a section "The leader assumed (look at these)"
+lists each recorded question with its recommendation.
+
 ### Verdicts
 
 `slices::verdict` (and `slices::record_verdict`) takes one verdict per round,
@@ -214,6 +349,42 @@ only after the card went out:
 | Yes | | The slice is validated: what builds on it may start |
 | Change | A note | Validated too. The leader adds one small follow-up slice right after it (`follows_change`, a dependency on it). Adding it is the leader's to approve (`slices::asked_changes`); nothing done is reset |
 | No | | `slices::no`: the slice's merges are reverted, its steps reset, a new round waits for your start |
+
+What each verdict leaves in `M03`'s record, and what the leader hears
+(illustrative; the texts are `slices::verdict`'s and `slices::no`'s).
+
+**Yes.** One verdict; the log gets "the user said Yes to slice M03".
+
+```json
+"verdicts": [{"verdict": "yes", "at": 1796510240, "round": 0, "waited": 240}]
+```
+```text
+The user said Yes to slice M03: what builds on it may start.
+```
+
+**Change.** The verdict keeps your note. The leader adds a follow-up slice
+(`follows_change: "M03"`); nothing is reset.
+
+```json
+"verdicts": [{"verdict": "change", "note": "Sort the online boards by name",
+              "at": 1796510240, "round": 0, "waited": 240}]
+```
+```text
+The user said Change to slice M03: Sort the online boards by name. Add one small follow-up slice for it right after M03 (amend: a milestone with slice.follows_change M03 that depends on M03); it is yours to approve, and nothing done is reset.
+```
+
+**No.** The verdict keeps the merge commits it reverted, and a new round
+starts with no start, no questions and no card.
+
+```json
+"M03": {"round": 1, "start": null, "questions": [], "grilled_at": null,
+        "first_order_at": null, "card_at": null,
+        "verdicts": [{"verdict": "no", "at": 1796510240, "round": 0, "waited": 240,
+                      "reverted": ["8c1f0a2…", "41d9e77…"]}]}
+```
+```text
+The user said No to slice M03. Its 2 merge(s) are reverted on the task branch, its steps reset (no attempt used). Wait for the user's new start choice (Grill me, Add a note or Go) before you order it again: it was wrong, so look at the requirements again.
+```
 
 **No, step by step:**
 
@@ -269,6 +440,36 @@ like (`references.rs`). Only you answer: the leader has no tool for it.
 Set statuses: `Drafting`, `Waiting`, `Approved`, `Rejected`, `Withdrawn`
 (`references::SetStatus`). The approved round becomes a References section in
 the designer's plan (`references::plan_section`).
+
+A real round from `State.references`, trimmed to 3 of its 8 references. The
+leader put up 8 HTML mockups for the step `desktop-design`; you approved two,
+so the round is `approved`. The files are in
+`references/desktop-design/1/`.
+
+```json
+{
+  "step": "desktop-design", "agent": "leader", "round": 1, "status": "approved",
+  "items": [
+    {"id": "r2", "file": "r2.html", "kind": "html",
+     "note": "Password prompt with 'remember in Keychain' and the wrong-password error.",
+     "verdict": "approved", "comment": "But the same design problem"},
+    {"id": "r3", "file": "r3.html", "kind": "html",
+     "note": "No app found: retry, or set up a new one.",
+     "verdict": "approved", "comment": "But the same design problem"},
+    {"id": "r6", "file": "r6.html", "kind": "html",
+     "note": "Dark theme proposal, using the device web page's colours. Do you want dark mode too, or only one theme?",
+     "verdict": "rejected", "comment": "same the last one. But I liked the dark theme"}
+  ],
+  "answered_at": 1796323827
+}
+```
+
+Until a round is approved, a designer's `plan_write` is refused with
+(`references::plan_refusal`, here after a rejected round):
+
+```text
+your role plans only from references the user approved; the user rejected the last round: read their comments (references_status) and show a new one
+```
 
 Where you see them: the board's NEEDS YOU line, the page
 `/team/<task>/review/<step>` on the devws page (a carousel, `web_team.rs`),

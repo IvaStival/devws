@@ -81,6 +81,25 @@ candidate. It is never re-pointed: a correction needs a fresh review.
 | `verdict`, `findings`, `summary` | The reviewer's answer: `Verdict` is `Approved`, `ChangesRequested` or `Blocked` |
 | `requested_at`, `submitted_at` | When it was asked and answered: the `review_wait` interval |
 
+A real review record from `state.json`, with the hashes shortened and the
+summary trimmed:
+
+```json
+{
+  "id": "r377", "order": "o343",
+  "author": "executor-32", "reviewer": "code-reviewer-23",
+  "baseline_revision": 15, "order_revision": 0,
+  "base": "92eff5a…", "source": "19e6d12…", "target": "f5d4f41…",
+  "evidence": "912b13e1…",
+  "candidate": {"source": "19e6d12…", "target": "f5d4f41…",
+                "tree": "99665fb…", "commit": "6ef8435…"},
+  "candidate_evidence": "fbc46edb…",
+  "verdict": "approved",
+  "findings": [],
+  "summary": "Approved r377 (target f5d4f41, tree 99665fb). No blocking findings.\n\nWhy it is safe: every DeviceClient call maps the device's answer to an explicit CoreError without panicking … in the isolated container `cargo test --offline` in apps/core passes, with tests/client.rs at 34/34 …"
+}
+```
+
 ### The review's life
 
 | Stage | What happens | Code |
@@ -92,7 +111,7 @@ candidate. It is never re-pointed: a correction needs a fresh review.
 | Bind | Under the control lock the candidate is derived again; it must match the checked one ("the branch moved during the candidate check") | `reviews::bind`, `CandidateEvidence::matches` |
 | Checkout | A detached worktree of the candidate commit in `review-candidates/`, exported read-only to the reviewer's runner snapshot | `reviews::request`, `runner::replace_source` |
 | Hand over | The reviewer is told to read `review_diff`, try to break each acceptance line, and block only on the change | `reviews::request` |
-| Result | The leader hears "Merge check for o12 passed; review r40 handed to …" or why it did not go through | `reviews::finish_background`, `background::finish` |
+| Result | The leader hears "Merge check for o343 passed; review r377 handed to code-reviewer-23. Wait for its verdict.", or "The review request for o343 did not go through: …" | `reviews::finish_background`, `background::finish` |
 | Submit | The verdict is checked, then recorded; a non-approval records a failure | `reviews::submit_with_questions` |
 
 A background run whose process died (a restart, a kill) is dropped by the
@@ -117,6 +136,45 @@ characters of the summary, the reviewer's questions and the next move
 (`reviews::submitted_message`). When the step's rigor is critical, or its
 candidate once failed integration, an approval also asks for a second
 reviewer (`reviews::second_opinion`).
+
+A real verdict that asks for changes: code-reviewer-9 submitted review r175
+of step `build-manifest` with one blocking finding and two others (trimmed).
+
+```json
+{"action": "review_submit",
+ "input": {
+   "review": "r175",
+   "verdict": "changes_requested",
+   "summary": "One blocking defect, then approval. In two cases the manifest's `modules` list does not match the compiled image. Everything else holds …",
+   "findings": [
+     {"severity": "high", "blocking": true, "caused_by_change": true,
+      "category": "implementation_defect",
+      "file": "scripts/firmware_manifest.py", "line": 81,
+      "rationale": "`modules` can list a module the image lacks, or leave out one it has. enabled_modules() lets every --define override the header's value. …",
+      "resolution": "Remember which header defines sit inside a matching `#ifndef NAME` … `#endif`, apply a -D only to those …"},
+     {"severity": "low", "blocking": false, "file": "scripts/firmware_manifest.py", "line": 129, "…": "…"},
+     {"severity": "info", "blocking": false, "pre_existing": true, "file": "scripts/build.sh", "line": 11, "…": "…"}
+   ]}}
+```
+```json
+{"recorded": true}
+```
+
+Before that call went through, the same reviewer had two calls refused,
+both by the input's types:
+
+```text
+unknown variant `request_changes`, expected one of `approved`, `changes_requested`, `blocked`
+unknown field `title`, expected one of `file`, `line`, `severity`, `blocking`, `rationale`, `resolution`, `category`, `pre_existing`, `caused_by_change`
+```
+
+The leader then hears (`reviews::submitted_message`, summary trimmed):
+
+```text
+Reviewer code-reviewer-9 submitted review r175 of step build-manifest: changes requested (1 blocking, 2 other findings).
+One blocking defect, then approval. In two cases the manifest's `modules` list does not match the compiled image. …
+Next: order the correction or answer the reviewer, then request a fresh review.
+```
 
 ### Validation of a review
 
@@ -174,6 +232,23 @@ message that starts with `INTEGRATION FAILED <step>`
 ran when it did, and the failing lines of each log, which neither the leader
 nor a reviewer can open. The failure kind is `integration_failed`, or
 `check_environment` when only the environment or the runner failed.
+
+A real one, as it reached the leader's inbox (the log excerpts are
+trimmed). Order o180 had checked only its two target files, so the whole
+suite ran on the candidate:
+
+```text
+INTEGRATION FAILED proxy-action-store: its work merged with the task's branch fails the candidate check: host-container (TestFailure): Isolated test command failed; py-tests (TestFailure): Isolated test command failed. Its order's checks ran only on its targets, so the candidate ran every selected profile on the whole repo: a failure may come from other work in the lane or the branch.
+host-container log: action failed (TimeoutError) | action failed (ValueError) | …
+py-tests log: KeyError: 'allowlist' | FAIL: test_missing_or_wrong_token_is_401_on_every_route (…) (headers={}, method='GET', path='/actions') | … | AssertionError: 404 != 401 : {'error': 'not_found', 'detail': '/actions'} | …
+Order a correction (an integration defect), or escalate when the failure is not this step's. Find the cause of proxy-action-store before ordering it again: read_check_log, git_diff at=<order>, read_file or search_code where it points, the review findings. Then send_order with a diagnosis {cause, evidence, change}; a re-check after stale evidence or the environment needs none and costs no attempt.
+```
+
+The log line for the same event:
+
+```json
+{"at":1796336838,"kind":"check","step":"proxy-action-store","text":"candidate check failed: host-container (TestFailure): Isolated test command failed; py-tests (TestFailure): Isolated test command failed"}
+```
 
 ---
 
@@ -236,6 +311,28 @@ those steps, once per wait, and records it in `State.reminded_reviews`
 
 `orders::accept_step` then sets the step `accepted` and the journal
 `accepted`.
+
+A real journal in `State.integrations`, after the step was accepted (hashes
+shortened):
+
+```json
+"proxy-action-tests": {
+  "step": "proxy-action-tests", "review": "r291", "repo": "app",
+  "candidate": {"source": "9d99c84…", "target": "f5b182d…",
+                "tree": "70db3a6…", "commit": "f5c9535…"},
+  "merged": true, "accepted": true
+}
+```
+
+`State.merges` is newer than the tasks on this machine, so this
+`MergeRecord` is illustrative. Its `commit` is the candidate commit that
+landed on the task branch, and `at` is when (seconds since 1970).
+
+```json
+"merges": [
+  {"step": "proxy-action-tests", "repo": "app", "commit": "f5c9535…", "at": 1796340000}
+]
+```
 
 ### Recovery
 
@@ -307,6 +404,25 @@ a failed check keeps the first record (`failures::record`).
 The weights are `Weight::Work`, `Weight::Ambiguous` and `Weight::NotWork`
 (`FailureKind::weight`); `failures::counts` applies them.
 
+A real step's failures, oldest first (summaries trimmed). The agent was
+blocked by a check profile, a revision then changed the step's contract, and
+the candidate check failed. Each record names the order that settled it.
+
+```json
+"proxy-action-store": [
+  {"at": 1796336635, "order": "o170", "kind": "agent_blocked",
+   "summary": "o170: the code is complete and committed (head b49ce3a), but the actions-unit check does not pass, twice: …",
+   "diagnosis": {"cause": "plan_defect", "evidence": "…", "change": "…"},
+   "resolved_by": "o180"},
+  {"at": 1796336762, "order": null, "kind": "revision_reset",
+   "summary": "revision 9 changed its contract", "diagnosis": null, "resolved_by": "o180"},
+  {"at": 1796336838, "order": "o180", "kind": "integration_failed",
+   "summary": "host-container (TestFailure): Isolated test command failed; py-tests (TestFailure): Isolated test command failed",
+   "diagnosis": {"cause": "other_work", "evidence": "…", "change": "…"},
+   "resolved_by": "o281"}
+]
+```
+
 ### Diagnosis
 
 A new order after a failure that was, or might be, the work's needs a
@@ -320,12 +436,46 @@ A new order after a failure that was, or might be, the work's needs a
 | `change` | What the new order does differently | 10 to 1000 characters |
 | `premise` | The one assumption every attempt shared, and what tested it | Required from the second failure at the same gate (same kind), 20 to 1000 characters |
 
+The leader's real diagnosis of the `integration_failed` record above, given
+with the next order. The cause is not the work's, so the failure costs no
+attempt.
+
+```json
+"diagnosis": {
+  "cause": "other_work",
+  "evidence": "INTEGRATION FAILED on o180: the proxy lane candidate failed py-tests only because test_action_routes.py needed the /actions routes, which proxy-action-routes added and which are now merged on main (review r206).",
+  "change": "Same code, re-checked on the updated base; no change."
+}
+```
+
+An order with no diagnosis is refused, with what failed and where to look
+(`failures::resolve`, summary trimmed):
+
+```text
+step proxy-action-store failed (IntegrationFailed, order o180): host-container (TestFailure): …. Find the cause before ordering it again, then give send_order a diagnosis {cause, evidence, change}. Find the cause of proxy-action-store before ordering it again: read_check_log o180, git_diff at=o180, …
+```
+
 **The same-cause refusal.** When the previous diagnosis named the same cause
 and the failed order had the same `Approach` (agent, plan, contract hash,
 allowed files, `read`, `targets`), the order is refused: change the approach,
 close the step, or escalate. `devagentics task attempts` (or `+` on the
 board) puts the step in `State.diagnosis_waivers`, which lets one order past
 this rule.
+
+The refusal reads like this (illustrative step and agent; the text is
+`failures::resolve`'s). The part in brackets is the previous diagnosis's
+`change`.
+
+```text
+step B3 failed again for ImplementationDefect after an order that already targeted it (Read src/parser.rs first: the order missed it). The approach is the same: agent hammer-28, the same contract, plan, files and targets. Change it (another agent, an amended contract or plan, other read or targets, or split the step), or close_step it, or escalate.
+```
+
+From the second failure of the same kind, a diagnosis without `premise` is
+refused:
+
+```text
+step B3 failed at the same gate (CheckFailed) 2 times: before another fix, give diagnosis.premise, the one assumption every attempt shared and what you ran to test it (20 to 1000 characters)
+```
 
 The new order settles every pending failure (`resolved_by`). A
 `not_work` failure alone needs no diagnosis: a re-check after stale evidence
@@ -362,6 +512,37 @@ senior that writes, `Agent::is_expert`) in the step's lane. Its order carries
 what was tried: each relevant failure, by which order and agent, why, and
 what changed after it (`failures::tried`). The expert has the rest of the
 step's attempts. Only you can allow it more.
+
+No real task has reached the expert yet, so these texts are illustrative;
+the wording is the code's. An order of B3 for a floor agent after 3 floor
+failures is refused (`failures::ensure_may_take`):
+
+```text
+B3 failed 3 times on the factory floor: start an expert in its lane (start_agent role expert) and order it there; devAgentics gives it what was tried
+```
+
+The expert's order then ends with what was tried (`failures::tried`):
+
+```text
+You take over B3 from the factory floor. What was tried before (find the root cause first; do not repeat these):
+- o672 by hammer-28 (CheckFailed): test_parse_empty fails: expected [] got None Then changed: Read src/parser.rs first: the order missed it.
+- o680 by hammer-31 (CheckFailed): test_parse_empty still fails … Then changed: …
+- o688 by hammer-31 (ChangesRequested): …
+```
+
+When every attempt is used, `send_order` and `review_request` refuse the step
+(`orders::ensure_attempt_left`), and the dispatcher's retry starts (see
+[`DISPATCHER.md`](DISPATCHER.md#spent-steps-and-left-reviews)):
+
+```text
+step B3 has had 5 attempts, the most it is allowed: when the next one can succeed, give it more with allow_attempts and say why; when it keeps failing the same way, change the approach or close it
+```
+
+Once the retry is used too, the step is `exhausted`; in `state.json`:
+
+```json
+{"id": "B3", "title": "…", "status": "exhausted"}
+```
 
 ### Pairing
 

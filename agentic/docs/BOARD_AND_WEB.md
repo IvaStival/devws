@@ -122,6 +122,80 @@ tall enough (`board_view::header`).
 | `activity` | The log, newest first, printed by `watch::format_line`; Enter shows the whole entry | `board_view::entries` |
 | `usage` | TEAM USAGE, then each account's limits, then the leader's and each agent's usage with the team's total | `board_view::team_history_entries`, `account_lines`, `usage_lines` |
 
+This is a real overview (`devagentics board main-2 --once --width 100 --view
+overview`), with cards left out where it says `…` and usage figures hidden.
+Nothing waits for you, so there is no NEEDS YOU card:
+
+```text
+╭─ main-2 · main ──────────────────────────────────────────────────────────────╮
+│  [overview]  agents  plan  steps  activity  usage                            │
+│  PROGRESS  ⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣀⣀⣀ 62/73 · 84% · +17 helper steps · Approved     │
+│  claude  5h ▓▓▓▓░░░░░░  35%   wk ▓▓▓▓▓░░░░░  51%                             │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ BUILDING · m2-iphone 0/9 ───────────────────────────────────────────────────╮
+│ ▸ ◆ iPhone app and phone voice backend                          Enter: about │
+│   · apps-ios-deps            Add the voice-backend crate and its de… waiting │
+│         tests first: apps-workspace-m2-tests · waiting                       │
+│   …                                                                          │
+╭─ DEVWS PAGE ─────────────────────────────────────────────────────────────────╮
+│   ◆ http://127.0.0.1:13100/team/main-2/ · no images of yours yet · y: copy … │
+╭─ CTO ────────────────────────────────────────────────────────────────────────╮
+│   L  leader           claude · claude-opus-5-5 · medium               ✓ done │
+╭─ ACCOUNTS ──────────────────────────────────────────────────── space on/off ─╮
+│   [━━● on ]  claude       5h 35%  wk 51%                                     │
+│   [○━━ off]  codex        5h  0%  wk 95%                                     │
+│   …                                                                          │
+╭─ USAGE ───────────────────────────────────────────────── cost at API prices ─╮
+│   leader      — in     — out                                              $— │
+╭─ DONE · 3 ───────────────────────────────────────── 61 steps · newest first ─╮
+│   ✓ 1.2.0  Milestone ready: Rollback and press-to-pair 14 steps · 11 retries │
+│   ✓ 1.0.0  Milestone ready: Mac desktop companion app  39 steps · 31 retries │
+╰──────────────────────────────────────────────────────────────────────────────╯
+↑↓ select · Enter details · o go · v peek · Tab views · ? help
+```
+
+(The frames are narrowed here to fit the page.) The PLAN view lists every
+part with its milestone version and progress, then its items (some left out
+here):
+
+```text
+╭─ m1-1-actions  Assistant-action plugins · 1.1.0  7/7 ─────────────────────────╮
+│   ✓ proxy-action-store     Server/actions.py: manifest validation, s… accepted │
+│   ✓ proxy-action-routes    Proxy /actions routes and action tools on… accepted │
+│   ✓ catalogue-actions      Curated assistant-action manifests         accepted │
+│   ✓ desktop-actions        Plugins screen: assistant actions with a … accepted │
+│   ✓ docs-m1-1              Document assistant-action plugins          accepted │
+╰───────────────────────────────────────────────────────────────────────────────╯
+╭─ m2-iphone  iPhone app and phone voice backend · 2.0.0  0/9 ──────────────────╮
+│   · voice-backend-skeleton Voice-backend stub source before the crat…  waiting │
+│   · infra-rust-image-m2    Rebuild the runner image for the M2 depen…  waiting │
+╰───────────────────────────────────────────────────────────────────────────────╯
+```
+
+The USAGE view starts with TEAM USAGE: the team, each agent and each model
+over four periods, cost and tokens side by side (figures hidden here):
+
+```text
+╭─ TEAM USAGE ──────────────────────────────────────────────────────────────────╮
+│ ▸                    today           7 days          30 days         all time │
+│   whole team         $— —            $— —            $— —            $— —     │
+│   per agent                                                                   │
+│     leader           $— —            $— —            $— —            $— —     │
+│     executor-32      ·               $— —            $— —            $— —     │
+│     code-reviewer-29 ·               $— —            $— —            $— —     │
+│     …                                                                         │
+│   per model                                                                   │
+│     claude-opus-5-5  $— —            $— —            $— —            $— —     │
+│     gpt-6.1-sol      ·               $— —            $— —            $— —     │
+│   every log of the leader and the workers, at API prices (+: a model without… │
+│   claude        5 h 35%   week 51%                                            │
+│   leader  in —      out —      cache —      $—                                │
+│   tokens read from each agent's log; cost at API prices                       │
+╰───────────────────────────────────────────────────────────────────────────────╯
+```
+
+A `·` is a period in which that agent or model did nothing.
+
 The NEEDS YOU card holds, in order: a dispatcher problem, slices to start or
 check, designers' images to approve, the leader's question to you, a plan
 revision waiting for you, leader calls waiting for your authorization, and
@@ -266,6 +340,35 @@ the team history at once instead of waiting for their intervals
 | `POST /team/<task>/upload`, `/remove/<id>` | Give images to the team (drop, paste or choose), or remove one | `upload`, `references::remove_given` |
 | `POST /team/<task>/slice/<id>/start`, `/verdict` | Start a slice or give its verdict, as on the board | `web_slices::respond` |
 | `GET /team/<task>/previews/<set>`, `/preview-file/<set>/<name>`; `POST /previews/<set>/notes` | A set of previews, its images, your notes | `web_previews::respond` |
+
+On a machine with two running teams, the routes of one team look like this
+(`main-2` is the task id; step, round, set and slice ids are examples):
+
+```text
+GET  http://127.0.0.1:13100/                                 every team
+GET  http://127.0.0.1:13100/team/main-2/                     the team's page
+GET  http://127.0.0.1:13100/team/main-2/state.json           {"stamp":"b719ca5b43e87903"}
+GET  http://127.0.0.1:13100/team/main-2/review/desktop-design     the step's images
+POST http://127.0.0.1:13100/team/main-2/answer/desktop-design     your verdicts and note
+GET  http://127.0.0.1:13100/team/main-2/history/desktop-design/1  round 1 as you answered it
+GET  http://127.0.0.1:13100/team/main-2/previews/P4          a set of previews
+POST http://127.0.0.1:13100/team/main-2/slice/<id>/verdict   a slice's verdict
+```
+
+The teams page itself reads, in text:
+
+```text
+Teams
+Every devAgentics team on this machine.
+Running
+  main      leader on claude · 0 agents · nothing waits for you
+  main-2    leader on claude · 0 agents · nothing waits for you
+Not running
+Teams whose workspace is closed: old tasks and benchmarks.
+  feat-test-agentic   leader on nothing yet · 0 agents · nothing waits for you
+```
+
+A connection from another user gets `403`; an unknown team id is not found.
 
 A team id is accepted only when the home lists it (`web.rs`, `team`), so no
 path leaves the task folders. Links the board and the leader hand out come

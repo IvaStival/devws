@@ -38,7 +38,55 @@ Commands that name no task and say "this pane" find their task from
 | `devagentics task attempts` | `<task> <step> <limit>` | Lets one step have `limit` attempts in all (`orders::allow_attempts`) |
 | `devagentics task list` | none | Every task: branch, phase, steps accepted, agents running |
 
-The switches are described in [`CONFIGURATION.md`](CONFIGURATION.md).
+The switches are described in [`CONFIGURATION.md`](CONFIGURATION.md), with
+what each one prints.
+
+`task list` prints one line per task: id, branch, phase, steps accepted and
+agents running (real output, shortened):
+
+```text
+$ devagentics task list
+feat-system-observer  feat/system-observer  approved  131 of 134 steps accepted  2 agents running
+feat-test-agentic  feat/test-agentic  planning  0 of 0 steps accepted  0 agents running
+main  main  approved  33 of 42 steps accepted  0 agents running
+main-2  main  approved  66 of 79 steps accepted  0 agents running
+```
+
+`task status` prints one JSON object; these are some of its fields from a
+real task (the rest left out):
+
+```json
+{
+  "task": { "approved": true, "branch": "main", "id": "main-2", "max_agents": 3,
+            "paused": false, "workspace": "dev-app" },
+  "leader": { "program": "claude (claude-opus-5-5)", "other": "codex (gpt-6.1-sol)",
+              "other_limits": { "five_hour_percent": 0, "week_percent": 95 },
+              "other_run_out": true, "switch_pending": null },
+  "reviewed_workflow": { "accepted_items": 62,
+    "application": { "approved_revision": 36, "confirmed_revision": 36,
+                     "items": 73, "revision": 36 }, "…": "…" },
+  "steps": [ { "id": "desktop-pairing", "status": "accepted", "orders": 2,
+               "attempt_limit": 5, "failures": null, "title": "…", "version": null } ],
+  "waiting_for_you": 0,
+  "…": "accounts, agents, lanes, plan, recent_log, roles and more"
+}
+```
+
+`task report` prints a summary line, then one line per step: status,
+attempts, orders, wall time, the workers' use and the agents (real output,
+usage figures hidden):
+
+```text
+$ devagentics task report main-2
+66 steps accepted, 32 on the first try, 1.7 attempts on average; workers used — tokens, $—
+p1                           closed    attempts 3  orders 3   1058m    — tokens $—    planner-1, planner-2, planner-3
+desktop-design               accepted  attempts 2  orders 2     53m    — tokens $—    executor-1, ui-designer-1
+fw-fix-wakeagent-cstring     accepted  attempts 3  orders 3    101m    — tokens $—    executor-10, executor-2, executor-4
+desktop-pairing              accepted  attempts 2  orders 2     30m    — tokens $—    executor-52
+…
+Shared across steps (in the totals only): executor-10, executor-11, …
+Note: tokens come from each worker's turns; a cost only from usage recorded when it stopped; …
+```
 
 ---
 
@@ -51,6 +99,20 @@ The switches are described in [`CONFIGURATION.md`](CONFIGURATION.md).
 | `devagentics slice list` | `<task>` | Each slice as JSON: its check card, your start choice and verdicts, why it waits (`slices::overview`) |
 | `devagentics slice start` | `<task> <milestone> [--grill] [--note <text>] [--go]` | Starts a slice: be grilled first, add a note, or let the leader go on its recommendations (`slices::start`) |
 | `devagentics slice verdict` | `<task> <milestone> yes\|change\|no [--note <text>]` | Your verdict on a slice's check card: `change` with a note says what to change; `no` reverts the slice (`slices::verdict`) |
+
+A task that works in milestones, or has no slice waiting, lists none:
+
+```text
+$ devagentics slice list main-2
+[]
+```
+
+Starting and judging a slice look like this (illustrative milestone id):
+
+```bash
+devagentics slice start main-2 m2-iphone --note "Try it on the real phone first"
+devagentics slice verdict main-2 m2-iphone change --note "The pairing screen hides the code"
+```
 
 ---
 
@@ -65,6 +127,21 @@ account. Each one acts now, even in the middle of the leader's turn.
 | `devagentics leader use` | `<task> <agent> [--reason <text>]` | Moves the leader to an account you pick, any that can lead; it starts there from then on (`leader::request_lead`) |
 | `devagentics leader restart` | `<task> [--reason <text>]` | Starts the leader again on its account, with its tools and role as installed now (`leader::request_restart`) |
 | `devagentics leader choices` | `<task>` | The accounts that can lead: name, program and how each stands, tab-separated |
+
+`leader choices` on a real task, with an account name replaced:
+
+```text
+$ devagentics leader choices main-2
+claude	claude	leads now
+codex	codex	turned off for this task
+<account>	claude	turned off for this task
+```
+
+To move the leader to the Codex account once it is turned on:
+
+```bash
+devagentics leader use main-2 codex --reason "Claude's week limit is close"
+```
 
 `devagentics leader-read <task> <view>` (`LeaderReadView`) is the read-only
 CLI of a leader with `leader-cli` on. It must run from the task's primary
@@ -90,6 +167,38 @@ repo's `.devws/roles/` count.
 | `devagentics role list` | `[--repo <folder>]` | Every role: group, account, model, effort, approvals, reads or writes, and where it comes from |
 | `devagentics role set` | `<role> [--model <m>] [--effort <e>] [--approvals <a>] [--repo <folder>]` | Changes those settings in the role's file; an empty value removes one. Agents started from then on use it |
 | `devagentics role choices` | `<role> model\|effort\|approvals [--repo <folder>]` | The values the role's program takes for a setting, one a line; for a model, the known ones |
+
+`role list` prints one row per role: name, group, account, model, effort,
+approvals, reads or writes, and where the file is (real output, shortened;
+`-` is the program's default):
+
+```text
+$ devagentics role list
+code-reviewer  senior  codex        -                  -       never       reads   ~/.devagentics/roles
+executor       floor   claude       -                  -       auto        writes  ~/.devagentics/roles
+hammer-claude  floor   claude       claude-sonnet-5-5  low     auto        writes  ~/.devagentics/roles
+hammer-codex   floor   codex        gpt-5.6-luna       low     never       writes  ~/.devagentics/roles
+leader         cto     claude       claude-opus-5-5    medium  -           reads   built in
+planner        senior  claude       -                  high    -           reads   ~/.devagentics/roles
+ui-designer    senior  codex        gpt-6.1-sol        medium  never       reads   ~/.devagentics/roles
+```
+
+`role choices` for a Claude role's effort and approvals:
+
+```text
+$ devagentics role choices executor effort
+low
+medium
+high
+xhigh
+max
+$ devagentics role choices executor approvals
+default
+acceptEdits
+plan
+auto
+bypassPermissions
+```
 
 `devagentics opencode <action>` (`OpencodeAction`): the home-wide OpenCode
 switches in `opencode.toml`.
@@ -123,6 +232,16 @@ switches in `opencode.toml`.
 | `devagentics references withdraw` | `<task> <step> --reason <text>` | Takes back a step's images that no longer matter |
 | `devagentics references view` | `<task> <id>` | Draws one image in this terminal (`u1`, or `G9/1/r2` from `list`) |
 | `devagentics references answer` | `<task> <step> [--approve r1,r3] [--reject r2] [--comment-on r2="…"] [--comment <text>]` | Answers a step's waiting references |
+
+`references url` prints the team's page; `references answer` answers from
+the terminal instead (the step and image ids are examples):
+
+```text
+$ devagentics references url main-2
+http://127.0.0.1:13100/team/main-2/
+$ devagentics references answer main-2 desktop-design --approve r1,r3 --reject r2 \
+    --comment-on r2="Too much contrast in the header"
+```
 
 `devagentics history <action>` (`HistoryAction`).
 

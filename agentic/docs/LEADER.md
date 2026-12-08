@@ -196,6 +196,44 @@ turn. A paused team makes only the moves you asked for.
 A leader opened again on an existing task gets the same digest and handoffs
 in its first message (`start::with_memory`).
 
+The outgoing leader saves its handoff like this (a real call):
+
+```json
+{"tool": "memory_save", "kind": "handoff", "title": "core-firmware merged; next steps",
+ "body": "Accepted desktop-shell (r412) and core-firmware (r420; protected tests byte-identical to b3d4507b). core-firmware-tests: … re-ordered as a re-check (o425, executor-32 …). Accept it light when it reports, then order core-wifi-setup to executor-32 (core-component-tests after). executor-38 on desktop-devices (o422). …"}
+```
+
+The new leader's first message then has this shape: `leader::take_over`,
+the digest (`notes::digest`, sections only when they have lines), and the
+handoffs (`notes::fenced`). Lists are trimmed:
+
+```text
+You take over as the leader from Claude: <why>. Its conversation is gone. Call task_status and read_log to catch up, …
+
+Where the task stands (devAgentics, from its state):
+The leader moved: <why>.
+
+## Attention
+- apps-bootstrap became strict after its work failed repeatedly
+
+## Accepted (66 of 79)
+desktop-design, fw-test-runner, fw-fix-wakeagent-cstring, …
+
+## Open orders
+- desktop-devices Devices, status and settings screens: fix review r454 · executor-38 · order o422
+
+## Last in the log
+- team (desktop-dev-launcher): accepted
+- leader: saved handoff note: All M1 milestones validated with the launcher
+
+The last leaders' handoffs (from the team's memory: … Search for more with memory_search.)
+<<<memory
+--- tasks/main-2/handoff/<stamp>-core-firmware-merged-next-steps.md
+# core-firmware merged; next steps
+…
+>>>memory
+```
+
 ---
 
 ## Compaction at a share of the context
@@ -354,6 +392,111 @@ Every action `workflow::call` accepts:
 | `preview_start` | Starts a preview image for you on `127.0.0.1` (external) |
 | `preview_stop`, `preview_status` | Stops a preview; shows it |
 
+### The most used tools, by example
+
+These are real calls from task `main-2`, with their arguments and a
+trimmed answer. Project names are replaced by `app`. A call is written
+`{"tool": <name>, <arguments>}`, and `→` starts its answer.
+[`TASK_FLOW.md`](TASK_FLOW.md#a-worked-example-one-step-start-to-finish)
+follows one step through all of them.
+
+`task_status` with `view=progress`, the cheap look between inbox reads:
+
+```json
+{"tool": "task_status", "view": "progress"}
+→ {"task": "main-2", "workflow": "reviewed", "approved": true, "application_revision": 18,
+   "active_step_count": 3,
+   "active_steps": [{"id": "desktop-devices", "status": "reported", "attempts": 2},
+                    {"id": "core-component-tests", "status": "ordered", "attempts": 1}, …],
+   "agents": [{"id": "executor-32", "role": "executor", "lane": "apps-core", "working": true,
+               "lost": false, "unavailable": false,
+               "order": {"id": "o448", "step": "core-component-tests", "delivered": true}}, …],
+   "live_agent_count": 4, "paused": false,
+   "pending": {"inbox": 1, "questions": 0, "permissions": 0, "recovery": 0,
+               "design_references": [], "usage_limit_approval": "not_requested"}}
+```
+
+`application_workflow` `leader_inbox`, after the nudge. The message is a
+review verdict; `next` says what to do with it:
+
+```json
+{"tool": "application_workflow", "action": "leader_inbox"}
+→ {"messages": [{"id": 531, "order": null,
+     "text": "Reviewer code-reviewer-30 submitted review r527 of step core-firmware-info: changes requested (1 blocking, 0 other findings).\n… \nNext: …"}],
+   "next": "handle the messages, then read again with ack [their ids]",
+   "ready_not_started": [{"id": "fw-voice-host", "lane": "firmware", "rigor": "standard",
+                          "allowed": ["app/src/assistant/ProviderSettings.h", …], "overlaps": []}],
+   "staffing": {"host_slots": 8, "independent_lanes_ready": 1, "parallel_ready": 1, "suggested_writers": 1},
+   "team": ["executor-32 executor · lane apps-core · claude · idle",
+            "code-reviewer-30 code-reviewer · claude · working"]}
+```
+
+Once it handled message 531, the leader acknowledges it on its next read.
+An empty inbox ends the turn:
+
+```json
+{"tool": "application_workflow", "action": "leader_inbox", "input": {"ack": [531]}}
+→ {"acknowledged": [531], "messages": [], "next": "no messages: start the ready work below, or end your turn", …}
+```
+
+`send_order` after a failure: `read` lists what the worker reads first,
+`targets` the files its checks focus on, and `diagnosis` is required:
+
+```json
+{"tool": "send_order", "agent": "executor-32", "step": "core-firmware-info",
+ "title": "FirmwareImage getters: keep load bounded (review r527)",
+ "allowed": ["apps/core/src/firmware.rs", "apps/core/tests/firmware_info.rs"],
+ "read": ["apps/core/tests/firmware.rs"],
+ "targets": ["apps/core/tests/firmware_info.rs"],
+ "diagnosis": {"cause": "implementation_defect",
+   "evidence": "Review r527 (code-reviewer-30): in 6f10120a, load streams the whole .bin to hash it …",
+   "change": "Go back to the bounded read and make the hash getters say 'not computed' for a file over the limit …"},
+ "text": "Fix r527's blocker; its finding is in this step's notes …"}
+→ "Order o532 is queued for executor-32; it is typed in when executor-32 can take it. Its report will come to you."
+```
+
+`accept_step` after an approved review. The second line is a hint that the
+same kind of failure keeps coming back in this lane:
+
+```json
+{"tool": "accept_step", "step": "core-firmware-info"}
+→ "Accepted.\nimplementation_defect repeated in lane apps-core (core-firmware-info, core-pairing): make it impossible instead of noting it again. Fix it at the highest level that works: the design, then a type, then a check whose error names the fix, then a test; a standard or doc only for a judgment call."
+```
+
+`escalate` when only you can decide. `question`, `context` and
+`what_waits` are required (`Escalation::text` in `mcp.rs`). This real call
+is trimmed, and its `what_waits` is added, because the call predates that
+field:
+
+```json
+{"tool": "escalate",
+ "question": "The Claude account has used 95% of its weekly limit, so I can't start the code reviewer needed to merge finished work. How should I continue?",
+ "context": "The core time-limit helper is finished and waiting for review … The two workers already running keep going either way.",
+ "what_waits": "Merging the finished time-limit helper; the firmware update screen keeps being built.",
+ "options": ["Allow Claude past its threshold for this task …",
+             "Switch on Codex reviewers: you run `devagentics task codex-reviewers main-2 on` …",
+             "Pause reviews until Claude's week resets …"],
+ "recommendation": "Switch on Codex reviewers …"}
+→ "The user will see you need them. Show them this message as it is in your reply, then stop:\n\n<the question, laid out as below>"
+```
+
+The question reaches you laid out by `Escalation::text`:
+
+```text
+The Claude account has used 95% of its weekly limit, so I can't start the code reviewer needed to merge finished work. How should I continue?
+
+What happened: The core time-limit helper is finished and waiting for review …
+
+What waits for your answer: Merging the finished time-limit helper; …
+
+Options:
+1. Allow Claude past its threshold for this task …
+2. Switch on Codex reviewers: …
+3. Pause reviews until Claude's week resets …
+
+The leader recommends: Switch on Codex reviewers …
+```
+
 ---
 
 ## Who decides what
@@ -381,6 +524,46 @@ baseline needs you. `application_workflow` status shows the answer in
 | Anything outside the project (another repo, pull requests, role storage, a preview, another Docker daemon) | you | `authorize_action`, one exact call at a time |
 | Accounts on or off, models, OpenCode switches, Codex team | you | The board, `devagentics opencode`, `devagentics task codex-team` |
 | Orders, agents, reviews, accepting, resetting a seat | leader | Its own tools |
+
+### The rule in action
+
+A revision the leader approves itself: it only adds a step and puts it in a
+milestone. `application_workflow` status shows (changes from a real
+revision 19, `why` from `workflow.rs`):
+
+```json
+"proposal_approval": {
+  "needs_user": false,
+  "changes": ["Adds core-firmware-info (apps-core lane, change, standard): FirmwareImage getters for the confirm screen. May change: apps/core/src/firmware.rs, apps/core/tests/firmware_info.rs",
+              "Changes desktop-firmware (Firmware update screen with confirm and refusal messages): its dependencies",
+              "Adds core-firmware-info to the milestone m1-desktop (Mac desktop companion app)"],
+  "why": "it changes only how steps are carried out, adds steps, adds work to a milestone, adds checks, or takes an accepted item that stays in the plan out of a milestone: confirm nothing, approve it yourself and tell the user in one line of your next summary what changed and why"}
+```
+
+The leader calls `approve` for that revision, and the log says who approved:
+
+```json
+{"at":1796403021,"kind":"approve","text":"the leader approved revision 19; affected contracts: desktop-firmware"}
+```
+
+A revision that needs you: it changes a decision. The `why` comes from
+`execution::user_approval_needed_given`; the change line is an example:
+
+```json
+"proposal_approval": {
+  "needs_user": true,
+  "why": "it changes the plan (goal, non-goals, decisions or scopes)",
+  "changes": ["Changes the decision d3"],
+  "ask": "the board shows the user these changes under NEEDS YOU; ask in plain words: the problem with a concrete example, what each change does, what it must not touch, what yes and what no lead to, and your recommendation"}
+```
+
+After your yes, the leader records `confirm` and `approve`, and the log
+says so:
+
+```json
+{"at":1796346808,"kind":"approve","text":"user confirmed planning understanding"}
+{"at":1796346808,"kind":"approve","text":"user approved exact baseline revision 12; affected contracts: "}
+```
 
 ---
 

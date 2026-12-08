@@ -36,6 +36,67 @@ expect the dispatcher to read the new value on its next pass.
 | `routing` | `on` | `on` routes items by risk (light items need no reviewer); `off` gives every item the standard process. Set with `devagentics task routing` |
 | `references_port` | none | Old: read so an old file still loads, never written. The devws page has one port for the machine (`DEVAGENTICS_WEB_PORT`) |
 
+Here is a complete `task.toml` for a task over two repos, `app-api` and
+`app-web`, built from a real one with the names replaced, in the order
+devAgentics writes it. Its first half holds the task's limits and the checks
+of one repo (`app-web` has a `[check_profiles.app-web]` table like it):
+
+```toml
+id = "main"                     # the folder ~/.devagentics/tasks/main
+branch = "main"                 # accepted work merges here
+workspace = "dev-app-api-main"  # the leader's devws session
+max_agents = 3                  # writers at once (and as many readers)
+max_attempts = 5                # orders a step gets before you are asked
+max_seats = 2                   # writers per lane at once
+idle_close_minutes = 30         # close an agent idle this long
+routing = "on"                  # light items need no reviewer
+
+[host]                          # new agents wait past these
+load_per_cpu = 1.5
+memory_free_percent = 10.0
+
+[check_profiles.app-api]
+selected = ["test"]             # every order runs these
+candidate = ["test"]            # each merge candidate runs these
+[check_profiles.app-api.environments.default.values]
+[check_profiles.app-api.environments.default.sources]
+[check_profiles.app-api.checks.test]
+command = 'php artisan test'
+environment = "default"
+timeout_seconds = 600
+```
+
+Its second half holds the repos, a lane in each, and the budget:
+
+```toml
+[[repos]]
+name = "app-api"                # the repo the task started in
+worktree = "~/.devws/you/app-api/app-api-main"
+[[repos]]
+name = "app-web"                # added by the leader with add_repo
+worktree = "~/.devws/you/app-web/app-web-main"
+
+[[lanes]]
+name = "back"
+repo = "app-api"
+globs = ["app/**", "routes/**", "tests/**", "composer.json"]
+branch = "main--back"
+worktree = "~/.devagentics/tasks/main/lanes/back"
+[[lanes]]
+name = "front"
+repo = "app-web"
+globs = ["src/**", "test/**", "package.json"]
+branch = "main--front"
+worktree = "~/.devagentics/tasks/main/lanes/front"
+
+[budget]                        # pause the task at either limit
+max_hours = 8.0
+```
+
+A lane's own command for a profile goes under
+`[check_profiles.<repo>.lanes.<lane>.<profile>]`; see
+[`RUNNER_AND_CHECKS.md`](RUNNER_AND_CHECKS.md) for one.
+
 ### [host]
 
 `host`: `HostLimits` in `host_load.rs`. When the machine counts as too busy, new
@@ -130,6 +191,37 @@ they are kept in `state.json` (`State` in `state.rs`).
 | `devagentics task compact-at <task> <10-90>\|off` | `compact_at` | off | Claude and Codex agents compact at that share of the model's context: managed workers from their next turn, the leader and panel agents when they start again |
 | `devagentics task attempts <task> <step> <limit>` | the step's limit | `max_attempts` | Lets one step have `limit` attempts in all, and waives its diagnosis once |
 
+Each command prints one line saying what changed (the texts in `main.rs`,
+`TaskAction`):
+
+```text
+$ devagentics task codex-reviewers main on
+Code reviewers started from now on may run on Codex (read-only).
+$ devagentics task codex-team main off
+Writers and the leader run on Claude from now on; reviewers stay as codex-reviewers says.
+$ devagentics task slices main on
+Validated slices are on: the leader plans the remaining work as slices you check.
+$ devagentics task leader-cli main on
+Leader CLI enabled. Reopen the leader to refresh its instructions.
+$ devagentics task routing main off
+Risk routing is off: every item gets the standard process.
+$ devagentics task graph main on
+The code graph is on: the leader and workers can ask it (graph).
+$ devagentics task compact-at main 70
+Claude and Codex agents compact at 70% of their context: managed workers from their next turn, the leader after `devagentics leader restart main`.
+$ devagentics task attempts main back-auth 8
+Step back-auth may have 8 attempts in all.
+```
+
+The other way round: `codex-reviewers … off` prints "Code reviewers started
+from now on run on Claude.", `codex-team … on` "The team runs on Codex from
+now on: agents started from now, and the leader once restarted.", `slices …
+off` "Validated slices are off: milestones work as before.", `routing … on`
+"Risk routing is on: light items need no reviewer.", `graph … off` "The code
+graph is off.", and `compact-at … off` "Each program compacts when it decides
+again." `leader-cli … on` fails on a legacy task: "leader CLI requires a
+reviewed task".
+
 Other switches you set on the board, kept in `state.json`:
 
 | State field | What it holds |
@@ -164,6 +256,27 @@ agent's instructions (`roles::parse`). A repo's `.devws/roles/` wins over
 Unknown keys are refused. `devagentics role set` changes `model`, `effort`
 and `approvals` in the file.
 
+This is the front matter of a real senior role,
+`~/.devagentics/roles/ui-designer.md`, with a `[fallback]` added to show
+where it goes; the instructions follow the second `+++`:
+
+```text
++++
+description = "Senior: designs the interface and plans its front-end build for hammer-codex"
+agent = "codex"
+model = "gpt-6.1-sol"
+effort = "medium"
+group = "senior"
+approvals = "never"
+
+[fallback]
+agent = "claude"
+model = "claude-opus-5-5"
+effort = "high"
++++
+You are the interface designer on an agent team, a senior. …
+```
+
 ---
 
 ## opencode.toml
@@ -180,6 +293,35 @@ file means everything is off. Unknown keys are refused.
 | `[leader]` `enabled`, `model` | off, none | A reviewed leader's last resort, when its own program and fallback have both used their limits |
 
 A group never runs on a model nobody picked.
+
+An `opencode.toml` that puts the floor on OpenCode and keeps the seniors and
+the leader off (illustrative; the model is a placeholder):
+
+```toml
+enabled = true
+account = "opencode"
+
+[floor]
+enabled = true
+model = "opencode/<model>"
+
+[senior]
+enabled = false
+
+[leader]
+enabled = false
+```
+
+`devagentics opencode show` then prints one tab-separated line per switch
+(`OpencodeSettings::describe`); with no file at all it prints:
+
+```text
+global	off
+floor	off	-
+senior	off	-
+leader	off	-
+account	opencode
+```
 
 ---
 

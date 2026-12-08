@@ -97,6 +97,32 @@ A reviewed worker is never typed into: its panel claims its next message
 itself (`worker_tools::panel`). The dispatcher's part for a reviewed worker
 is steps 1 to 3 and idle close.
 
+### A step's life, as the log shows it
+
+This is one real step, `core-client`, as `devagentics watch` prints its log
+(`watch::format_line`: time, kind, agent, step, text). Some lines are
+trimmed and some leader nudges are left out. In short: order queued →
+claimed by the worker's panel → leader nudged → checkpoint → report → review
+requested → review submitted → accepted.
+
+```text
+06:01:41 order     executor-32 core-client  Your four choices are confirmed: (1) put_settings returns …
+06:01:41 delivered executor-32  queued message claimed by managed worker turn
+06:17:15 delivered leader  nudged to read its inbox
+06:35:07 review    executor-32 core-client  isolated source checkpoint validated and committed
+07:19:44 report    executor-32 core-client  Implemented DeviceClient in apps/core/src/client.rs …
+07:19:44 check     executor-32 core-client  executor-32 reports step core-client done. Report: …
+07:19:45 delivered leader  nudged to read its inbox
+07:20:04 review    code-reviewer-23 core-client  review r377 requested
+07:20:04 delivered code-reviewer-23  queued message claimed by managed worker turn
+07:22:08 review    code-reviewer-23 core-client  review r377 submitted
+07:22:09 delivered leader  nudged to read its inbox
+07:22:15 review    - core-client  accepted
+```
+
+Only the `nudged` lines are the dispatcher's. The worker's panel writes the
+`claimed` lines, and the tools write the rest.
+
 ---
 
 ## Waking the leader
@@ -121,6 +147,21 @@ ends.
 A legacy leader gets every waiting message typed in as one text
 (`tell_the_leader`), when its pane is done or idle.
 
+The full text of `LEADER_NUDGE_WAITING`:
+
+```text
+Check your inbox and continue with the work your question does not touch. Your
+question to the user is still open: do not ask it again; their answer comes to
+you.
+```
+
+Each nudge leaves one log line. While the leader's question is open, the
+text ends with "(its question to the user stays open)".
+
+```json
+{"at":1796258989,"kind":"delivered","agent":"leader","text":"nudged to read its inbox"}
+```
+
 ---
 
 ## Lost and stalled agents
@@ -140,6 +181,35 @@ held accounts out of every new start until it expires.
 When the stall clock starts is kept in the dispatcher's memory only. A
 dispatcher restart starts every grace over.
 
+**A stall, from a real task.** planner-1 got order o4 at 21:49:05. Its turn
+ended without a report, and 2 minutes later the dispatcher logged:
+
+```json
+{"at":1796259177,"kind":"lost","agent":"planner-1","step":"p1","text":"stopped without reporting"}
+```
+
+The leader's inbox got (`Dispatcher::watch_for_a_stall`):
+
+```text
+planner-1 stopped without reporting on order o4 (step p1): ask it, or stop it.
+```
+
+**A lost agent.** When a pane goes, the log line is:
+
+```json
+{"at":1796305305,"kind":"lost","agent":"planner-2","text":"its panel is gone."}
+```
+
+The leader hears the same once (`Dispatcher::lose`). With no failed last
+turn and no open order, the message is only:
+
+```text
+planner-2's panel is gone. `devagentics task resume` starts it again.
+```
+
+With them, it also says "Its last turn failed: <error>" and "It had order
+<id> (step <step>)." before the last sentence.
+
 ---
 
 ## Spent steps and left reviews
@@ -150,15 +220,48 @@ rejected and has used its attempts (`failures::work_failures` at or past
 
 | State in `step_retries` | Next pass | The leader hears |
 | --- | --- | --- |
-| none | `Waiting { at: now + RETRY_AFTER_SECS }` | "Step … used its N attempts. devAgentics retries it once at 14:05" |
+| none | `Waiting { at: now + RETRY_AFTER_SECS }` | "Step … used its N attempts. devAgentics retries it once at 14:05: then send its order again." |
 | `Waiting`, time reached | The step's attempt limit is raised by one; `Granted` | "Step … has one more attempt now: send its order again." |
 | `Granted`, and the step ended badly again | The step becomes `exhausted` | Give more attempts with `allow_attempts` and say why, change the approach, or close it |
 | `Waiting`, the step no longer spent | The wait is removed | nothing |
+
+**A spent step, step by step.** No real task has spent a step yet, so this
+example is illustrative; the texts are the exact ones of
+`Dispatcher::retry_spent_steps`. Step `core-client` fails its 5th attempt at
+14:50. The leader hears:
+
+```text
+Step core-client used its 5 attempts. devAgentics retries it once at 15:05: then send its order again.
+```
+
+At 15:05 the limit goes up to 6, the log gets "devAgentics allowed one more
+attempt after a wait", and the leader hears:
+
+```text
+Step core-client has one more attempt now: send its order again.
+```
+
+If that order fails too, the step becomes `exhausted`, the log gets
+"failed: attempts and retry used", and the leader hears:
+
+```text
+Step core-client failed after 6 attempts and a retry. When the next attempt can succeed (the cause is understood, or was devAgentics or the environment), give it more with allow_attempts and say why; when it keeps failing the same way, change the approach or close it.
+```
 
 `remind_left_reviews` finds steps waiting for the leader (reported, failed,
 blocked, rejected, exhausted) for longer than `board::STALE_REVIEW_SECS`.
 It sends them in one message (accept, reject or close each) and records the
 wait it reminded of in `reminded_reviews`, so each wait is reminded once.
+
+A real reminder, as the log shows it, and the message the leader got:
+
+```json
+{"at":1796307753,"kind":"review","agent":"leader","text":"reminded of steps left waiting: p1"}
+```
+
+```text
+These steps have been waiting for you for a while, and the user sees them as open problems: p1. Settle each now: accept_step what you keep, reject_step what must be done again, close_step a read-only step whose report you used or that nothing needs any more. A blocked step you cannot settle: say what it waits for.
+```
 
 ---
 
@@ -169,6 +272,24 @@ wait it reminded of in `reminded_reviews`, so each wait is reminded once.
 | Budget | When `task.toml` has a `[budget]`, at most every `BUDGET_EVERY`: at 80% of a limit the leader is told once per limit; at the limit the task pauses, the leader's pane is marked waiting, and an escalation says how to go on | `Dispatcher::keep_within_budget`, `watch::spend` |
 | Idle close | An agent with nothing open past its allowed time leaves a handoff note and is stopped. See [`WORKERS.md`](WORKERS.md#idle-close) | `Dispatcher::close_idle_agents`, `idle.rs` |
 | Leader handover | In the board's loop, not in `tick`: when one is asked (`leader::switch_pending`) or every `LEADER_EVERY`. The move waits for the leader's turn to end, and for its handoff note up to 10 minutes (`HANDOFF_WAIT`) | `board_tui.rs` (`dispatch`), `leader::hand_over` |
+
+An idle close, from a real task's log:
+
+```json
+{"at":1796261688,"kind":"stop","agent":"infra-1","text":"closed after 30 minutes with nothing open; its handoff note is in the team's memory"}
+```
+
+Two real handovers. In the first, the user asked for the move and the
+leader saved no handoff note within 10 minutes. In the second, the board
+moved the leader on its own, because an account neared its limit.
+
+```json
+{"at":1796414749,"kind":"leader","text":"the leader will move to codex (gpt-6.1-sol): The user asked to move the leader to Codex (Claude is at 95% of its week)."}
+{"at":1796414751,"kind":"leader","text":"the leader was asked for its handoff before it moves"}
+{"at":1796415353,"kind":"leader","text":"the leader moved to codex (gpt-6.1-sol): The user asked to move the leader to Codex (Claude is at 95% of its week). (without a handoff: none was saved in time)"}
+{"at":1796440254,"kind":"leader","text":"the leader was asked for its handoff before it moves"}
+{"at":1796440316,"kind":"leader","text":"the leader moved to claude (claude-opus-5-5): codex has used 97% of its 5-hour window (with its handoff)"}
+```
 
 ---
 

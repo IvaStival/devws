@@ -106,6 +106,31 @@ its own unless `docker_host` changes.
 | `cpus` | 1 to 4 per container | 1 |
 | `lanes` | `{lane: {image, image_mounts}}`: a lane's own image | none |
 
+This is a real runner configuration as `state.json` stores it, for a repo
+with a back end and a front end, and a `design` lane with its own image
+(lists and IDs shortened):
+
+```json
+"runner": {
+  "image": "sha256:6004be9f…9902",
+  "source_paths": ["backend/**", "frontend/**", "docs/**", "CLAUDE.md",
+                   "backend/.env.example", "frontend/.env.example"],
+  "protected_paths": ["backend/.env", "frontend/.env.local",
+                      "backend/storage/app/**", "backend/storage/logs/**"],
+  "timeout_seconds": 900,
+  "docker_host": null,
+  "image_mounts": [],
+  "memory_mb": 4096,
+  "cpus": 2,
+  "lanes": {
+    "design": { "image": "sha256:ef2ce5a8…ae36", "image_mounts": [] }
+  }
+}
+```
+
+The two `.env.example` files enter the snapshot because they are named
+exactly; `backend/.env` would stay out even without `protected_paths`.
+
 `runner::configure` refuses a lane the task doesn't have, runs the isolation
 preflight on the main image and every lane image, and then, in a reviewed
 task, refuses while a live worker depends on what changes. A change of lane
@@ -137,6 +162,30 @@ doesn't hide the next.
 | --- | --- | --- |
 | `runner::configure` | `runner_configure` | Refuses the configuration with each failed rule and its fix: "container isolation preflight failed for …" |
 | `runner::image_check` | `image_check`, for the leader and an infra agent | A dry run: the preflight alone, changing nothing. Returns `passed` and each rule. Before the first runner configuration it uses default limits |
+
+This is how `runner_configure` refuses an image that keeps `/root/.ssh` and
+declares a `VOLUME` over `/etc` (the format of `runner::configure` and
+`runner::refusal`: each broken rule, then its reason and fix):
+
+```text
+container isolation preflight failed for sha256:3f9a…c1d2: root_ssh: /root/.ssh
+exists: an image must not carry SSH keys or their folder, even empty; remove it at
+the end of the Dockerfile (rm -rf /root/.ssh); read_only_root: /etc is writable:
+the container's root filesystem must be read-only; do not declare a VOLUME over
+/etc or other system folders
+```
+
+`image_check` on the same image answers with every rule, passed or not:
+
+```json
+{ "image": "sha256:3f9a…c1d2", "passed": false,
+  "checks": [
+    { "check": "docker_socket", "passed": true },
+    { "check": "host_folder", "passed": true },
+    { "check": "root_ssh", "passed": false, "reason": "/root/.ssh exists: …" },
+    { "check": "read_only_root", "passed": false, "reason": "/etc is writable: …" },
+    { "check": "proc_readable", "passed": true } ] }
+```
 
 A container that fails before its checks (it couldn't start, or timed out)
 is an error with its exit code and output (`runner::isolation_results`), not
@@ -175,6 +224,18 @@ through a glob (`runner::named_dotenv_template`).
 | `runner::forget`, `runner::prune` | Drop the snapshots of workers that can't run again (finished checks, stopped agents) |
 | `runner::snapshot_decision` | What the leader's `snapshot_path` tool answers: in or out, and the rule that decided |
 | `runner::leader_unreadable` | The leader never reads what a snapshot leaves out; with a runner, only source and Markdown |
+
+With the configuration above, `snapshot_path` answers like this
+(`runner::snapshot_decision`):
+
+```text
+backend/app/Models/User.php is in the snapshot: it matches the runner's source_paths.
+backend/.env is left out: it is under or named .env, which never enters a snapshot (secrets, data or dependencies).
+frontend/.env.production is left out: it is a dotenv file, which never enters a snapshot; a template (.env.example, .env.sample, .env.dist, .env.template) does when you name it exactly in source_paths.
+backend/database/central.sqlite is left out: its .sqlite extension marks data or a key, which never enters a snapshot.
+backend/storage/logs/laravel.log is left out: it is under or named storage, which never enters a snapshot (secrets, data or dependencies).
+Makefile is left out: no source_paths entry matches it.
+```
 
 A read-only worker (planner, reviewer) gets a writable `/scratch`
 (`$DEVAGENTICS_SCRATCH`) that lasts across the commands of one order
@@ -239,6 +300,25 @@ runs it.
 | Output | 64 KiB per stream: the first 8 KiB and the last 56 KiB, the middle marked `[… N bytes left out …]` (`runner::drain`) |
 | Command | At most 64 KiB |
 
+This is the argument list `runner::docker_arguments` builds for a writing
+worker's command with the configuration above (illustrative; one argument
+per line):
+
+```text
+docker run --rm --pull=never
+  --name <container name>
+  --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges
+  --pids-limit=128 --memory=4096m --memory-swap=4096m --cpus=2
+  --user 0:0
+  --mount type=bind,src=~/.devagentics/tasks/<task>/workers/<agent>/source-<nonce>,dst=/workspace
+  --tmpfs=/tmp:rw,noexec,nosuid,size=64m
+  --workdir=/workspace --env=HOME=/tmp --entrypoint=/bin/sh
+  sha256:6004be9f…9902 -lc 'cd backend && php artisan test'
+```
+
+A read-only worker's mount ends in `,readonly`, and each `image_mounts`
+entry adds `--mount type=image,source=<image>,target=/workspace/<target>,image-subpath=<path>`.
+
 **Host slots.** A container first takes a slot: an exclusive lock on one of
 the files `~/.devagentics/runner-slots/slot-<n>` (`runner::take_slot`). The
 system releases a lock when its holder dies, so no counter can go wrong.
@@ -268,6 +348,35 @@ configuration must equal the one the baseline pins
 | `candidate` | The profiles run on each merge candidate before its review | 32 |
 | `system` | Profiles that start the application and test it end to end; every milestone of the repo runs them | 8 |
 | `lanes` | `{lane: {profile: Profile}}`: a lane's own command for a profile name | |
+
+This check configuration, adapted from a real `task.toml`, runs `lint` and
+`test` on every order and `test` on each merge candidate; in the `front`
+lane, `test` runs vitest instead of the repo's command:
+
+```toml
+[check_profiles.app]
+selected = ["lint", "test"]
+candidate = ["test"]
+
+[check_profiles.app.environments.default.values]
+
+[check_profiles.app.environments.default.sources]
+
+[check_profiles.app.checks.lint]
+command = 'cd backend && php vendor/bin/pint --test'
+environment = "default"
+timeout_seconds = 300
+
+[check_profiles.app.checks.test]
+command = 'cd backend && php artisan test'
+environment = "default"
+timeout_seconds = 600
+
+[check_profiles.app.lanes.front.test]
+command = 'cd frontend && ./node_modules/.bin/vitest run $DEVAGENTICS_TARGETS'
+environment = "default"
+timeout_seconds = 600
+```
 
 `RepositoryChecks::for_lane` gives a lane the repo's checks with its own
 profiles in place of those with the same name. An order may select other
@@ -326,6 +435,35 @@ runner's `timeout_seconds` and the profile's `timeout_seconds`.
 | `configuration` | The signature: the selected profiles as the lane sees them, the legacy command, the runner configuration and the targets (`check_profiles::signature`) |
 | `phases` | Each profile's outcome, exit code, seconds, diagnostic and log |
 
+A check run's folder holds one log per phase (its one line of output shown
+beside it here), the evidence, and the folder the container's `/artifacts`
+was mounted from:
+
+```text
+~/.devagentics/tasks/main/checks/o431-1796330140436565000-17728/
+  evidence.json
+  phase-0.log      docs-check: 59 files, 0 broken links
+  results-0/
+```
+
+Its `evidence.json`, with the signature shortened:
+
+```json
+{
+  "order": "o431",
+  "revision": 0,
+  "base": "37447f9b16851de72e86b385a3b0e0d1ad6f04e9",
+  "head": "a08befe3da0435e26fda5b7c6a2afa4659c7b865",
+  "configuration": "[{\"environments\":{\"default\":{\"values\":{},\"sources\":{}}},…",
+  "run": "~/.devagentics/tasks/main/checks/o431-…-17728/evidence.json",
+  "phases": [
+    { "profile": "docs-check", "outcome": "passed", "exit_code": 0, "seconds": 12,
+      "diagnostic": "Named check passed in source-only, non-networked container",
+      "log": "~/.devagentics/tasks/main/checks/o431-…-17728/phase-0.log" }
+  ]
+}
+```
+
 | Rule | Where |
 | --- | --- |
 | Passing evidence is reused only for the same revision, base, head and signature, a clean file policy, and a log still on disk | `check_profiles::execute` |
@@ -341,6 +479,17 @@ prerequisites run, in a snapshot of their own (`preflight-<fingerprint>`),
 logs under `preflight-checks/`. The result is kept by a fingerprint of the
 item, its checks, the runner and the lane's head. An unchanged failure blocks
 the order without running again, until the leader calls `preflight_retry`.
+
+Each preflight keeps its logs in a folder named by that fingerprint:
+
+```text
+~/.devagentics/tasks/main/preflight-checks/
+  01716884134cf93e4293cb848c7d06c77f394700dc782e45742c45f680d7810b/
+    phase-0.log
+    results-0/
+  05dbeafc855c6fc57e42b5d5ef4a422162546f929adc12a76d18836e53d008bc/
+  …
+```
 
 ### Candidate and milestone checks
 
@@ -436,6 +585,27 @@ through `agent_runner.sh`, which re-runs itself once inside
 A value that doesn't read falls back to its default with a note. A missing
 command limits less but never keeps an agent from starting. `devws agent
 resources` (`agent_limits_describe`) shows what applies on this machine.
+
+On macOS it prints one line (real output):
+
+```text
+$ devws agent resources
+Agent limits: macOS, lower priority (nice 10, utility QoS); macOS has no memory cap: new agents wait while memory is short
+```
+
+On Linux with a systemd user session it prints the slice, each agent's
+limits, the slice's cap and its use now (illustrative, a 16 GB machine):
+
+```text
+$ devws agent resources
+Agent limits: Linux, systemd slice devws-agents.slice
+  each agent:  --unit=devws-agent-describe-<pid> MemoryHigh=4000M CPUWeight=50
+  all agents:  MemoryMax=12582912000
+  now:         memory 2147483648, CPU time 93812000000 ns
+```
+
+Without a user session the line is `Agent limits: Linux without a systemd
+user session, lower priority only (nice 10)`.
 
 ---
 

@@ -106,9 +106,17 @@ agentic/
     lanes/<name>/           a worktree per lane
     checks/, candidate-checks/, milestone-checks/   check runs and their logs
     workers/<agent>/        each worker's turns and results
+
+<repo>/.devagentics/history/<task>/   inside the project, committed on the task branch
+  history.json              the accepted steps, in order
+  plan.md                   the plan
+  plans/                    the seniors' execution plans
 ```
 
-[`STATE.md`](STATE.md) describes every file and field.
+Two folders share the name `.devagentics`. The one in your home is the
+team's live state and never goes into git. The one in the project holds
+only the history, so the work can go on from another machine.
+[`STATE.md`](STATE.md) describes every file and field of both.
 
 ---
 
@@ -166,6 +174,88 @@ from before it keep the **legacy** workflow (`Workflow::Legacy` in
 `execution.rs`): interactive panes with their program's own tools, reports
 through `devagentics report`, a host check command, and merging on accept
 without a separate review.
+
+### The principles by example
+
+Each example below is what an agent really gets when it meets the rule.
+The messages are copied from the code; the step, order and file names are
+filled in with plausible values. A whole step, with real data, is in
+[`TASK_FLOW.md`](TASK_FLOW.md#a-worked-example-one-step-start-to-finish).
+
+**Nothing writes before you approve.** The leader tries to start a writer
+before you approved the plan (`Team::spawn_agent_on` in `team.rs`):
+
+```text
+the plan is not approved: the user approves it (the leader calls approve_plan once they say yes, or `devagentics task approve main-2`); until then only roles that do not write may start
+```
+
+**The leader changes things only through its tools.** The start of a Claude
+leader's `leader.args`, one argument per line (an empty argument is shown
+as `""`): no built-in tools, only the task's MCP server
+(`worker_tools::leader_arguments`):
+
+```text
+--restricted
+--tools
+""
+--strict-mcp-config
+--mcp-config
+~/.devagentics/tasks/main-2/mcp.json
+--setting-sources
+""
+--no-chrome
+--permission-mode
+dontAsk
+--allowedTools
+mcp__devagentics
+```
+
+**Work stays in its lane and files.** A worker whose order allows only
+`apps/core/src/firmware.rs` also edited `apps/core/src/lib.rs`, then called
+`checkpoint` (`runner::checkpoint`):
+
+```text
+checkpoint outside approved source scope: apps/core/src/lib.rs
+```
+
+**Evidence is exact.** A check result names the order, its revision, the
+base and head commits, and the whole check configuration
+(`checks/<run>/evidence.json`, trimmed). Any change to one of them makes it
+stale:
+
+```json
+{"order": "o532", "revision": 0, "base": "6f10120a…", "head": "08ce3fde…",
+ "configuration": "[{\"environments\":{…},\"checks\":{…}}]", "phases": [{"profile": "rust-test", "outcome": "passed", …}]}
+```
+
+**Nothing merges unreviewed.** The leader accepts a step whose candidate
+has no review, or one that is not approved (`reviews::require_approval`):
+
+```text
+independent code review required before merge
+review is not approved
+```
+
+**Failures are understood.** The leader orders a failed step again without
+a diagnosis (`failures::resolve`):
+
+```text
+step core-firmware-info failed (ChangesRequested, order o524): Changes requested on r527 …. Find the cause before ordering it again, then give send_order a diagnosis {cause, evidence, change}. Find the cause of core-firmware-info before ordering it again: read_check_log o524, git_diff at=o524, read_file or search_code where it points, the review findings. Then send_order with a diagnosis {cause, evidence, change}; a re-check after stale evidence or the environment needs none and costs no attempt.
+```
+
+It fails again for the same cause, and the leader sends the same order to
+the same agent (`failures::resolve`):
+
+```text
+step core-firmware-info failed again for ImplementationDefect after an order that already targeted it (Go back to the bounded read and make the hash getters say 'not computed' for a file over the limit, instead of hashing it whole.). The approach is the same: agent executor-32, the same contract, plan, files and targets. Change it (another agent, an amended contract or plan, other read or targets, or split the step), or close_step it, or escalate.
+```
+
+**The machine is the user's.** The leader starts an agent while the machine
+is past its limits (`host_load::busy`):
+
+```text
+this machine is busy: load 2.3 per CPU (limit 1.5), 6% memory free (limit 10%). New agents wait until it has room: reuse an idle agent, stop one, or try again in a few minutes (task.toml [host] sets the limits)
+```
 
 ---
 
