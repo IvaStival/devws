@@ -7,9 +7,10 @@
 use crate::state::{Agent, OrderStatus, State, StepStatus};
 use std::time::Duration;
 
-/// How long a reviewer stays with nothing open: every review is
-/// independent, so its memory of the last one helps no one.
-pub const REVIEWER_IDLE: Duration = Duration::from_secs(5 * 60);
+/// How long a reviewer stays with nothing open. Long enough to be handed the
+/// next review (`review_request` reuses an idle reviewer): one team started
+/// 54 reviewers for 88 reviews, each reading the project from scratch.
+pub const REVIEWER_IDLE: Duration = Duration::from_secs(15 * 60);
 
 /// Whether `agent` has nothing open: no turn running, no order or message
 /// waiting for it, no question it asked or must answer, no review it owes

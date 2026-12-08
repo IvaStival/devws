@@ -373,7 +373,7 @@ paused; one the user asked for is still made.
 | `LEADER_NUDGE`, `LEADER_NUDGE_WAITING` | fixed text | `watch.rs` | What wakes a reviewed leader |
 | `STALE_REVIEW_SECS` | 600 seconds | `board.rs` | When a step left waiting is reminded |
 | `HOLD_SECONDS` | 30 minutes | `accounts.rs` | How long a refusing account takes no new agents |
-| `REVIEWER_IDLE` | 5 minutes | `idle.rs` | The most a reviewer stays idle |
+| `REVIEWER_IDLE` | 15 minutes | `idle.rs` | The most a reviewer stays idle |
 | `DEFAULT_IDLE_CLOSE_MINUTES` | 30 | `task.rs` | Default `idle_close_minutes` |
 | `DEFAULT_MAX_ATTEMPTS` | 5 | `task.rs` | Default `max_attempts` before the retry |
 | `HANDOFF_WAIT` | 10 minutes | `leader.rs` | How long a handover waits for the leader's handoff note |

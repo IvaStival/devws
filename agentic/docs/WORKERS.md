@@ -611,7 +611,7 @@ panel holds memory, and its next turn sends its whole conversation again.
 | Nothing open: no turn running, no open order, no queued message, no open question either way, no review owed, no background run waiting for it | `idle::has_nothing_open` |
 | A writer also holds no unmerged work: its newest step is accepted or closed | `idle::has_nothing_open` |
 | Time allowed: `idle_close_minutes` in `task.toml` (30 by default); 0 keeps every agent | `idle::allowed_idle` |
-| A reviewer goes after at most 5 minutes (`REVIEWER_IDLE`) | `idle::allowed_idle` |
+| A reviewer goes after at most 15 minutes (`REVIEWER_IDLE`), so `review_request` can hand it the next review | `idle::allowed_idle` |
 | Before closing: a handoff note from the task's records (last step, its status, last report), with no agent turn | `idle::handoff` |
 | Then `Team::stop_agent`, and a log line | `Dispatcher::close_idle_agents` |
 

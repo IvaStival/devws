@@ -104,6 +104,7 @@ summary trimmed:
 
 | Stage | What happens | Code |
 | --- | --- | --- |
+| Reviewer | The leader may name one. Without one, an idle live `code-reviewer` that is not the author, has no review pending and no merge check waiting for it takes the review; the one that reviewed most recently first. With none free, the leader is told to spawn one. A reviewer stays up to 15 minutes idle (`REVIEWER_IDLE`) to take the next | `reviews::idle_reviewer`, `workflow::call` |
 | Precheck | The step is `reported`; the reviewer is a live, read-only `code-reviewer` and not the author. Refused at once, before anything runs | `reviews::start`, `reviews::precheck` |
 | Background run | `application_workflow review_request` answers at once and starts `devagentics workflow <task> review_request` in its own session. `task_status` shows it under `running_in_background` | `reviews::start`, `background::start` |
 | Candidate check | The candidate is built and checked without the control lock (it takes minutes) | `reviews::check_candidate_first` |

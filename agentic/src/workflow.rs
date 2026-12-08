@@ -494,7 +494,15 @@ pub fn call(task: &Task, action: &str, input: &Value) -> Result<Value> {
         }
         "review_request" => {
             let order = input["order"].as_str().context("order required")?;
-            let reviewer = input["reviewer"].as_str().context("reviewer required")?;
+            // Without a reviewer named, an idle one takes it: a new reviewer
+            // reads the whole project again before it can start.
+            let chosen = match input["reviewer"].as_str() {
+                Some(reviewer) => reviewer.to_string(),
+                None => reviews::idle_reviewer(&task.state()?, order)
+                    .context("no code-reviewer is free for this review: spawn_agent a code-reviewer, then review_request again (without a reviewer, an idle one is reused)")?
+                    .to_string(),
+            };
+            let reviewer = chosen.as_str();
             if input["wait"] != true && input["background"] != true {
                 let command = crate::executable::own()?.display().to_string();
                 return reviews::start(task, order, reviewer, &command);

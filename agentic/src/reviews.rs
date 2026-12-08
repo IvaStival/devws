@@ -79,6 +79,45 @@ pub struct Review {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub automatic: Vec<Finding>,
 }
+/// A live code-reviewer free to take the review of `order_id`: not its
+/// author, with no review pending, no turn running and no merge check
+/// waiting for it. The one that reviewed most recently comes first, as it
+/// knows the code best.
+pub fn idle_reviewer<'a>(state: &'a crate::state::State, order_id: &str) -> Option<&'a str> {
+    let author = state
+        .orders
+        .iter()
+        .find(|order| order.id == order_id)
+        .map(|order| order.agent.as_str());
+    let last_review = |id: &str| {
+        state
+            .reviews
+            .iter()
+            .filter(|review| review.reviewer == id)
+            .map(|review| review.requested_at)
+            .max()
+            .unwrap_or(0)
+    };
+    state
+        .agents
+        .iter()
+        .filter(|agent| {
+            agent.live
+                && !agent.lost
+                && !agent.writes
+                && agent.role == "code-reviewer"
+                && Some(agent.id.as_str()) != author
+                && pending(state, &agent.id).is_none()
+                && !state.worker_turns.contains_key(&agent.id)
+                && !state
+                    .background_runs
+                    .values()
+                    .any(|run| run.waits_for.as_deref() == Some(agent.id.as_str()))
+        })
+        .max_by_key(|agent| last_review(&agent.id))
+        .map(|agent| agent.id.as_str())
+}
+
 pub fn pending<'a>(state: &'a crate::state::State, reviewer: &str) -> Option<&'a Review> {
     state
         .reviews
@@ -1217,6 +1256,70 @@ pub fn require_approval(task: &Task, step: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_second_review_reuses_an_idle_reviewer() {
+        let agent = |id: &str, role: &str, live: bool| -> crate::state::Agent {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "role": role, "agent": "claude", "repo": "app", "session": "",
+                "pane": "%1", "writes": role == "executor", "live": live,
+                "unavailable": false, "ready": true, "lost": false
+            }))
+            .unwrap()
+        };
+        let mut state = crate::state::State {
+            agents: vec![
+                agent("executor-1", "executor", true),
+                agent("code-reviewer-1", "code-reviewer", true),
+                agent("code-reviewer-2", "code-reviewer", true),
+                agent("code-reviewer-3", "code-reviewer", false),
+            ],
+            ..crate::state::State::default()
+        };
+        state.orders.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "o5", "step": "s1", "agent": "executor-1", "text": "",
+                "allowed": [], "forbidden": [], "check": null, "base": "",
+                "status": "closed", "delivered": true
+            }))
+            .unwrap(),
+        );
+        let review = |id: &str, reviewer: &str, at: u64, verdict: Option<Verdict>| Review {
+            id: id.into(),
+            reviewer: reviewer.into(),
+            requested_at: at,
+            verdict,
+            ..Review::default()
+        };
+        state.reviews = vec![
+            review("r1", "code-reviewer-1", 10, Some(Verdict::Approved)),
+            review("r2", "code-reviewer-2", 20, Some(Verdict::Approved)),
+        ];
+
+        assert_eq!(
+            idle_reviewer(&state, "o5"),
+            Some("code-reviewer-2"),
+            "the most recent reviewer knows the code best"
+        );
+
+        state
+            .reviews
+            .push(review("r3", "code-reviewer-2", 30, None));
+        assert_eq!(
+            idle_reviewer(&state, "o5"),
+            Some("code-reviewer-1"),
+            "code-reviewer-2 is busy"
+        );
+
+        state
+            .reviews
+            .push(review("r4", "code-reviewer-1", 40, None));
+        assert_eq!(
+            idle_reviewer(&state, "o5"),
+            None,
+            "a stopped reviewer is never picked"
+        );
+    }
+
     use super::*;
 
     // The leader cannot open the candidate's logs: the message carries why

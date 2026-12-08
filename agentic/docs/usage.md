@@ -310,7 +310,7 @@ waiting for you takes it as your answer.
   resource limits: a systemd slice on Linux, a lower priority on macOS
   (`devws agent resources`). An agent with nothing open (no order, message, question or review, and for a
   writer no step waiting to merge) is closed after `idle_close_minutes` (30, in
-  `task.toml`; 0 keeps them), a reviewer after 5: idle, it uses no tokens but
+  `task.toml`; 0 keeps them), a reviewer after 15, so it can take the next review: idle, it uses no tokens but
   holds memory, and woken hours later it pays for its whole conversation again.
   It leaves a handoff note in the team's memory first, which the next agent
   finds with `memory_search`. The leader also stops agents at the end, near a
