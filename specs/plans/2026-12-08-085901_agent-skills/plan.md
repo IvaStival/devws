@@ -2,7 +2,7 @@
 
 - **Date:** 08-12-2026
 - **Branch:** feat/agent-skills
-- **Status:** Pending
+- **Status:** Executed
 - **Spec:** `spec.md` in this folder
 
 ## Context
@@ -210,3 +210,9 @@ a template mentions the standards).
      override applied;
    - `devagentics skill show backend-standards` shows the repo's version.
 1. Commit, push, open the PR.
+
+## Commits
+
+- `a505ade` skills, the standards among them, and roles that carry them
+- `7a0fa57` orders list the skills that fit, workers and the leader read them
+- `500f3a0` skills in usage.md
