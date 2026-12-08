@@ -433,6 +433,7 @@ pub fn start_task_with_workflow(
                     routing: Default::default(),
                     budget: Default::default(),
                     router: Default::default(),
+                    reviews: Default::default(),
                 };
                 let task = Task::create(home, &config)?;
                 task.transaction(|tx| {

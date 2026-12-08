@@ -2024,7 +2024,7 @@ pub fn container_lane(state: &crate::state::State, agent: &str) -> Option<String
         .reviews
         .iter()
         .rev()
-        .find(|review| review.reviewer == agent && review.verdict.is_none())?;
+        .find(|review| review.reviewer == agent && crate::reviews::is_open(state, review))?;
     lane_of_order(state, &review.order)
 }
 

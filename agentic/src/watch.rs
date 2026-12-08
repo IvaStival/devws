@@ -164,6 +164,12 @@ impl<'a> Dispatcher<'a> {
         if !state.paused {
             self.retry_spent_steps(crate::log::now())?;
             self.remind_left_reviews(crate::log::now())?;
+            if state.workflow == crate::execution::Workflow::Reviewed {
+                self.watch_pending_reviews(
+                    crate::log::now(),
+                    &crate::executable::own()?.display().to_string(),
+                )?;
+            }
             self.keep_within_budget(crate::log::now())?;
             self.close_idle_agents(&state, Instant::now())?;
         }
@@ -404,6 +410,126 @@ impl<'a> Dispatcher<'a> {
             })?;
         }
         Ok(())
+    }
+
+    /// A reviewer quiet too long on a pending review is reminded once, then
+    /// the review moves to another idle reviewer; a gone reviewer's moves at
+    /// once. The leader hears of a move as a notice, and has to act only
+    /// when no reviewer is free: the dispatcher never spawns one.
+    pub(crate) fn watch_pending_reviews(&self, now: u64, command: &str) -> Result<()> {
+        let state = self.task.state()?;
+        let settings = self.task.config()?.reviews;
+        let last_turn = |agent: &str| {
+            crate::usage_ledger::read(self.task, agent)
+                .iter()
+                .map(|entry| entry.at)
+                .max()
+                .unwrap_or(0)
+        };
+        for quiet in crate::reviews::quiet_reviews(&state, &settings, last_turn, now) {
+            match quiet {
+                crate::reviews::Quiet::Nudge { review, reviewer } => {
+                    let Some(resume) = crate::reviews::resumption(&state, &reviewer) else {
+                        continue;
+                    };
+                    self.task.transaction(|tx| {
+                        tx.state.reviews_nudged.insert(review.clone());
+                        tx.state.say(
+                            &reviewer,
+                            format!("Review {review} still waits for your verdict. {resume}"),
+                        );
+                        tx.log(
+                            Kind::Review,
+                            Some(&reviewer),
+                            None,
+                            &format!(
+                                "reminded of review {review}: {} minutes without a turn",
+                                settings.nudge_minutes
+                            ),
+                        );
+                        Ok(())
+                    })?;
+                }
+                crate::reviews::Quiet::Reassign { review, why } => {
+                    self.reassign_review(&review, &why, command)?
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn reassign_review(&self, review_id: &str, why: &str, command: &str) -> Result<()> {
+        let state = self.task.state()?;
+        let Some(review) = state.reviews.iter().find(|each| each.id == review_id) else {
+            return Ok(());
+        };
+        let order = review.order.clone();
+        let old = review.reviewer.clone();
+        // A review of an order its step has moved past decides nothing: it
+        // ends without a word to the leader.
+        let still_needed = state
+            .orders
+            .iter()
+            .find(|each| each.id == order)
+            .is_some_and(|each| {
+                let latest = state
+                    .orders
+                    .iter()
+                    .rev()
+                    .find(|other| other.step == each.step)
+                    .is_some_and(|other| other.id == each.id);
+                let reported = state.steps.iter().any(|step| {
+                    step.id == each.step && step.status == crate::state::StepStatus::Reported
+                });
+                latest && reported
+            });
+        let next = if still_needed {
+            crate::reviews::idle_reviewer_except(&state, &order, Some(&old)).map(str::to_string)
+        } else {
+            None
+        };
+        self.task.transaction(|tx| {
+            crate::reviews::abandon(&mut tx.state, review_id, why);
+            if let Some(abandoned) = tx.state.abandoned_reviews.get_mut(review_id) {
+                abandoned.moved_to = next.clone();
+            }
+            tx.log(
+                Kind::Review,
+                Some(&old),
+                None,
+                &format!("review {review_id} abandoned: {why}"),
+            );
+            Ok(())
+        })?;
+        if !still_needed {
+            return Ok(());
+        }
+        let told = match &next {
+            Some(reviewer) => match crate::reviews::start(self.task, &order, reviewer, command) {
+                Ok(_) => (
+                    format!(
+                        "Review {review_id} of {order} had to move ({why}): devAgentics handed it to {reviewer}, after the merge check runs again. Nothing to do."
+                    ),
+                    crate::state::Route::Notice,
+                ),
+                Err(error) => (
+                    format!(
+                        "Review {review_id} of {order} was abandoned ({why}), and moving it to {reviewer} failed: {error:#}. Request it again with review_request {order}."
+                    ),
+                    crate::state::Route::Act,
+                ),
+            },
+            None => (
+                format!(
+                    "Review {review_id} of {order} was abandoned ({why}) and no other code-reviewer is free: spawn_agent a code-reviewer, then review_request {order}."
+                ),
+                crate::state::Route::Act,
+            ),
+        };
+        self.task.transaction(|tx| {
+            tx.state.say_routed(told.0.clone(), told.1.clone());
+            Ok(())
+        })
     }
 
     /// A step that ended badly with every attempt used gets one more after
@@ -1693,6 +1819,185 @@ mod tests {
         f.queue(LEADER, "executor-1 reports step s1 done.");
         dispatcher.tick().unwrap();
         assert_eq!(f.sent_to("%1"), [LEADER_NUDGE, LEADER_NUDGE]);
+    }
+
+    /// A reviewed task where code-reviewer-1 has had review r1 of o5 (step
+    /// s1, reported) pending for `minutes`, and `others` more reviewers wait.
+    fn pending_review(f: &Fixture, minutes: u64, others: usize, now: u64) {
+        let agent = |id: &str, role: &str| -> Agent {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "role": role, "agent": "claude", "repo": "app", "session": "",
+                "pane": "%9", "writes": role == "executor", "live": true,
+                "unavailable": false, "ready": true, "lost": false
+            }))
+            .unwrap()
+        };
+        f.task
+            .transaction(|tx| {
+                tx.state.workflow = crate::execution::Workflow::Reviewed;
+                tx.state.agents.push(agent("executor-1", "executor"));
+                tx.state
+                    .agents
+                    .push(agent("code-reviewer-1", "code-reviewer"));
+                for other in 0..others {
+                    tx.state.agents.push(agent(
+                        &format!("code-reviewer-{}", other + 2),
+                        "code-reviewer",
+                    ));
+                }
+                tx.state.steps.push(crate::state::Step {
+                    id: "s1".into(),
+                    title: "the step".into(),
+                    status: crate::state::StepStatus::Reported,
+                    attempts: 1,
+                    spec: None,
+                    review_since: None,
+                });
+                tx.state.orders.push(
+                    serde_json::from_value(serde_json::json!({
+                        "id": "o5", "step": "s1", "agent": "executor-1", "text": "",
+                        "allowed": [], "forbidden": [], "check": null, "base": "",
+                        "status": "closed", "delivered": true
+                    }))
+                    .unwrap(),
+                );
+                tx.state.reviews.push(crate::reviews::Review {
+                    id: "r1".into(),
+                    order: "o5".into(),
+                    reviewer: "code-reviewer-1".into(),
+                    requested_at: now - minutes * 60,
+                    ..crate::reviews::Review::default()
+                });
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    fn messages_to(f: &Fixture, to: &str) -> Vec<crate::state::Message> {
+        f.task
+            .state()
+            .unwrap()
+            .queue
+            .into_iter()
+            .filter(|message| message.to == to)
+            .collect()
+    }
+
+    #[test]
+    fn a_quiet_reviewer_is_reminded_once_then_its_review_moves_to_an_idle_one() {
+        let f = fixture();
+        let now = crate::log::now();
+        pending_review(&f, 21, 1, now);
+        let dispatcher = f.dispatcher();
+        dispatcher.watch_pending_reviews(now, "true").unwrap();
+        dispatcher.watch_pending_reviews(now, "true").unwrap();
+        let reminders = messages_to(&f, "code-reviewer-1");
+        assert_eq!(reminders.len(), 1, "reminded once");
+        assert!(
+            reminders[0]
+                .text
+                .contains("Review r1 still waits for your verdict")
+        );
+        assert!(messages_to(&f, LEADER).is_empty(), "the leader is not told");
+
+        dispatcher
+            .watch_pending_reviews(now + 20 * 60, "true")
+            .unwrap();
+        let state = f.task.state().unwrap();
+        let abandoned = &state.abandoned_reviews["r1"];
+        assert_eq!(
+            abandoned.reason,
+            "no verdict from code-reviewer-1 in 40 minutes"
+        );
+        assert_eq!(abandoned.moved_to.as_deref(), Some("code-reviewer-2"));
+        assert_eq!(
+            state.background_runs["review o5"].waits_for.as_deref(),
+            Some("code-reviewer-2")
+        );
+        let told = messages_to(&f, LEADER);
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].route, crate::state::Route::Notice);
+        assert!(
+            told[0].text.contains("handed it to code-reviewer-2"),
+            "{}",
+            told[0].text
+        );
+        assert!(
+            crate::reviews::pending(&state, "code-reviewer-1").is_none(),
+            "the quiet reviewer is free"
+        );
+    }
+
+    #[test]
+    fn a_reviewer_in_a_turn_is_never_quiet() {
+        let f = fixture();
+        let now = crate::log::now();
+        pending_review(&f, 60, 1, now);
+        f.task
+            .transaction(|tx| {
+                tx.state.worker_turns.insert(
+                    "code-reviewer-1".into(),
+                    crate::state::Message {
+                        id: 99,
+                        to: "code-reviewer-1".into(),
+                        text: "review".into(),
+                        order: None,
+                        response_probe: false,
+                        route: Default::default(),
+                    },
+                );
+                Ok(())
+            })
+            .unwrap();
+        f.dispatcher().watch_pending_reviews(now, "true").unwrap();
+        let state = f.task.state().unwrap();
+        assert!(state.abandoned_reviews.is_empty());
+        assert!(state.reviews_nudged.is_empty());
+    }
+
+    #[test]
+    fn a_gone_reviewers_review_moves_at_once_and_with_nobody_free_the_leader_decides() {
+        let f = fixture();
+        let now = crate::log::now();
+        pending_review(&f, 1, 0, now);
+        f.task
+            .transaction(|tx| {
+                tx.state.agents[1].lost = true;
+                Ok(())
+            })
+            .unwrap();
+        f.dispatcher().watch_pending_reviews(now, "true").unwrap();
+        let state = f.task.state().unwrap();
+        assert_eq!(
+            state.abandoned_reviews["r1"].reason,
+            "its reviewer code-reviewer-1 is gone"
+        );
+        assert!(state.background_runs.is_empty(), "nothing is spawned");
+        let told = messages_to(&f, LEADER);
+        assert_eq!(told[0].route, crate::state::Route::Act);
+        assert!(
+            told[0]
+                .text
+                .contains("spawn_agent a code-reviewer, then review_request o5")
+        );
+    }
+
+    #[test]
+    fn a_review_its_step_moved_past_ends_without_a_word() {
+        let f = fixture();
+        let now = crate::log::now();
+        pending_review(&f, 60, 1, now);
+        f.task
+            .transaction(|tx| {
+                tx.state.steps[0].status = crate::state::StepStatus::Rejected;
+                Ok(())
+            })
+            .unwrap();
+        f.dispatcher().watch_pending_reviews(now, "true").unwrap();
+        let state = f.task.state().unwrap();
+        assert!(state.abandoned_reviews.contains_key("r1"));
+        assert!(state.background_runs.is_empty());
+        assert!(messages_to(&f, LEADER).is_empty());
     }
 
     #[test]

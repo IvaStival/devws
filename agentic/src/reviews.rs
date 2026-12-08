@@ -79,11 +79,151 @@ pub struct Review {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub automatic: Vec<Finding>,
 }
+/// Why a review ended without a verdict: its reviewer went quiet or was
+/// stopped, and who took it over, if anyone.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Abandon {
+    pub reason: String,
+    pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<String>,
+}
+
+/// `[reviews]` in task.toml: how long a reviewer may stay quiet on a pending
+/// review. 0 turns a limit off.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Settings {
+    /// Minutes without a turn before the reviewer is reminded, once.
+    pub nudge_minutes: u64,
+    /// Minutes without a turn before the review moves to another reviewer.
+    pub reassign_minutes: u64,
+}
+
+pub const DEFAULT_NUDGE_MINUTES: u64 = 20;
+pub const DEFAULT_REASSIGN_MINUTES: u64 = 40;
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            nudge_minutes: DEFAULT_NUDGE_MINUTES,
+            reassign_minutes: DEFAULT_REASSIGN_MINUTES,
+        }
+    }
+}
+
+impl Settings {
+    pub fn is_default(&self) -> bool {
+        *self == Settings::default()
+    }
+}
+
+/// Waiting for its verdict: not submitted, not abandoned.
+pub fn is_open(state: &crate::state::State, review: &Review) -> bool {
+    review.verdict.is_none() && !state.abandoned_reviews.contains_key(&review.id)
+}
+
+/// The review that decides an order: its newest one that was not abandoned.
+pub fn deciding<'a>(state: &'a crate::state::State, order_id: &str) -> Option<&'a Review> {
+    state
+        .reviews
+        .iter()
+        .rev()
+        .filter(|review| !state.abandoned_reviews.contains_key(&review.id))
+        .find(|review| review.order == order_id)
+}
+
+/// Ends a pending review without a verdict. Its reviewer is free again, and
+/// the gate looks past it; it stays in the reviews for the record.
+pub fn abandon(state: &mut crate::state::State, review_id: &str, reason: &str) {
+    state.reviews_nudged.remove(review_id);
+    state.abandoned_reviews.insert(
+        review_id.to_string(),
+        Abandon {
+            reason: reason.to_string(),
+            at: crate::log::now(),
+            moved_to: None,
+        },
+    );
+}
+
+/// What the dispatcher does about a pending review whose reviewer is quiet.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Quiet {
+    /// Remind its reviewer, once.
+    Nudge { review: String, reviewer: String },
+    /// Move it to another reviewer, with why.
+    Reassign { review: String, why: String },
+}
+
+/// The pending reviews whose reviewer has been quiet too long, or is gone.
+/// Quiet is counted from the request or the reviewer's last turn, whichever
+/// is later (`last_turn`, from its usage ledger), so it survives a restart
+/// of the dispatcher; a reviewer in a turn, or waiting for a merge check,
+/// is not quiet.
+pub fn quiet_reviews(
+    state: &crate::state::State,
+    settings: &Settings,
+    last_turn: impl Fn(&str) -> u64,
+    now: u64,
+) -> Vec<Quiet> {
+    let mut moves = Vec::new();
+    for review in state.reviews.iter().filter(|review| is_open(state, review)) {
+        let reviewer = &review.reviewer;
+        let gone = state
+            .agent(reviewer)
+            .is_none_or(|agent| !agent.live || agent.lost);
+        if gone {
+            moves.push(Quiet::Reassign {
+                review: review.id.clone(),
+                why: format!("its reviewer {reviewer} is gone"),
+            });
+            continue;
+        }
+        let busy = state.worker_turns.contains_key(reviewer)
+            || state
+                .background_runs
+                .values()
+                .any(|run| run.waits_for.as_deref() == Some(reviewer.as_str()));
+        // Reviews from before requests were timed have no clock.
+        if busy || review.requested_at == 0 {
+            continue;
+        }
+        let quiet = now.saturating_sub(review.requested_at.max(last_turn(reviewer)));
+        let past = |minutes: u64| minutes > 0 && quiet >= minutes * 60;
+        if past(settings.reassign_minutes) {
+            moves.push(Quiet::Reassign {
+                review: review.id.clone(),
+                why: format!(
+                    "no verdict from {reviewer} in {} minutes",
+                    settings.reassign_minutes
+                ),
+            });
+        } else if past(settings.nudge_minutes) && !state.reviews_nudged.contains(&review.id) {
+            moves.push(Quiet::Nudge {
+                review: review.id.clone(),
+                reviewer: reviewer.clone(),
+            });
+        }
+    }
+    moves
+}
+
 /// A live code-reviewer free to take the review of `order_id`: not its
 /// author, with no review pending, no turn running and no merge check
 /// waiting for it. The one that reviewed most recently comes first, as it
 /// knows the code best.
 pub fn idle_reviewer<'a>(state: &'a crate::state::State, order_id: &str) -> Option<&'a str> {
+    idle_reviewer_except(state, order_id, None)
+}
+
+/// An idle reviewer other than `except`: a review taken from a quiet
+/// reviewer goes to someone else.
+pub fn idle_reviewer_except<'a>(
+    state: &'a crate::state::State,
+    order_id: &str,
+    except: Option<&str>,
+) -> Option<&'a str> {
     let author = state
         .orders
         .iter()
@@ -107,6 +247,7 @@ pub fn idle_reviewer<'a>(state: &'a crate::state::State, order_id: &str) -> Opti
                 && !agent.writes
                 && agent.role == "code-reviewer"
                 && Some(agent.id.as_str()) != author
+                && Some(agent.id.as_str()) != except
                 && pending(state, &agent.id).is_none()
                 && !state.worker_turns.contains_key(&agent.id)
                 && !state
@@ -122,7 +263,7 @@ pub fn pending<'a>(state: &'a crate::state::State, reviewer: &str) -> Option<&'a
     state
         .reviews
         .iter()
-        .find(|review| review.reviewer == reviewer && review.verdict.is_none())
+        .find(|review| review.reviewer == reviewer && is_open(state, review))
 }
 /// What the checks found, readable by a reviewer who cannot run them: the
 /// author's checks of the order and the candidate check of the exact merge,
@@ -465,7 +606,7 @@ pub fn request(task: &Task, order_id: &str, reviewer: &str) -> Result<Review> {
             !state
                 .reviews
                 .iter()
-                .any(|review| review.reviewer == reviewer && review.verdict.is_none()),
+                .any(|review| review.reviewer == reviewer && is_open(&state, review)),
             "reviewer already has an immutable pending assignment"
         );
         ensure!(
@@ -1035,6 +1176,12 @@ pub fn submit_with_questions(
         review.verdict.is_none(),
         "review already submitted; request a fresh review for corrections"
     );
+    if let Some(abandoned) = state.abandoned_reviews.get(id) {
+        anyhow::bail!(
+            "review {id} was taken from you ({}): there is nothing to submit; wait for your next message",
+            abandoned.reason
+        );
+    }
     ensure!(!summary.trim().is_empty(), "review summary required");
     for finding in &findings {
         ensure!(
@@ -1280,12 +1427,8 @@ pub fn require_approval(task: &Task, step: &str) -> Result<()> {
     if !author.writes {
         return Ok(());
     }
-    let review = state
-        .reviews
-        .iter()
-        .rev()
-        .find(|review| review.order == order.id)
-        .context("independent code review required before merge")?;
+    let review =
+        deciding(&state, &order.id).context("independent code review required before merge")?;
     ensure!(
         review.verdict == Some(Verdict::Approved),
         "review is not approved"
@@ -1295,6 +1438,50 @@ pub fn require_approval(task: &Task, step: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn quiet_is_counted_from_the_last_turn_and_a_limit_of_zero_is_off() {
+        let mut state = crate::state::State::default();
+        state.agents.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "code-reviewer-1", "role": "code-reviewer", "agent": "claude",
+                "repo": "app", "session": "", "pane": "%1", "writes": false, "live": true,
+                "unavailable": false, "ready": true, "lost": false
+            }))
+            .unwrap(),
+        );
+        state.reviews.push(Review {
+            id: "r1".into(),
+            order: "o1".into(),
+            reviewer: "code-reviewer-1".into(),
+            requested_at: 1_000,
+            ..Review::default()
+        });
+        let settings = Settings::default();
+        let at = |minutes: u64| 1_000 + minutes * 60;
+        assert!(quiet_reviews(&state, &settings, |_| 0, at(19)).is_empty());
+        assert!(matches!(
+            quiet_reviews(&state, &settings, |_| 0, at(20))[..],
+            [Quiet::Nudge { .. }]
+        ));
+        // A turn at 30 minutes starts the clock again.
+        assert!(quiet_reviews(&state, &settings, |_| at(30), at(45)).is_empty());
+        assert!(matches!(
+            quiet_reviews(&state, &settings, |_| at(30), at(70))[..],
+            [Quiet::Reassign { .. }]
+        ));
+        let off = Settings {
+            nudge_minutes: 0,
+            reassign_minutes: 0,
+        };
+        assert!(quiet_reviews(&state, &off, |_| 0, at(600)).is_empty());
+
+        // Abandoned: no longer pending, and the gate looks past it.
+        abandon(&mut state, "r1", "its reviewer was stopped");
+        assert!(quiet_reviews(&state, &settings, |_| 0, at(600)).is_empty());
+        assert!(pending(&state, "code-reviewer-1").is_none());
+        assert!(deciding(&state, "o1").is_none());
+    }
+
     #[test]
     fn only_an_approval_with_nothing_left_to_answer_may_be_accepted_by_code() {
         use crate::state::Route;

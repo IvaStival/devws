@@ -85,6 +85,9 @@ pub struct TaskConfig {
     /// What code settles before the leader is woken (`router.rs`).
     #[serde(default, skip_serializing_if = "crate::router::Settings::is_default")]
     pub router: crate::router::Settings,
+    /// How long a reviewer may stay quiet on a pending review (`reviews.rs`).
+    #[serde(default, skip_serializing_if = "crate::reviews::Settings::is_default")]
+    pub reviews: crate::reviews::Settings,
 }
 
 /// `[budget]` in task.toml. At 80% of a limit the leader is told; at the
@@ -339,6 +342,7 @@ mod tests {
             routing: Default::default(),
             budget: Default::default(),
             router: Default::default(),
+            reviews: Default::default(),
             repos: vec![Repo {
                 name: "app".to_string(),
                 worktree: "/work/app-feat-login".into(),

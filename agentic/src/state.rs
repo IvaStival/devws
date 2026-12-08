@@ -30,6 +30,14 @@ pub struct State {
     pub candidate_evidence:
         std::collections::BTreeMap<String, crate::integration::CandidateEvidence>,
     pub reviews: Vec<crate::reviews::Review>,
+    /// Reviews that ended without a verdict (reviews.rs `abandon`), by id.
+    /// Kept beside the reviews, not in them: `Review` refuses unknown
+    /// fields, and an older build keeps this one as a newer field.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub abandoned_reviews: std::collections::BTreeMap<String, crate::reviews::Abandon>,
+    /// Pending reviews whose quiet reviewer was nudged once.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub reviews_nudged: std::collections::BTreeSet<String>,
     pub timing: crate::performance::Timing,
     pub runner: Option<crate::runner::Configuration>,
     pub runner_workspaces: std::collections::BTreeMap<String, crate::runner::Workspace>,

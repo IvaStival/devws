@@ -34,6 +34,7 @@ expect the dispatcher to read the new value on its next pass.
 | `max_seats` | `2` | Writers one lane may have at once, each in a seat of its own |
 | `idle_close_minutes` | `30` | Minutes an agent may have nothing open before the dispatcher closes it; `0` keeps every agent until the leader stops it |
 | `router` | see [router] | What code settles before the leader is woken |
+| `reviews` | see [reviews] | How long a reviewer may stay quiet on a pending review |
 | `routing` | `on` | `on` routes items by risk (light items need no reviewer); `off` gives every item the standard process. Set with `devagentics task routing` |
 | `references_port` | none | Old: read so an old file still loads, never written. The devws page has one port for the machine (`DEVAGENTICS_WEB_PORT`) |
 
@@ -121,6 +122,17 @@ it holds the defaults. See [`DISPATCHER.md`](DISPATCHER.md#the-router-which-mess
 | `settle_seconds` | `30` | How long the newest message waits for others before the leader is woken (never more than 120 seconds for the oldest) |
 | `auto_review` | `true` | A writer's report whose checks passed goes to an idle code-reviewer without the leader |
 | `auto_accept` | `false` | An approval with no blocking finding, no second opinion advised and no question from the reviewer is accepted without the leader |
+
+### [reviews]
+
+`reviews`: `Settings` in `reviews.rs`. The table is left out of the file
+while it holds the defaults. See
+[`REVIEW_AND_MERGE.md`](REVIEW_AND_MERGE.md#quiet-reviewers-and-abandoned-reviews).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `nudge_minutes` | `20` | Minutes without a turn before a reviewer is reminded of its pending review, once; `0` is off |
+| `reassign_minutes` | `40` | Minutes without a turn before the review moves to another idle reviewer; `0` is off. A lost or stopped reviewer's review moves at once whatever this says |
 
 ### [budget]
 

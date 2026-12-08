@@ -31,7 +31,7 @@ pub fn has_nothing_open(state: &State, agent: &Agent) -> bool {
         || state
             .reviews
             .iter()
-            .any(|review| review.reviewer == agent.id && review.verdict.is_none())
+            .any(|review| review.reviewer == agent.id && crate::reviews::is_open(state, review))
         || state
             .background_runs
             .values()

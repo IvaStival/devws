@@ -682,6 +682,19 @@ auto_accept = false    # true: an approval with nothing left to answer is accept
 counts the leader's wakes and the router's moves. More:
 [DISPATCHER.md](DISPATCHER.md#the-router-which-messages-wake-it-and-when).
 
+### Quiet reviewers
+
+A reviewer that takes no turn for 20 minutes on a pending review is reminded
+once. At 40 minutes, or at once when its panel is lost, the review moves to
+another idle code-reviewer, and the leader gets a notice. With none free, the
+leader is asked to start one. In `task.toml`:
+
+```toml
+[reviews]              # optional; these are the defaults, 0 turns one off
+nudge_minutes = 20
+reassign_minutes = 40
+```
+
 ## Reliable execution
 
 Orders, amendments, interrupt and resume: [WORKERS.md](WORKERS.md) and [DISPATCHER.md](DISPATCHER.md). Named checks and their evidence: [RUNNER_AND_CHECKS.md](RUNNER_AND_CHECKS.md).

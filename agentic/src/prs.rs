@@ -246,6 +246,7 @@ esac
             routing: Default::default(),
             budget: Default::default(),
             router: Default::default(),
+            reviews: Default::default(),
             repos: repos
                 .iter()
                 .map(|(name, path)| Repo {

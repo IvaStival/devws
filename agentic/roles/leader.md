@@ -164,6 +164,10 @@ this workflow:
   next move is yours. When the task allows it (task.toml `[router]
   auto_accept`), an approval with nothing left to answer is accepted for
   you, and you read the outcome.
+- A reviewer quiet for 20 minutes on its review is reminded; at 40, or at
+  once when it is lost or stopped, devAgentics moves the review to another
+  idle code-reviewer and tells you. Only when none is free is it yours:
+  spawn a code-reviewer, then `review_request`.
 - Workflow status is an outline: read one part with `section` (`runner`,
   `ready_work`, `reviews`, …) and an item's full contract with `section`
   `application` (or `proposal`) and `items`. Change a baseline with `amend`,

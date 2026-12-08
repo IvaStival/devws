@@ -91,6 +91,7 @@ after the lock, so a pass never acts on a state a tool is changing.
 | 8 | Forgets background runs whose process is gone | `background::forget_lost` | Always |
 | 9 | Gives spent steps their retry | `Dispatcher::retry_spent_steps` | Not paused |
 | 10 | Reminds the leader of steps it left waiting | `Dispatcher::remind_left_reviews` | Not paused |
+| 10b | Reminds a quiet reviewer, and moves the review of one quiet too long or gone ([REVIEW_AND_MERGE.md](REVIEW_AND_MERGE.md#quiet-reviewers-and-abandoned-reviews)) | `Dispatcher::watch_pending_reviews` | Reviewed, not paused |
 | 11 | Checks the budget, at most every 30 seconds | `Dispatcher::keep_within_budget` | Not paused |
 | 12 | Closes idle agents | `Dispatcher::close_idle_agents` | Not paused |
 | 13 | Settles routed leader messages: a passing report goes to review, a clean approval is accepted when allowed | `router::settle` | Reviewed, not paused after this pass |
@@ -425,6 +426,7 @@ paused; one the user asked for is still made.
 | `DEFAULT_SETTLE_SECONDS` | 30 seconds | `router.rs` | Default `[router] settle_seconds`: how long the newest message waits for others |
 | `MAX_WAIT_SECONDS` | 120 seconds | `router.rs` | The longest a waking message waits for the inbox to settle |
 | `STALE_REVIEW_SECS` | 600 seconds | `board.rs` | When a step left waiting is reminded |
+| `DEFAULT_NUDGE_MINUTES`, `DEFAULT_REASSIGN_MINUTES` | 20, 40 minutes | `reviews.rs` | Defaults of `[reviews]`: when a quiet reviewer is reminded, and when its review moves |
 | `HOLD_SECONDS` | 30 minutes | `accounts.rs` | How long a refusing account takes no new agents |
 | `REVIEWER_IDLE` | 15 minutes | `idle.rs` | The most a reviewer stays idle |
 | `DEFAULT_IDLE_CLOSE_MINUTES` | 30 | `task.rs` | Default `idle_close_minutes` |
