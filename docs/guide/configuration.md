@@ -12,6 +12,12 @@ the agent lines for you.
 | `DEVWS_AGENTS` | `claude codex` | The agents devws offers, in the header's order. Each name is a program in a folder ([Agents](agents.md)) |
 | `DEVWS_AGENT_<name>` | — | `"<claude, codex, opencode or antigravity> <folder>"` for an agent that is not plain `claude` or `codex`, e.g. `DEVWS_AGENT_work="claude ~/.claude-work"` |
 | `DEVWS_DEFAULT_AGENT` | the first agent | The agent when none is chosen |
+| `DEVWS_AGENT_LIMITS` | `on` | Every agent (and every program an agent team's worker panel starts) runs inside resource limits; `off` runs them as any program. `devws agent resources` shows what applies |
+| `DEVWS_AGENT_MEMORY` | a quarter of the RAM | Linux: the memory each agent is held at (`MemoryHigh` of its scope in `devws-agents.slice`): past it the kernel reclaims and slows it, never kills it. `2G`, `1500M` |
+| `DEVWS_AGENTS_MEMORY` | three quarters of the RAM | Linux: all agents together, a hard cap (`MemoryMax` of `devws-agents.slice`) |
+| `DEVWS_AGENT_CPU_WEIGHT` | `50` | Linux: each agent's CPU weight (`CPUWeight`; your own programs weigh 100), so the editor and terminal win when the machine is busy |
+| `DEVWS_AGENT_CPU` | none | Linux: a hard CPU cap per agent, `200%` for two cores (`CPUQuota`) |
+| `DEVWS_AGENT_NICE` | `10` | macOS (and Linux without a systemd user session): agents run at this lower priority; macOS adds the utility QoS clamp. macOS has no memory cap: new agents of a team wait while memory is short |
 | `DEVWS_PROBE_SECONDS` | `180` | The longest a new account's test turn may take when it is checked ([Agents](agents.md)) |
 | `DEVWS_EDITORS` | `nvim vim code zed` | The editors devws offers |
 | `DEVWS_DEFAULT_EDITOR` | the first editor | The editor when none is chosen |

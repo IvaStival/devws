@@ -20,6 +20,10 @@
 #                                         sets the agent's state as its hooks
 #                                         would: the sidebar and the
 #                                         notification react
+#   agent_cli.sh resources                the resource limits agents run in on
+#                                         this machine (agent_limits.sh): the
+#                                         systemd slice and its use on Linux,
+#                                         the priority on macOS
 #   agent_cli.sh usage <pane>...          what the agent used: "<input> <output>
 #                                         <cache> <US$> <unpriced>" (tokens, API
 #                                         prices), - when not known yet; a line
@@ -449,6 +453,11 @@ case "$command" in
   spawn) spawn "$@" ;;
   run) run "$@" ;;
   limits) limits "$@" ;;
+  resources)
+    # shellcheck source=agent_limits.sh
+    . "$script_dir/agent_limits.sh"
+    agent_limits_describe
+    ;;
   credit) credit "$@" ;;
   models) models "$@" ;;
   usage) usage "$@" ;;

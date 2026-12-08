@@ -43,6 +43,7 @@ tmux id (`%12`); a state is `working`, `waiting` (needs you), `done` or `idle`.
 | `devws agent limits <agent>` | The share of that account's plan limits used, `<5-hour> <week>` in per cent (`42 63`), a `-` for what is not known. A reading from the program's logs (Codex) is kept a minute |
 | `devws agent credit <agent>` | A prepaid (opencode Zen) account's credit in US$, `<balance> <used>`: the balance entered in the menu and what its responses cost since; nothing when no balance was entered or the account is not opencode |
 | `devws agent models <agent>` | The models an opencode account can run, one `provider/model` a line, as `opencode models` lists them with that account's logins, or an Antigravity account's model ids, as `agy models` lists them; exit 1 for any other agent |
+| `devws agent resources` | The resource limits agents run in here: on Linux the systemd slice `devws-agents.slice`, each agent's memory, CPU weight and cap, and the slice's use now; on macOS the priority. Settings: `DEVWS_AGENT_LIMITS`, `DEVWS_AGENT_MEMORY`, `DEVWS_AGENTS_MEMORY`, `DEVWS_AGENT_CPU_WEIGHT`, `DEVWS_AGENT_CPU`, `DEVWS_AGENT_NICE` ([configuration](configuration.md)) |
 | `devws agent usage <pane>` | What the pane's agent has used, `<input> <output> <cache> <US$> <unpriced>`: tokens, and the cost at API prices; `-` until the agent has said which conversation it is in. Exit 4 when the pane is gone. Several panes: a line each, `-` for one that is gone |
 
 Arguments files (`--agent-args`) hold the arguments NUL-separated, so one can
