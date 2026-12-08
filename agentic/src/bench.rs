@@ -41,6 +41,7 @@ pub struct Report {
     /// Older tasks lack most intervals: their times are lower bounds.
     pub unknown_historical_timing: bool,
     pub interventions: Interventions,
+    pub routing: Routing,
     pub milestones_ready: Vec<String>,
     /// The application has milestones and every one is ready.
     pub integrated: bool,
@@ -134,6 +135,16 @@ impl CostCoverage {
             None => "unknown".into(),
         }
     }
+}
+
+/// The leader's wakes, and the moves the router made for it (router.rs).
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Routing {
+    /// Times the dispatcher woke the leader to read its inbox: each one
+    /// rereads its whole context.
+    pub leader_wakes: u64,
+    pub reviews_sent: u64,
+    pub accepts_started: u64,
 }
 
 /// What the run needed from a person.
@@ -411,6 +422,19 @@ pub fn build(
             permission_requests: state.permissions.len() as u64,
             attempt_allowances: state.attempt_limits.len() as u64,
         },
+        routing: Routing {
+            leader_wakes: count(log, |entry| {
+                entry.kind == Kind::Delivered
+                    && entry.agent.as_deref() == Some(crate::state::LEADER)
+                    && entry.text.starts_with("nudged to read its inbox")
+            }),
+            reviews_sent: count(log, |entry| {
+                entry.kind == Kind::Route && entry.text.starts_with("devAgentics sent ")
+            }),
+            accepts_started: count(log, |entry| {
+                entry.kind == Kind::Route && entry.text.starts_with("devAgentics is accepting ")
+            }),
+        },
         integrated: !state.application.milestones.is_empty()
             && state
                 .application
@@ -686,6 +710,14 @@ fn lines(report: &Report) -> Vec<(String, String)> {
         format!(
             "{} / {}",
             people.permission_requests, people.attempt_allowances
+        ),
+    ));
+    let routing = &report.routing;
+    lines.push((
+        "leader wakes / routed reviews / accepts".into(),
+        format!(
+            "{} / {} / {}",
+            routing.leader_wakes, routing.reviews_sent, routing.accepts_started
         ),
     ));
     lines.push(("graph queries".into(), report.graph_queries.to_string()));
@@ -1026,6 +1058,20 @@ mod tests {
             entry(1_100, Kind::Check, "candidate check failed: smoke"),
             entry(1_200, Kind::Escalate, "which tenant?"),
             entry(1_300, Kind::Approve, "plan approved"),
+            Entry {
+                agent: Some("leader".into()),
+                ..entry(1_400, Kind::Delivered, "nudged to read its inbox: 1 act")
+            },
+            entry(
+                1_410,
+                Kind::Route,
+                "devAgentics sent o2 to review by code-reviewer-1: …",
+            ),
+            entry(
+                1_420,
+                Kind::Route,
+                "devAgentics did not send o3 to review: …",
+            ),
             entry(4_600, Kind::Review, "accepted"),
         ];
         let report = build("bench-1", &run(), &log, vec!["M01".into()], None);
@@ -1053,6 +1099,14 @@ mod tests {
                 escalations: 1,
                 approvals: 1,
                 ..Interventions::default()
+            }
+        );
+        assert_eq!(
+            report.routing,
+            Routing {
+                leader_wakes: 1,
+                reviews_sent: 1,
+                accepts_started: 0,
             }
         );
     }

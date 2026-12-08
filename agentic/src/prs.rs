@@ -245,6 +245,7 @@ esac
             lanes: Vec::new(),
             routing: Default::default(),
             budget: Default::default(),
+            router: Default::default(),
             repos: repos
                 .iter()
                 .map(|(name, path)| Repo {

@@ -371,6 +371,39 @@ pub struct Message {
     pub order: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub response_probe: bool,
+    /// What a leader message needs (router.rs). Written only when it is not
+    /// `act`: an older build reads the message without it.
+    #[serde(default, skip_serializing_if = "Route::is_act")]
+    pub route: Route,
+}
+
+/// What a message to the leader needs, which decides whether it wakes the
+/// leader (watch.rs) and whether code settles it first (router.rs).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Route {
+    /// The leader acts on it: it wakes the leader once the inbox settles.
+    #[default]
+    Act,
+    /// The user, the budget or a lost panel: it wakes the leader at once.
+    Urgent,
+    /// Nothing to do: read with the next wake, it never wakes the leader.
+    Notice,
+    /// A report whose checks passed: code sends it to review.
+    Review { order: String },
+    /// An approval with nothing else to answer: code may accept it.
+    Accept { step: String },
+}
+
+impl Route {
+    pub fn is_act(&self) -> bool {
+        *self == Route::Act
+    }
+
+    /// The router settles it before the leader sees it.
+    pub fn is_routed(&self) -> bool {
+        matches!(self, Route::Review { .. } | Route::Accept { .. })
+    }
 }
 
 impl Agent {
@@ -453,11 +486,21 @@ impl State {
 
     /// The message that gives an order.
     pub fn say_about(&mut self, to: &str, text: String, order: Option<String>) {
-        self.enqueue(to, text, order, false);
+        self.enqueue(to, text, order, false, Route::Act);
+    }
+
+    /// A leader message with what it needs (`Route`).
+    pub fn say_routed(&mut self, text: String, route: Route) -> u64 {
+        self.enqueue(LEADER, text, None, false, route)
+    }
+
+    /// Something the leader reads with its next wake, which it needs not act on.
+    pub fn notify(&mut self, text: String) {
+        self.say_routed(text, Route::Notice);
     }
 
     pub fn probe(&mut self, to: &str) -> u64 {
-        self.enqueue(to, String::new(), None, true)
+        self.enqueue(to, String::new(), None, true, Route::Act)
     }
 
     /// A replaced or stopped panel cannot finish its diagnostic turn.
@@ -476,10 +519,9 @@ impl State {
             }
             self.queue.retain(|message| message.id != id);
             self.message_created.remove(&id);
-            self.say(
-                LEADER,
-                format!("OpenCode response probe {id} for {agent} was interrupted."),
-            );
+            self.notify(format!(
+                "OpenCode response probe {id} for {agent} was interrupted."
+            ));
         }
     }
 
@@ -489,6 +531,7 @@ impl State {
         text: String,
         order: Option<String>,
         response_probe: bool,
+        route: Route,
     ) -> u64 {
         let id = self.next_number();
         self.message_created.insert(id, crate::log::now());
@@ -498,6 +541,7 @@ impl State {
             text,
             order,
             response_probe,
+            route,
         });
         id
     }
@@ -617,6 +661,20 @@ mod tests {
             review_since: None,
             spec: None,
         }
+    }
+
+    #[test]
+    fn a_message_from_an_older_build_needs_the_leader_and_a_route_survives_a_save() {
+        let old: Message = serde_json::from_str(r#"{"id":1,"to":"leader","text":"done"}"#).unwrap();
+        assert_eq!(old.route, Route::Act);
+        assert!(!serde_json::to_string(&old).unwrap().contains("route"));
+
+        let mut state = State::default();
+        state.say_routed("o3 reported".into(), Route::Review { order: "o3".into() });
+        state.notify("merge check passed".into());
+        let saved: State = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        assert_eq!(saved.queue[0].route, Route::Review { order: "o3".into() });
+        assert_eq!(saved.queue[1].route, Route::Notice);
     }
 
     #[test]

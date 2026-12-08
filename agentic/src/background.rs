@@ -86,9 +86,19 @@ pub fn start(
 
 /// The end of a run: its record goes, and the leader hears `message`.
 pub fn finish(task: &Task, key: &str, message: String) -> Result<()> {
+    finish_routed(task, key, message, crate::state::Route::Act)
+}
+
+/// The end of a run whose message needs what `route` says (router.rs).
+pub fn finish_routed(
+    task: &Task,
+    key: &str,
+    message: String,
+    route: crate::state::Route,
+) -> Result<()> {
     task.transaction(|tx| {
         tx.state.background_runs.remove(key);
-        tx.state.say(crate::state::LEADER, message);
+        tx.state.say_routed(message, route);
         Ok(())
     })
 }

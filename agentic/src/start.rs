@@ -432,6 +432,7 @@ pub fn start_task_with_workflow(
                     lanes: Vec::new(),
                     routing: Default::default(),
                     budget: Default::default(),
+                    router: Default::default(),
                 };
                 let task = Task::create(home, &config)?;
                 task.transaction(|tx| {

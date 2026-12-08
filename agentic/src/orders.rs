@@ -953,7 +953,8 @@ pub fn report_as(
             );
             told.push_str(&crate::failures::guidance(&order.step, Some(&order.id)));
         }
-        tx.state.say(LEADER, told);
+        let route = report_route(passed, agent.writes, tx.state.workflow, &order.id);
+        tx.state.say_routed(told, route);
         Ok(if passed {
             "Reported to the leader, who will review it. Wait for the next order.".to_string()
         } else {
@@ -961,6 +962,23 @@ pub fn report_as(
                 .to_string()
         })
     })
+}
+
+/// Written work whose checks passed goes to review: in a reviewed task the
+/// router sends it there itself (router.rs).
+fn report_route(
+    passed: bool,
+    writes: bool,
+    workflow: crate::execution::Workflow,
+    order: &str,
+) -> crate::state::Route {
+    if passed && writes && workflow == crate::execution::Workflow::Reviewed {
+        crate::state::Route::Review {
+            order: order.into(),
+        }
+    } else {
+        crate::state::Route::Act
+    }
 }
 
 /// What kind of failure a report's checks found: the work's (tests, file
@@ -1178,6 +1196,29 @@ fn result_message(
 /// The leader accepts a reported step.
 /// A step done in a lane merges into the task's branch first; a clash leaves
 /// it waiting for a review, with the files named.
+/// Everything accepting a step does for the leader: the merge, the decision
+/// and the lessons in the team's memory. Shared by the leader's `accept_step`
+/// and the router's (router.rs), so code accepts exactly as the leader does.
+pub fn accept_and_record(
+    task: &Task,
+    devws: &dyn crate::devws::Devws,
+    step: &str,
+    why: &str,
+) -> Result<String> {
+    accept_step(task, step)
+        .map_err(|error| crate::failures::note_stale(task, Some(step), None, error))?;
+    crate::notes::record_decision(task, devws, step, "accepted", why);
+    let state = task.state()?;
+    for lesson in crate::failures::lessons(&state, step) {
+        crate::notes::record(task, devws, &lesson);
+    }
+    let mut answer = "Accepted.".to_string();
+    for line in crate::failures::repeated(&state, step) {
+        answer.push_str(&format!("\n{line}"));
+    }
+    Ok(answer)
+}
+
 pub fn accept_step(task: &Task, step: &str) -> Result<()> {
     let _control = task.control_lock()?;
     if crate::integration::recover(task, step)? {
@@ -1411,6 +1452,25 @@ pub(crate) fn ensure_contract(
 pub(crate) mod tests {
     use super::*;
 
+    #[test]
+    fn only_written_work_whose_checks_passed_in_a_reviewed_task_goes_to_review_by_itself() {
+        use crate::execution::Workflow;
+        use crate::state::Route;
+        assert_eq!(
+            report_route(true, true, Workflow::Reviewed, "o5"),
+            Route::Review { order: "o5".into() }
+        );
+        assert_eq!(
+            report_route(false, true, Workflow::Reviewed, "o5"),
+            Route::Act
+        );
+        assert_eq!(
+            report_route(true, false, Workflow::Reviewed, "o5"),
+            Route::Act
+        );
+        assert_eq!(report_route(true, true, Workflow::Legacy, "o5"), Route::Act);
+    }
+
     pub(crate) fn work_in_another_seat_of(
         state: &crate::state::State,
         writer: &str,
@@ -1451,6 +1511,7 @@ pub(crate) mod tests {
             lanes: Vec::new(),
             routing: Default::default(),
             budget: Default::default(),
+            router: Default::default(),
             repos: vec![Repo {
                 name: "app".to_string(),
                 worktree: repo.path().to_path_buf(),

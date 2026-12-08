@@ -82,6 +82,9 @@ pub struct TaskConfig {
     /// What the team may spend; nothing is limited by default.
     #[serde(default, skip_serializing_if = "Budget::is_unlimited")]
     pub budget: Budget,
+    /// What code settles before the leader is woken (`router.rs`).
+    #[serde(default, skip_serializing_if = "crate::router::Settings::is_default")]
+    pub router: crate::router::Settings,
 }
 
 /// `[budget]` in task.toml. At 80% of a limit the leader is told; at the
@@ -336,6 +339,7 @@ mod tests {
             lanes: Vec::new(),
             routing: Default::default(),
             budget: Default::default(),
+            router: Default::default(),
             repos: vec![Repo {
                 name: "app".to_string(),
                 worktree: "/work/app-feat-login".into(),

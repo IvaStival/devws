@@ -43,6 +43,7 @@ Newest first. **Source** is the commit or pull request that holds the fix.
 | 2026-12-01 | A plain line read is not a key read | The image dialog read a line, so mouse-wheel events arrived as typed text | The dialog reads raw keys with mouse capture and closes only on Enter, Esc or q | `7606e10` |
 | 2026-11-30 | The user's attention is the scarcest resource | A worker's question to the leader showed under NEEDS YOU as internal shorthand, though only the leader answers it | NEEDS YOU holds only what is the user's. The leader's escalation states the decision, the options and its recommendation in plain words | `5dd43b5` |
 | 2026-11-30 | A long-lived server must follow reinstalls | The page server outlived a reinstall, could not read a newer state, and left the user's team out without a word | The page restarts as the new build after a reinstall, and a team whose state cannot be read is shown with why | `c82b650` |
+| 2026-12-08 | The most expensive agent should be woken only for judgment | The leader used about half a run's tokens, and every queued message woke it, though many needed nothing and two had a fixed answer in its own rules | Messages carry a route. Notices never wake the leader, the rest settle for 30 s, and code sends passing reports to review (and accepts clean approvals when the task allows) through the leader's own functions. `bench` counts the wakes | phase 6a |
 
 ---
 

@@ -97,6 +97,33 @@ pub fn record(task: &Task, devws: &dyn Devws, note: &Note) {
     }
 }
 
+/// Keeps why a step was accepted, rejected or closed in the team's memory.
+pub fn record_decision(task: &Task, devws: &dyn Devws, step: &str, what: &str, why: &str) {
+    let title = task
+        .state()
+        .ok()
+        .and_then(|state| {
+            state
+                .steps
+                .iter()
+                .find(|each| each.id == step)
+                .map(|each| each.title.clone())
+        })
+        .unwrap_or_default();
+    record(
+        task,
+        devws,
+        &crate::memory::Note {
+            area: None,
+            kind: crate::memory::NoteKind::Decision,
+            title: format!("{step} {what}: {title}"),
+            body: why.to_string(),
+            author: crate::state::LEADER.to_string(),
+            step: Some(step.to_string()),
+        },
+    );
+}
+
 /// Keeps a worker's report on an order (or a reviewer's verdict) for the
 /// agents after it: devAgentics saves every one.
 pub fn record_report(

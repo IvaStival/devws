@@ -1731,6 +1731,7 @@ pub(crate) mod tests {
                 to: planner.id.clone(),
                 text: "ORDER o1".into(),
                 order: Some("o1".into()),
+                route: Default::default(),
             });
             Ok(())
         })

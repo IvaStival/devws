@@ -27,6 +27,8 @@ pub enum Kind {
     Memory,
     /// The team neared or reached the task's budget.
     Budget,
+    /// A move the leader router made for the leader (router.rs).
+    Route,
     /// Skills offered to an order, or a skill an agent read (skills.rs).
     Skill,
 }

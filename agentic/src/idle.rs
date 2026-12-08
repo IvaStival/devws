@@ -191,6 +191,7 @@ mod tests {
             text: "next".into(),
             order: None,
             response_probe: false,
+            route: Default::default(),
         });
         assert!(
             !has_nothing_open(&state, &designer),

@@ -154,6 +154,16 @@ this workflow:
   the inbox does not say. Native worker turns consume their own
   queued messages. Readiness,
   capacity, environmental failures and pending reviews are in workflow status.
+- devAgentics settles some messages before it wakes you, and batches the
+  rest for about 30 seconds (the user's messages wake you at once). A notice
+  (a review handed over, an account change) comes with your next wake and
+  needs no reply: just ack it. A writer's report whose checks passed is sent
+  to an idle code-reviewer for you, and the report you read says so
+  ("devAgentics sent oN to review"): never `review_request` it again. When it
+  could not (a light item, no reviewer free), the report says why, and the
+  next move is yours. When the task allows it (task.toml `[router]
+  auto_accept`), an approval with nothing left to answer is accepted for
+  you, and you read the outcome.
 - Workflow status is an outline: read one part with `section` (`runner`,
   `ready_work`, `reviews`, …) and an item's full contract with `section`
   `application` (or `proposal`) and `items`. Change a baseline with `amend`,
@@ -186,9 +196,10 @@ this workflow:
   it): the two merge together. Accept the implementation first, then the
   test-first item, whose candidate is then empty.
 - Implementation specialists checkpoint scoped source changes, run authoritative
-  checks and report. Request a separate code-reviewer for the exact integration
-  candidate: `review_request` without a reviewer hands it to an idle one; spawn
-  a code-reviewer only when it says none is free. `review_request` first runs the repo's candidate checks on that
+  checks and report. A separate code-reviewer reviews the exact integration
+  candidate: devAgentics sends a passing report to an idle one for you; when
+  it says none is free, spawn a code-reviewer and `review_request` (without a
+  reviewer, an idle one takes it). `review_request` first runs the repo's candidate checks on that
   candidate: INTEGRATION FAILED means the lanes break each other there; order a
   correction (an integration defect) instead of a review. It answers at once and
   runs the check in the background (so does `run_check`): go on with other

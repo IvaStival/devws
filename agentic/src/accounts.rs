@@ -5,7 +5,7 @@
 use crate::devws::Devws;
 use crate::log::Kind;
 use crate::roles::Group;
-use crate::state::{LEADER, State};
+use crate::state::State;
 use crate::task::Task;
 use anyhow::{Result, bail, ensure};
 use std::collections::BTreeSet;
@@ -128,12 +128,9 @@ pub fn set_enabled_among(
             tx.state.disabled_accounts.insert(account.to_string());
         }
         let word = if on { "on" } else { "off" };
-        tx.state.say(
-            LEADER,
-            format!(
+        tx.state.notify(format!(
                 "The user turned {account} {word} for this task. Start new agents only on accounts that are on (task_status accounts)."
-            ),
-        );
+            ));
         tx.log(Kind::Review, None, None, &format!("the user turned {account} {word}"));
         Ok(())
     })
@@ -151,12 +148,9 @@ pub fn set_codex_team(task: &Task, on: bool) -> Result<()> {
         } else {
             "the team's writers and leader run on Claude again"
         };
-        tx.state.say(
-            LEADER,
-            format!(
+        tx.state.notify(format!(
                 "Codex team: {what}. Codex accounts may lead and run writers only while it is on (task_status runner)."
-            ),
-        );
+            ));
         tx.log(Kind::Review, None, None, what);
         Ok(())
     })
@@ -217,10 +211,9 @@ pub fn set_group_enabled_among(
                 group.name()
             ),
         };
-        tx.state.say(
-            LEADER,
-            format!("The user turned {account} {word} for {words} of this task. {meaning}"),
-        );
+        tx.state.notify(format!(
+            "The user turned {account} {word} for {words} of this task. {meaning}"
+        ));
         tx.log(
             Kind::Review,
             None,
@@ -305,12 +298,9 @@ pub fn set_group_model(
                 group.name()
             ),
         };
-        tx.state.say(
-            LEADER,
-            format!(
-                "The user set the model of {words} on {account} to {what} for this task. {when}"
-            ),
-        );
+        tx.state.notify(format!(
+            "The user set the model of {words} on {account} to {what} for this task. {when}"
+        ));
         tx.log(
             Kind::Review,
             None,
@@ -327,6 +317,7 @@ mod tests {
     use crate::devws::fake::FakeDevws;
     use crate::home::Home;
     use crate::providers::Kind as Program;
+    use crate::state::LEADER;
     use tempfile::TempDir;
 
     fn task() -> (TempDir, TempDir, Task, FakeDevws) {

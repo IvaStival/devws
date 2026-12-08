@@ -2425,6 +2425,7 @@ mod tests {
                     to: "executor-1".into(),
                     text: "queued".into(),
                     order: None,
+                    route: Default::default(),
                 });
                 Ok(())
             })
