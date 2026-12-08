@@ -14,7 +14,11 @@ pub struct State {
     pub workflow: crate::execution::Workflow,
     pub application: crate::execution::Application,
     pub application_proposal: Option<crate::execution::Application>,
+    /// Revisions an older build wrote with their plan inline; emptied by the
+    /// next transaction, and left out of the file when empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub application_revisions: Vec<crate::execution::Revision>,
+    pub application_revision_files: Vec<crate::execution::RevisionFile>,
     pub milestone_evidence: std::collections::BTreeMap<String, crate::milestones::Evidence>,
     /// What each milestone did not verify, by milestone (`milestones::set_unverified`).
     pub milestone_unverified: std::collections::BTreeMap<String, Vec<String>>,

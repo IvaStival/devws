@@ -1,3 +1,7 @@
++++
+description = "Frontend conventions: components, hooks and services, schema-validated payloads, explicit UI states"
+roles = ["frontend-ui", "code-reviewer", "expert"]
++++
 # Frontend conventions
 
 Adapted from orbit-front; verify the target repository's installed stack.
