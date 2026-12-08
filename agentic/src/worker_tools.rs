@@ -1561,6 +1561,47 @@ fn wait_on(
     std::thread::sleep(Duration::from_millis(250));
 }
 
+/// A managed worker's turn takes its next queued message: the message leaves
+/// the queue for `worker_turns`, its order counts as delivered, and the
+/// worker's recovery after a resume ends.
+fn claim_message(task: &Task, agent: &str, message: &crate::state::Message) -> Result<()> {
+    task.transaction(|tx| {
+        ensure!(
+            !tx.state.worker_turns.contains_key(agent),
+            "an uncertain previous turn requires explicit recovery"
+        );
+        let now = crate::log::now();
+        if let Some(created) = tx.state.message_created.remove(&message.id) {
+            tx.state
+                .timing
+                .record("queue_wait", created, now.max(created))?;
+        }
+        tx.state.worker_turns.insert(agent.into(), message.clone());
+        tx.state.queue.retain(|current| current.id != message.id);
+        if let Some(order) = &message.order {
+            if let Some(order) = tx
+                .state
+                .orders
+                .iter_mut()
+                .find(|current| current.id == *order)
+            {
+                order.delivered = true;
+            }
+        }
+        // Its turn now has the message it was resumed with: it is no longer
+        // recovering, so the dispatcher watches it for a stall again (legacy
+        // panes end it on delivery, Dispatcher::delivered).
+        tx.state.recovery.remove(agent);
+        tx.log(
+            Kind::Delivered,
+            Some(agent),
+            None,
+            "queued message claimed by managed worker turn",
+        );
+        Ok(())
+    })
+}
+
 pub fn panel(task: &Task, agent: &str, identity: &Path, model: Option<&str>) -> Result<()> {
     let devws = CommandDevws::from_env();
     let pane = std::env::var("TMUX_PANE").context("managed worker requires a pane")?;
@@ -1689,37 +1730,7 @@ pub fn panel(task: &Task, agent: &str, identity: &Path, model: Option<&str>) -> 
         if let Some(order) = &message.order {
             runner::bind_order(task, agent, order)?;
         }
-        task.transaction(|tx| {
-            ensure!(
-                !tx.state.worker_turns.contains_key(agent),
-                "an uncertain previous turn requires explicit recovery"
-            );
-            let now = crate::log::now();
-            if let Some(created) = tx.state.message_created.remove(&message.id) {
-                tx.state
-                    .timing
-                    .record("queue_wait", created, now.max(created))?;
-            }
-            tx.state.worker_turns.insert(agent.into(), message.clone());
-            tx.state.queue.retain(|current| current.id != message.id);
-            if let Some(order) = &message.order {
-                if let Some(order) = tx
-                    .state
-                    .orders
-                    .iter_mut()
-                    .find(|current| current.id == *order)
-                {
-                    order.delivered = true;
-                }
-            }
-            tx.log(
-                Kind::Delivered,
-                Some(agent),
-                None,
-                "queued message claimed by managed worker turn",
-            );
-            Ok(())
-        })?;
+        claim_message(task, agent, &message)?;
         drop(_control);
         devws.mark(&pane, "working")?;
         let role = task
@@ -2086,6 +2097,41 @@ mod tests {
             graph: "",
             message: "fix the slug bug",
         }
+    }
+
+    #[test]
+    fn claiming_a_resumed_message_ends_the_workers_recovery() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let config: crate::task::TaskConfig =
+            toml::from_str("id = \"t\"\nbranch = \"feat/x\"\nworkspace = \"dev-a\"\n").unwrap();
+        let task = Task::create(&crate::home::Home::at(dir.path().to_path_buf()), &config).unwrap();
+        task.transaction(|tx| {
+            tx.state.say("hammer-1", "your order again".into());
+            tx.state.recovery.insert(
+                "hammer-1".into(),
+                crate::state::Recovery {
+                    pane: "%7".into(),
+                    interrupted: true,
+                    error: None,
+                },
+            );
+            Ok(())
+        })
+        .unwrap();
+        let message = task.state().unwrap().queue[0].clone();
+
+        claim_message(&task, "hammer-1", &message).unwrap();
+
+        let state = task.state().unwrap();
+        assert!(state.queue.is_empty());
+        assert!(state.worker_turns.contains_key("hammer-1"));
+        // Still marked recovering, the dispatcher would never watch it for a
+        // stall again.
+        assert!(
+            !state.recovery.contains_key("hammer-1"),
+            "{:?}",
+            state.recovery
+        );
     }
 
     #[test]
