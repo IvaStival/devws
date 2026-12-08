@@ -93,7 +93,10 @@ state and the log; `bench::render` prints them; `--json` prints the
 | review rounds per reviewed step | Submitted reviews per step that had one |
 | escaped defects | Work failures recorded on a step after it was first accepted: a lower bound, as a defect found in another step's check is not traced back |
 | leader calls per accepted step | Leader tool calls and `leader-read` reads, from the ledger; each call rereads the leader's context, so this drives its cost. Unknown when telemetry is off |
-| tokens, cost at API prices | The team's usage, as devws reads it from every agent's logs |
+| failures by cause | Every step failure by the cause the leader diagnosed (`undiagnosed` without one), how many diagnosed ones were not the work's fault (no attempt charged), and each one caused by devAgentics, with its step, order and summary: a queue of tool bugs |
+| tokens in / out / cache (live panes) | What the live panes' current conversations used |
+| tokens and cost, every log | The team's whole use, all time, from every log of the leader and the workers (`devws usage team`) |
+| cost at API prices | Each agent's all-time reading from that history (the leader's under `leader`); without a history, the live panes and the usage recorded when agents stopped |
 | cost per integrated success | The run's cost, only when it integrated and every agent was priced; otherwise unknown or none |
 | cost by role | Each role's cost and share: leader, planner, reviewer, writers |
 | agent price coverage | Agents observed, agents with unpriced usage, agents missing |

@@ -902,6 +902,7 @@ This folder holds one worker's files.
 | `source-<nonce>/` | The worker's snapshot: a copy of the project without secrets, data and protected files | `runner.rs` |
 | `scratch/` | Drafts, such as a designer's images | `references.rs` |
 | `results/<identity>/` | Saved command output, within a size budget, guarded by `capture.lock` | `runner.rs` |
+| `usage.jsonl` | One line per managed turn: `at`, the `order` or `review` it served, `program`, `model`, `input`, `cache`, `output` tokens. Read by `task report` | `usage_ledger.rs` |
 
 Snapshots and scratch folders are removed when a worker stops, and when a
 dispatcher starts (`runner::prune_at_start`).

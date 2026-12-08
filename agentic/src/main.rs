@@ -63,6 +63,7 @@ mod task;
 mod team;
 mod telemetry;
 mod terminal_image;
+mod usage_ledger;
 mod watch;
 mod web;
 mod web_design;

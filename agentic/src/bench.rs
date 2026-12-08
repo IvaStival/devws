@@ -50,10 +50,23 @@ pub struct Report {
     /// defects acceptance let through. A lower bound: a defect found in
     /// another step's check is not traced back to the step that caused it.
     pub escaped_defects: BTreeMap<String, u64>,
+    /// Failures by the cause the leader diagnosed (`undiagnosed` without one).
+    pub failures_by_cause: BTreeMap<String, u64>,
+    /// Diagnosed failures whose cause is not the step's work (other work,
+    /// the environment, devAgentics): no attempt is charged for them.
+    pub failures_not_the_work: u64,
+    pub failures_diagnosed: u64,
+    /// Failures the leader traced to devAgentics itself: bugs in the tool.
+    pub devagentics_failures: Vec<ToolFailure>,
     /// Questions agents asked the code graph.
     pub graph_queries: u64,
-    /// None when the team's usage could not be read.
+    /// The live panes' usage: what their current conversations used. None
+    /// when the team's usage could not be read.
     pub usage: Option<Usage>,
+    /// The team's whole use from every log of the leader and the workers
+    /// (`devws usage team`, all time). None when devws gave no history.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logged_usage: Option<LoggedUsage>,
     pub estimated_api_cost: CostCoverage,
     /// The run's cost when it integrated and every agent was priced: one
     /// success, so this is its cost per integrated success. A run that did
@@ -70,6 +83,22 @@ pub struct Report {
     pub cli_reads_in_transcripts: Option<BTreeMap<String, u64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payload_telemetry: Option<crate::telemetry::Summary>,
+}
+
+/// A failure the leader diagnosed as caused by devAgentics.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ToolFailure {
+    pub step: String,
+    pub order: Option<String>,
+    pub summary: String,
+}
+
+/// What every log of the team used, as devws prices it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct LoggedUsage {
+    pub tokens: u64,
+    pub cost: f64,
+    pub unpriced: bool,
 }
 
 /// Coverage of the available pane and archived readings. An agent may have
@@ -391,6 +420,10 @@ pub fn build(
         milestones_ready,
         review_rounds_per_reviewed_step: review_rounds_per_reviewed_step(state),
         escaped_defects: escaped_defects(state, log),
+        failures_by_cause: failures_by_cause(state),
+        failures_not_the_work: diagnosed(state).filter(|cause| !cause.is_work()).count() as u64,
+        failures_diagnosed: diagnosed(state).count() as u64,
+        devagentics_failures: devagentics_failures(state),
         graph_queries: state
             .timing
             .intervals
@@ -398,6 +431,7 @@ pub fn build(
             .filter(|interval| interval.category == "graph_queries")
             .count() as u64,
         usage,
+        logged_usage: None,
         estimated_api_cost: CostCoverage::default(),
         cost_per_integrated_success: None,
         usage_by_role: BTreeMap::new(),
@@ -405,6 +439,94 @@ pub fn build(
         cli_reads_in_transcripts: None,
         payload_telemetry: None,
     }
+}
+
+fn diagnosed(state: &State) -> impl Iterator<Item = crate::failures::Cause> + '_ {
+    state
+        .step_failures
+        .values()
+        .flatten()
+        .filter_map(|failure| failure.diagnosis.as_ref().map(|diagnosis| diagnosis.cause))
+}
+
+fn cause_name(cause: crate::failures::Cause) -> String {
+    serde_json::to_value(cause)
+        .ok()
+        .and_then(|value| value.as_str().map(str::to_string))
+        .unwrap_or_else(|| format!("{cause:?}"))
+}
+
+fn failures_by_cause(state: &State) -> BTreeMap<String, u64> {
+    let mut causes = BTreeMap::new();
+    for failure in state.step_failures.values().flatten() {
+        let name = failure.diagnosis.as_ref().map_or_else(
+            || "undiagnosed".to_string(),
+            |diagnosis| cause_name(diagnosis.cause),
+        );
+        *causes.entry(name).or_default() += 1;
+    }
+    causes
+}
+
+fn devagentics_failures(state: &State) -> Vec<ToolFailure> {
+    state
+        .step_failures
+        .iter()
+        .flat_map(|(step, failures)| failures.iter().map(move |failure| (step, failure)))
+        .filter(|(_, failure)| {
+            failure
+                .diagnosis
+                .as_ref()
+                .is_some_and(|diagnosis| diagnosis.cause == crate::failures::Cause::Devagentics)
+        })
+        .map(|(step, failure)| ToolFailure {
+            step: step.clone(),
+            order: failure.order.clone(),
+            summary: failure.summary.clone(),
+        })
+        .collect()
+}
+
+/// Every agent's reading from the team's history, all time, the leader's
+/// under `leader`: a stopped or lost worker has no live pane to read, but
+/// devws still has its logs. False when the history names no agent.
+fn apply_history(
+    report: &mut Report,
+    history: &crate::board_usage::TeamHistory,
+    state: &State,
+) -> bool {
+    if history.names("agent").is_empty() {
+        return false;
+    }
+    let reading = |name: &str| {
+        history.get("agent", name, "all").map(|row| Usage {
+            cost: row.cost,
+            unpriced: row.unpriced,
+            ..Usage::default()
+        })
+    };
+    let mut readings = Vec::new();
+    let mut by_role: BTreeMap<String, Usage> = BTreeMap::new();
+    let leader = std::iter::once((crate::state::LEADER, crate::state::LEADER));
+    let workers = state
+        .agents
+        .iter()
+        .map(|agent| (agent.id.as_str(), agent.role.as_str()));
+    for (name, role) in leader.chain(workers) {
+        if let Some(usage) = reading(name) {
+            readings.push(usage);
+            let sum = by_role.entry(role.to_string()).or_default();
+            *sum = sum.plus(usage);
+        }
+    }
+    report.estimated_api_cost = CostCoverage::from_readings(state.agents.len() + 1, readings);
+    report.usage_by_role = by_role;
+    report.logged_usage = history.get("total", "team", "all").map(|row| LoggedUsage {
+        tokens: row.tokens,
+        cost: row.cost,
+        unpriced: row.unpriced,
+    });
+    true
 }
 
 fn count(log: &[Entry], matches: impl Fn(&Entry) -> bool) -> u64 {
@@ -446,18 +568,24 @@ pub fn report(
             .under(config.routing);
         *report.items_by_rigor.entry(routing.rigor).or_default() += 1;
     }
-    report.estimated_api_cost = CostCoverage::from_readings(
-        state.agents.len() + 1,
-        team_usage
-            .iter()
-            .flat_map(|team| team.by_agent.values().copied()),
-    );
+    let from_history = team_usage
+        .as_ref()
+        .and_then(|team| team.history.as_ref())
+        .is_some_and(|history| apply_history(&mut report, history, &state));
+    if !from_history {
+        report.estimated_api_cost = CostCoverage::from_readings(
+            state.agents.len() + 1,
+            team_usage
+                .iter()
+                .flat_map(|team| team.by_agent.values().copied()),
+        );
+        for (role, usage) in team_usage.iter().flat_map(|team| &team.by_role) {
+            let sum = report.usage_by_role.entry(role.clone()).or_default();
+            *sum = sum.plus(*usage);
+        }
+    }
     report.cost_per_integrated_success =
         cost_per_integrated_success(report.integrated, &report.estimated_api_cost);
-    for (role, usage) in team_usage.iter().flat_map(|team| &team.by_role) {
-        let sum = report.usage_by_role.entry(role.clone()).or_default();
-        *sum = sum.plus(*usage);
-    }
     report.payload_telemetry = crate::telemetry::summary(task)?;
     if !transcripts.is_empty() {
         let mut seen = std::collections::BTreeSet::new();
@@ -596,6 +724,36 @@ fn lines(report: &Report) -> Vec<(String, String)> {
             )
         },
     ));
+    if !report.failures_by_cause.is_empty() {
+        let mut causes: Vec<(&String, &u64)> = report.failures_by_cause.iter().collect();
+        causes.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        lines.push((
+            "failures by cause".into(),
+            causes
+                .iter()
+                .map(|(cause, number)| format!("{cause} {number}"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        ));
+        lines.push((
+            "  not the work's fault".into(),
+            format!(
+                "{} of {} diagnosed (no attempt charged)",
+                report.failures_not_the_work, report.failures_diagnosed
+            ),
+        ));
+    }
+    for failure in &report.devagentics_failures {
+        let summary: String = failure.summary.chars().take(90).collect();
+        lines.push((
+            "  caused by devagentics".into(),
+            format!(
+                "{} {}: {summary}",
+                failure.step,
+                failure.order.as_deref().unwrap_or("-")
+            ),
+        ));
+    }
     if let Some(reads) = &report.cli_reads_in_transcripts {
         let ledger: u64 = report
             .payload_telemetry
@@ -619,11 +777,26 @@ fn lines(report: &Report) -> Vec<(String, String)> {
             }),
     ));
     lines.push((
-        "tokens in / out / cache".into(),
+        "tokens in / out / cache (live panes)".into(),
         report.usage.map_or("unknown".into(), |usage| {
             format!("{} / {} / {}", usage.input, usage.output, usage.cache)
         }),
     ));
+    if let Some(logged) = report.logged_usage {
+        lines.push((
+            "tokens and cost, every log".into(),
+            format!(
+                "{} tokens, ${:.2}{}",
+                logged.tokens,
+                logged.cost,
+                if logged.unpriced {
+                    " (some unpriced)"
+                } else {
+                    ""
+                }
+            ),
+        ));
+    }
     lines.push((
         "cost at API prices".into(),
         report.estimated_api_cost.display(),
@@ -1047,6 +1220,103 @@ mod tests {
             "the failure before acceptance was caught; a revision reset and the new work after it are no defect"
         );
         assert!(render(&report).contains("1 (S01-B01 1)"));
+    }
+
+    #[test]
+    fn bench_shows_failures_caused_by_devagentics() {
+        use crate::failures::{Cause, Diagnosis, FailureKind};
+        let diagnosed = |at, cause| {
+            let mut found = failure(at, FailureKind::LeaderRejected);
+            found.order = Some(format!("o{at}"));
+            found.summary = "evidence went stale".into();
+            found.diagnosis = Some(Diagnosis {
+                cause,
+                evidence: "e".repeat(20),
+                change: "c".repeat(10),
+                premise: None,
+            });
+            found
+        };
+        let mut state = run();
+        state.step_failures = BTreeMap::from([(
+            "S01-B01".into(),
+            vec![
+                diagnosed(1, Cause::Devagentics),
+                diagnosed(2, Cause::ImplementationDefect),
+                failure(3, FailureKind::CheckFailed),
+            ],
+        )]);
+
+        let report = build("bench-1", &state, &[], vec![], None);
+
+        assert_eq!(
+            report.failures_by_cause,
+            BTreeMap::from([
+                ("devagentics".into(), 1),
+                ("implementation_defect".into(), 1),
+                ("undiagnosed".into(), 1),
+            ])
+        );
+        assert_eq!(
+            (report.failures_not_the_work, report.failures_diagnosed),
+            (1, 2)
+        );
+        assert_eq!(report.devagentics_failures[0].order.as_deref(), Some("o1"));
+        let text = render(&report);
+        assert!(text.contains("1 of 2 diagnosed"), "{text}");
+        assert!(text.contains("S01-B01 o1: evidence went stale"), "{text}");
+    }
+
+    #[test]
+    fn bench_reads_every_agent_from_the_team_history() {
+        let mut state = run();
+        state.agents = ["executor-1", "code-reviewer-1", "executor-2"]
+            .iter()
+            .map(|id| {
+                serde_json::from_value(serde_json::json!({
+                    "id": id, "role": id.rsplit_once('-').unwrap().0, "agent": "claude",
+                    "repo": "app", "session": "s", "pane": "%1", "writes": true,
+                    "live": false, "unavailable": false, "ready": true, "lost": true
+                }))
+                .unwrap()
+            })
+            .collect();
+        let history = crate::board_usage::TeamHistory::parse(
+            "agent\tleader\tall\t900\t9.00\t0\n\
+             agent\texecutor-1\tall\t300\t2.50\t0\n\
+             agent\tcode-reviewer-1\tall\t100\t1.00\t1\n\
+             total\tteam\tall\t1300\t12.50\t1\n",
+        );
+        let mut report = build("bench-1", &state, &[], vec![], None);
+
+        assert!(apply_history(&mut report, &history, &state));
+
+        let coverage = &report.estimated_api_cost;
+        assert_eq!(
+            (
+                coverage.observed_agents,
+                coverage.unpriced_agents,
+                coverage.missing_agents
+            ),
+            (3, 1, 1),
+            "executor-2 left no log"
+        );
+        assert_eq!(report.usage_by_role["leader"].cost, 9.0);
+        assert_eq!(report.usage_by_role["executor"].cost, 2.5);
+        assert_eq!(
+            report.logged_usage,
+            Some(LoggedUsage {
+                tokens: 1300,
+                cost: 12.5,
+                unpriced: true
+            })
+        );
+        assert!(render(&report).contains("1300 tokens, $12.50 (some unpriced)"));
+        assert!(!apply_history(
+            &mut report,
+            &crate::board_usage::TeamHistory::default(),
+            &state
+        ));
     }
 
     #[test]

@@ -105,22 +105,30 @@ pub fn report_for(task: &Task) -> Result<Report> {
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect();
     let state = task.state()?;
-    // A worker panel's own log of its turns carries each response's usage.
+    // A worker panel's own log of its turns carries each response's usage,
+    // in the current file and the one it rotated to.
     let tokens: BTreeMap<String, u64> = state
         .agents
         .iter()
         .filter_map(|agent| {
-            let turns = task
-                .dir()
-                .join("workers")
-                .join(&agent.id)
-                .join("control")
-                .join("turns.jsonl");
-            let text = std::fs::read_to_string(turns).ok()?;
-            Some((agent.id.clone(), turn_tokens(&text)))
+            let control = task.dir().join("workers").join(&agent.id).join("control");
+            let texts: Vec<String> = ["turns.old.jsonl", "turns.jsonl"]
+                .iter()
+                .filter_map(|name| std::fs::read_to_string(control.join(name)).ok())
+                .collect();
+            (!texts.is_empty()).then(|| {
+                let tokens = texts.iter().map(|text| turn_tokens(text)).sum();
+                (agent.id.clone(), tokens)
+            })
         })
         .collect();
-    Ok(report(&state, &log, &tokens))
+    let ledgers: BTreeMap<String, Vec<crate::usage_ledger::Entry>> = state
+        .agents
+        .iter()
+        .map(|agent| (agent.id.clone(), crate::usage_ledger::read(task, &agent.id)))
+        .filter(|(_, ledger)| !ledger.is_empty())
+        .collect();
+    Ok(report(&state, &log, &tokens, &ledgers))
 }
 
 /// The tokens a worker's turns used: Claude's `assistant` messages, each
@@ -161,16 +169,28 @@ fn turn_tokens(turns: &str) -> u64 {
     messages.values().sum::<u64>() + codex
 }
 
-/// The report from the task's state and log; `tokens` are what each agent's
-/// turns used, read from its panel's log, else its recorded usage counts.
-pub fn report(state: &State, log: &[Entry], tokens: &BTreeMap<String, u64>) -> Report {
+/// The report from the task's state and log. An agent with a usage ledger
+/// (`ledgers`) has each turn counted for the step it served. One without
+/// (older tasks) counts by `tokens`, what its panel's log shows, else its
+/// recorded usage, and only for a step it worked on alone.
+pub fn report(
+    state: &State,
+    log: &[Entry],
+    tokens: &BTreeMap<String, u64>,
+    ledgers: &BTreeMap<String, Vec<crate::usage_ledger::Entry>>,
+) -> Report {
     let mut steps_of: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-    for order in &state.orders {
+    for order in state
+        .orders
+        .iter()
+        .filter(|order| !ledgers.contains_key(&order.agent))
+    {
         steps_of
             .entry(order.agent.as_str())
             .or_default()
             .insert(order.step.as_str());
     }
+    let ledger_tokens = crate::usage_ledger::tokens_by_step(state, ledgers);
     let usage = |agent: &str| {
         let recorded = state.agent(agent).and_then(|agent| agent.usage);
         let counted = recorded.map_or(0, |usage| usage.input + usage.output + usage.cache);
@@ -189,13 +209,18 @@ pub fn report(state: &State, log: &[Entry], tokens: &BTreeMap<String, u64>) -> R
                 .filter(|order| order.step == step.id)
                 .collect();
             let agents: BTreeSet<&str> = orders.iter().map(|order| order.agent.as_str()).collect();
-            let (worker_tokens, worker_cost) = agents
+            let (unledgered_tokens, worker_cost) = agents
                 .iter()
                 .filter(|agent| steps_of.get(*agent).is_some_and(|steps| steps.len() == 1))
                 .map(|agent| usage(agent))
                 .fold((0, 0.0), |(tokens, cost), (more, extra)| {
                     (tokens + more, cost + extra)
                 });
+            let worker_tokens = unledgered_tokens
+                + ledger_tokens
+                    .get(&Some(step.id.as_str()))
+                    .copied()
+                    .unwrap_or(0);
             let times: Vec<u64> = log
                 .iter()
                 .filter(|entry| entry.step.as_deref() == Some(step.id.as_str()))
@@ -229,12 +254,13 @@ pub fn report(state: &State, log: &[Entry], tokens: &BTreeMap<String, u64>) -> R
             .sum::<f64>()
             / accepted.len() as f64
     };
-    let (worker_tokens, worker_cost) = steps_of
+    let (unledgered_tokens, worker_cost) = steps_of
         .keys()
         .map(|agent| usage(agent))
         .fold((0, 0.0), |(tokens, cost), (more, extra)| {
             (tokens + more, cost + extra)
         });
+    let worker_tokens = unledgered_tokens + ledger_tokens.values().sum::<u64>();
     let slices = slice_waits(state);
     let count = |wanted: crate::slices::Verdict| {
         slices
@@ -267,7 +293,7 @@ pub fn report(state: &State, log: &[Entry], tokens: &BTreeMap<String, u64>) -> R
             .map(|(agent, _)| agent.to_string())
             .collect(),
         steps,
-        note: "tokens come from each worker's turns; a cost only from usage recorded when it stopped; the leader's context per step is not recorded, only its total (board USAGE)",
+        note: "tokens come from each worker's usage ledger, turn by turn, else from its raw turns; a cost only from usage recorded when it stopped (bench report has every agent's cost from devws); the leader's context per step is not recorded, only its total (board USAGE)",
     }
 }
 
@@ -372,10 +398,64 @@ mod tests {
             .unwrap()
     }
 
+    fn turn(order: Option<&str>, review: Option<&str>, input: u64) -> crate::usage_ledger::Entry {
+        crate::usage_ledger::Entry {
+            order: order.map(str::to_string),
+            review: review.map(str::to_string),
+            program: "claude".into(),
+            input,
+            ..crate::usage_ledger::Entry::default()
+        }
+    }
+
+    #[test]
+    fn an_agent_with_two_steps_splits_its_usage_by_step() {
+        let ledgers = BTreeMap::from([(
+            "reviewer-1".to_string(),
+            vec![turn(Some("o2"), None, 300), turn(Some("o3"), None, 40)],
+        )]);
+
+        let report = report(&state(), &[], &BTreeMap::new(), &ledgers);
+
+        assert_eq!(
+            report.steps[0].worker_tokens,
+            1000 + 40,
+            "a: executor-1's and o3's"
+        );
+        assert_eq!(report.steps[1].worker_tokens, 300, "b: o2's");
+        assert!(
+            report.shared_agents.is_empty(),
+            "an agent with a ledger is split, not shared"
+        );
+        assert_eq!(report.worker_tokens, 1000 + 340);
+    }
+
+    #[test]
+    fn a_reviewers_ledger_counts_for_the_step_it_reviewed() {
+        let mut state = state();
+        state.reviews.push(crate::reviews::Review {
+            id: "r9".into(),
+            order: "o2".into(),
+            ..crate::reviews::Review::default()
+        });
+        let ledgers = BTreeMap::from([(
+            "code-reviewer-1".to_string(),
+            vec![turn(None, Some("r9"), 70)],
+        )]);
+
+        let report = report(&state, &[], &BTreeMap::new(), &ledgers);
+
+        let b = report.steps.iter().find(|step| step.step == "b").unwrap();
+        assert_eq!(
+            b.worker_tokens, 70,
+            "reviewer-1 is shared; the review's turn is b's"
+        );
+    }
+
     #[test]
     fn each_step_shows_its_attempts_time_and_its_own_workers_cost() {
         let log = vec![entry(1000, "a"), entry(1600, "a"), entry(2000, "b")];
-        let report = report(&state(), &log, &BTreeMap::new());
+        let report = report(&state(), &log, &BTreeMap::new(), &BTreeMap::new());
         let a = &report.steps[0];
         assert_eq!((a.attempts, a.orders), (1, 2));
         assert_eq!(a.agents, ["executor-1", "reviewer-1"]);
@@ -439,7 +519,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let report = report(&state, &[], &BTreeMap::new());
+        let report = report(&state, &[], &BTreeMap::new(), &BTreeMap::new());
         let slice = &report.slices[0];
         assert_eq!(slice.rounds, 2);
         assert_eq!(slice.verdicts, [Verdict::No, Verdict::Yes]);
@@ -472,7 +552,7 @@ mod tests {
         .join("\n");
         assert_eq!(turn_tokens(&turns), 100 + 10 + 50);
         let counted = BTreeMap::from([("executor-1".to_string(), 7)]);
-        let report = report(&state(), &[], &counted);
+        let report = report(&state(), &[], &counted, &BTreeMap::new());
         assert_eq!(
             report.steps[0].worker_tokens, 7,
             "the turns' count wins over recorded usage"
@@ -481,7 +561,7 @@ mod tests {
 
     #[test]
     fn the_text_report_names_the_totals_and_what_it_leaves_out() {
-        let text = text(&report(&state(), &[], &BTreeMap::new()));
+        let text = text(&report(&state(), &[], &BTreeMap::new(), &BTreeMap::new()));
         assert!(
             text.starts_with("2 steps accepted, 1 on the first try, 2.0 attempts on average"),
             "{text}"
