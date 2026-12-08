@@ -68,9 +68,80 @@ is_expanded() {
   value="$(printf '%s\n' "$picker_expansion" | awk -F '\t' -v key="$1" '$1 == key { print $2 }')"
   [ "$value" != closed ]
 }
+# A repo's group (repo:<folder>) starts closed instead: every workspace is
+# in one, and open ones would fill the sidebar. The one you are in opens.
+# Kept for every sidebar at once (the server's @devws_repo_expansion): each
+# workspace has its own sidebar, and a group opened in one would show closed
+# again in the next.
+set_repo_expanded() {
+  local key="$1" value="$2" entries
+  entries="$(tmux show-option -gqv @devws_repo_expansion 2>/dev/null | awk -F '\t' -v key="$key" 'NF && $1 != key')"
+  tmux set-option -g @devws_repo_expansion "$(printf '%s\n%s\t%s\n' "$entries" "$key" "$value")" 2>/dev/null
+  repo_expansion="$(tmux show-option -gqv @devws_repo_expansion 2>/dev/null)"
+}
+is_repo_expanded() {
+  [ -z "${picker_query:-}" ] || return 0
+  # In bash, not awk: it is asked for every repo on every redraw.
+  case $'\n'"${repo_expansion:-}"$'\n' in
+    *$'\n'"repo:$1"$'\t'open$'\n'*) return 0 ;;
+  esac
+  return 1
+}
+# <folder>: the repo it belongs to, the same for its main folder and every
+# worktree: the folder holding its git dir (a devws clone's .bare, a
+# checkout's .git), or the git dir itself for any other bare repo.
+repo_of() {
+  local common
+  common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  case "$common" in
+    */.bare | */.git) printf '%s\n' "${common%/*}" ;;
+    *) printf '%s\n' "$common" ;;
+  esac
+}
+# <session>: sets root, agent_state, frozen, agent, editor, team_of and
+# needs_reopen from the redraw's one list of the workspaces, in bash: a tmux
+# call for each workspace made every redraw, and opening a group, slower.
+session_fields() {
+  local line name task group template
+  root="" agent_state="" frozen="" agent="" editor="" team_of="" needs_reopen=""
+  while IFS= read -r line; do
+    [ "${line%%"$tab"*}" = "$1" ] || continue
+    # A separator that is not whitespace: read would merge empty fields.
+    IFS=$'\037' read -r name task team_of group root template editor agent_state frozen agent needs_reopen \
+      <<<"${line//"$tab"/$'\037'}"
+    return 0
+  done <<<"$session_snapshot"
+}
+
+# "<session><TAB><repo>" for each dev workspace with a folder. Each folder's
+# repo is looked up once and remembered (picker_cache/repos.tsv): it never
+# changes, and git for every workspace on every redraw made opening a group
+# slow.
+repo_sessions() {
+  local session root repo
+  mkdir -p "$picker_cache" && touch "$picker_cache/repos.tsv"
+  # One awk for every workspace, with the repos already known; read would
+  # not do: a tab is whitespace to it, which would merge the empty fields.
+  while IFS="$tab" read -r session root repo; do
+    if [ -z "$repo" ]; then
+      # A folder outside git is a group of its own.
+      repo="$(repo_of "$root")" || repo="${root%/}"
+      printf '%s\t%s\n' "$root" "$repo" >> "$picker_cache/repos.tsv"
+    fi
+    printf '%s\t%s\n' "$session" "$repo"
+  done < <(printf '%s\n' "$session_snapshot" | awk -F '\t' '
+    # By name: NR == FNR would hold for every line while the file is empty.
+    FILENAME == ARGV[1] { known[$1] = $2; next }
+    $1 ~ /^dev-/ && $5 != "" {
+      repo = ""
+      if ($5 in known) repo = known[$5]
+      print $1 "\t" $5 "\t" repo
+    }' "$picker_cache/repos.tsv" -)
+}
 prepare_expansion() {
-  local previous team
-  session_snapshot="$(tmux list-sessions -F "#{session_name}${tab}#{@devws_task}${tab}#{@devws_team_of}${tab}#{@devws_group}${tab}#{@devws_root}${tab}#{@devws_template}${tab}#{@devws_editor}" 2>/dev/null)"
+  local previous team repo
+  session_snapshot="$(tmux list-sessions -F "#{session_name}${tab}#{@devws_task}${tab}#{@devws_team_of}${tab}#{@devws_group}${tab}#{@devws_root}${tab}#{@devws_template}${tab}#{@devws_editor}${tab}#{@devws_agent_state}${tab}#{@devws_frozen}${tab}#{@devws_agent}${tab}#{@devws_needs_reopen}" 2>/dev/null)"
+  repo_snapshot="$(repo_sessions)"
   group_snapshot="$(group_order)"
   pane_snapshot="$(tmux list-panes -a -F "#{session_name}${tab}#{pane_id}${tab}#{@devagentics_agent}${tab}#{@devws_pane_state}${tab}#{@devws_role}${tab}#{@devws_model}${tab}#{@devws_model_configured}" 2>/dev/null)"
   team_snapshot="$(team_sessions)"
@@ -80,7 +151,10 @@ prepare_expansion() {
     set_expanded "$picker_current" open
     team="$(tmux display-message -p -t "=$picker_current:" '#{@devws_team_of}' 2>/dev/null)"
     [ -z "$team" ] || set_expanded "$team" open
+    repo="$(printf '%s\n' "$repo_snapshot" | awk -F '\t' -v session="$picker_current" '$1 == session { print $2; exit }')"
+    [ -z "$repo" ] || set_repo_expanded "repo:$repo" open
   fi
+  repo_expansion="$(tmux show-option -gqv @devws_repo_expansion 2>/dev/null)"
   picker_query="$(picker_option @devws_picker_query)"
   picker_expansion="$(picker_option @devws_picker_expansion)"
 }
@@ -126,7 +200,13 @@ row_order() {
   local kind name groups group place index
   local -a team_groups
   groups="$group_snapshot"
+  local repo_open=0
   workspace_order | while IFS="$tab" read -r kind name place; do
+    if [ "$kind" = repo ]; then
+      repo_open=1
+      is_repo_expanded "$name" || repo_open=0
+    fi
+    case "$place" in repo | repo-last) [ "$repo_open" = 1 ] || continue ;; esac
     printf '%s\t%s\t%s\n' "$kind" "$name" "$place"
     [ "$kind" = workspace ] || continue
     is_expanded "$name" || continue
@@ -183,10 +263,15 @@ workspace_order() {
           print field[1] "\t" field[2] "\t" field[6]
         }
       }' |
-    teams="$team_snapshot" awk -F '\t' '
+    teams="$team_snapshot" repos="$repo_snapshot" awk -F '\t' '
       BEGIN {
         count = split(ENVIRON["teams"], team_list, "\n")
         for (i = 1; i <= count; i++) team[team_list[i]] = 1
+        count = split(ENVIRON["repos"], repo_list, "\n")
+        for (i = 1; i <= count; i++) {
+          split(repo_list[i], pair, "\t")
+          repo[pair[1]] = pair[2]
+        }
       }
       $1 !~ /^dev-/ { next }
       $3 == "system" { systems[++system_count] = $1; next }
@@ -208,7 +293,23 @@ workspace_order() {
         for (i = 1; i <= system_count; i++) print "workspace\t" systems[i]
         for (t = 1; t <= tasks; t++) if (!(order[t] in leader)) led_by_program++
         if (plains || led_by_program) print "section\tworkspaces"
-        for (i = 1; i <= plains; i++) print "workspace\t" plain[i]
+        # Each repo: a heading where its first one was, its workspaces under
+        # it ("repo", the last "repo-last"). A workspace with no folder has
+        # none.
+        for (i = 1; i <= plains; i++) if (plain[i] in repo) in_repo[repo[plain[i]]]++
+        for (i = 1; i <= plains; i++) {
+          key = ""
+          if (plain[i] in repo) key = repo[plain[i]]
+          if (key == "") { print "workspace\t" plain[i]; continue }
+          if (listed[key]++) continue
+          repo_members = ""; shown = 0
+          for (j = i; j <= plains; j++) if ((plain[j] in repo) && repo[plain[j]] == key) repo_members = repo_members (repo_members == "" ? "" : ",") plain[j]
+          print "repo\t" key "\t" repo_members
+          for (j = i; j <= plains; j++) {
+            if (!(plain[j] in repo) || repo[plain[j]] != key) continue
+            print "workspace\t" plain[j] "\t" (++shown == in_repo[key] ? "repo-last" : "repo")
+          }
+        }
         for (t = 1; t <= tasks; t++) if (!(order[t] in leader)) task_rows(t)
         if (lone_team_count || tasks > led_by_program) print "section\tteams"
         for (i = 1; i <= lone_team_count; i++) print "workspace\t" lone_teams[i]
@@ -320,11 +421,42 @@ group_row() {
   printf '\t%s\0' "$(search_text "$session")"
 }
 
+# A repo's heading: ▸ shop (3) in bold green, with how many of its agents
+# work (⠋), wait for you (●) or are done (✓); highlighted, while closed, when
+# you are in one of its workspaces. <members>: its workspaces, comma-separated.
+repo_row() {
+  local repo="$1" members="$2" current="$3" row_width="$4" name count disclosure="▸" marks="" member
+  local working=0 waiting=0 done=0 here=0
+  name="${repo##*/}"
+  IFS=',' read -r -a member_list <<<"$members"
+  count="${#member_list[@]}"
+  for member in "${member_list[@]}"; do
+    [ "$member" != "$current" ] || here=1
+  done
+  # Its agents' states, from the redraw's one list of the workspaces.
+  read -r working waiting done <<<"$(printf '%s\n' "$session_snapshot" | awk -F '\t' -v members=",$members," '
+    index(members, "," $1 ",") { count[$8]++ }
+    END { print count["working"] + 0, count["waiting"] + 0, count["done"] + 0 }')"
+  [ "$working" = 0 ] || marks="$marks ⠋$working"
+  [ "$waiting" = 0 ] || marks="$marks ●$waiting"
+  [ "$done" = 0 ] || marks="$marks ✓$done"
+  is_repo_expanded "$repo" && disclosure="▾"
+  name="$(truncate_label "$name" "$((row_width - 6 - ${#count} - ${#marks}))")"
+  printf 'repo:%s\t' "$repo"
+  if [ "$here" = 1 ] && [ "$disclosure" = "▸" ]; then
+    print_padded_row '\033[1;37;48;5;238m' "$row_width" "$disclosure $name ($count)$marks"
+  else
+    printf '\033[1;32m%s %s\033[0m \033[2m(%s)\033[0m%s' "$disclosure" "$name" "$count" "$marks"
+  fi
+  # Its workspaces' names: a search matching one keeps the heading above it.
+  printf '\t%s %s\0' "$name" "${members//,/ }"
+}
+
 # Normal development workspaces retain their branch, repository state and
 # agent/editor details. Team trees use the compact renderer below.
 normal_workspace_row() {
   local session="$1" current="$2" row_width="$3" agent="$4" editor="$5" root="$6" agent_state="$7" frozen="$8" needs_reopen="$9"
-  local model="${10:-}"
+  local model="${10:-}" place="${11:-}"
   local branch="—" state="  " state_plain="  " activity="" activity_plain="" pause_mark="" pr_file pr_state
   case "$agent_state" in
     working) activity=" ⠋"; activity_plain=" ⠋" ;;
@@ -355,6 +487,22 @@ normal_workspace_row() {
     fi
   fi
   printf 'workspace:%s\t' "$session"
+  # Under its repo's heading, by its branch (the name repeats the repo):
+  # ├ ✓ feat/cart, the agent below; └ for the last.
+  if [ -n "$place" ]; then
+    local tree="├" under="│"
+    [ "$place" = repo-last ] && { tree="└"; under=" "; }
+    if [ "$session" = "$current" ]; then
+      print_padded_row '\033[1;37;48;5;238m' "$row_width" "  $tree $state_plain$branch"
+      printf '\n'
+      print_padded_row '\033[2;37;48;5;238m' "$row_width" "  $under   ${agent:-unknown}$activity_plain$pause_mark · ${editor:-unknown}"
+    else
+      printf '  \033[2m%s\033[0m %b%s\033[0m\n  \033[2m%s   %s%b%s · %s\033[0m' "$tree" "$state" "$branch" \
+        "$under" "${agent:-unknown}" "$activity" "$pause_mark" "${editor:-unknown}"
+    fi
+    model_lines "$model" "  $under   " "$row_width"
+    return
+  fi
   if [ "$session" = "$current" ]; then
     print_padded_row '\033[1;37;48;5;238m' "$row_width" "$state_plain  $session"
     printf '\n'
@@ -422,7 +570,7 @@ is_team_workspace() {
 
 workspace_rows() {
   local current="$1"
-  local kind session place root agent_state frozen row_width disclosure counts pause_mark member agent editor team_of needs_reopen model label task
+  local kind session place root agent_state frozen row_width disclosure counts pause_mark member agent editor team_of needs_reopen model label task cached
 
   row_width="$(
     tmux display-message -p -t "$picker_pane" '#{pane_width}' 2>/dev/null
@@ -462,15 +610,34 @@ workspace_rows() {
       group_row "$session" "$place" "$current" "$row_width"
       continue
     fi
-    IFS='|' read -r root agent_state frozen agent editor team_of needs_reopen <<< "$(tmux display-message -p -t "=$session:" \
-      '#{@devws_root}|#{@devws_agent_state}|#{@devws_frozen}|#{@devws_agent}|#{@devws_editor}|#{@devws_team_of}|#{@devws_needs_reopen}' 2>/dev/null)"
-    model="$(printf '%s\n' "$pane_snapshot" | awk -F '\t' -v session="$session" '$1 == session && $5 == "agent" { print ($6 != "" ? $6 : $7); exit }')"
-    [ -z "$root" ] || pr_roots+=("$root")
-    if ! is_team_workspace "$session" "$team_of"; then
-      normal_workspace_row "$session" "$current" "$row_width" "$agent" "$editor" "$root" "$agent_state" "$frozen" "$needs_reopen" "$model"
-      printf '\t%s\0' "$(search_text "$session")"
+    if [ "$kind" = repo ]; then
+      repo_row "$session" "$place" "$current" "$row_width"
       continue
     fi
+    session_fields "$session"
+    [ -z "$root" ] || pr_roots+=("$root")
+    if ! is_team_workspace "$session" "$team_of"; then
+      case "$place" in repo | repo-last) ;; *) place="" ;; esac
+      # Opening or closing a group (DEVWS_PICKER_FAST) changes no workspace:
+      # its row as last drawn is used again, without its git lookups. That
+      # is what the sidebar already shows, however old: whatever changes a
+      # row (an agent's state, a PR, a running app) redraws in full, which
+      # draws it afresh and keeps it.
+      cached="$picker_cache/rows/$session.$row_width.$place.$([ "$session" = "$current" ] && echo here)"
+      if [ -n "${DEVWS_PICKER_FAST:-}" ] && [ -f "$cached" ]; then
+        cat "$cached"
+        continue
+      fi
+      model="$(printf '%s\n' "$pane_snapshot" | awk -F '\t' -v session="$session" '$1 == session && $5 == "agent" { print ($6 != "" ? $6 : $7); exit }')"
+      mkdir -p "$picker_cache/rows"
+      {
+        normal_workspace_row "$session" "$current" "$row_width" "$agent" "$editor" "$root" "$agent_state" "$frozen" "$needs_reopen" "$model" "$place"
+        printf '\t%s\0' "$(search_text "$session")"
+      } | tee "$cached.$$"
+      mv "$cached.$$" "$cached"
+      continue
+    fi
+    model="$(printf '%s\n' "$pane_snapshot" | awk -F '\t' -v session="$session" '$1 == session && $5 == "agent" { print ($6 != "" ? $6 : $7); exit }')"
     pause_mark=""
     [ -z "$frozen" ] || pause_mark=" · paused"
 
@@ -519,6 +686,9 @@ workspace_rows() {
 # one per line, shared by every sidebar.
 tmp_dir="${TMPDIR:-/tmp}"
 running_file="${tmp_dir%/}/devws-running-$(id -u)"
+# Shared by every sidebar: the folders' repos, and the workspace rows a
+# quick redraw uses again.
+picker_cache="${tmp_dir%/}/devws-picker-cache-$(id -u)"
 
 # A background refresh that fails says so in the header (an error note), at
 # most once an hour: it runs every 30 s, and the same error would flood it.
@@ -566,6 +736,14 @@ write_rows() {
   # Not a subshell: the rows collect pr_roots.
   prepare_expansion
   workspace_rows "$picker_current" > "$new"
+  [ -z "${DEVWS_PICKER_TEST_DURING_DRAW:-}" ] || eval "$DEVWS_PICKER_TEST_DURING_DRAW"
+  # A group opened or closed while this drew (a click redraws at once, not
+  # waiting for this one): these rows show it as it was. Drawn again instead.
+  if [ "$(tmux show-option -gqv @devws_repo_expansion 2>/dev/null)" != "${repo_expansion:-}" ]; then
+    rm -f "$new"
+    : > "$rows_file.again"
+    return 0
+  fi
   if [ -n "$picker_query" ]; then
     local filter_status=0
     # Filtering the complete records preserves matching ancestors while the
@@ -593,6 +771,18 @@ write_rows() {
 # by a redraw that was killed is taken over.
 redraw() {
   local socket="$1" lock="$rows_file.lock" holder
+  # A group opened or closed (DEVWS_PICKER_FAST) is drawn at once: waiting
+  # for a redraw that holds the lock (an agent's state changed) took
+  # seconds. That one draws again after it (.again), and throws away what it
+  # drew before the group changed (write_rows).
+  if [ -n "${DEVWS_PICKER_FAST:-}" ]; then
+    write_rows
+    rm -f "$rows_file.again"
+    curl -s --max-time 2 --unix-socket "$socket" http://localhost \
+      -d "reload-sync(cat $(printf '%q' "$rows_file"))" >/dev/null 2>&1 || : > "$rows_file.stale"
+    [ ! -d "$lock" ] || : > "$rows_file.again"
+    return 0
+  fi
   : > "$rows_file.again"
   while [ -e "$rows_file.again" ]; do
     if ! mkdir "$lock" 2>/dev/null; then
@@ -615,14 +805,27 @@ redraw() {
 }
 
 if [ "${1:-}" = --expand ] || [ "${1:-}" = --collapse ]; then
-  prepare_expansion
+  # A repo's group is kept apart from this sidebar's state: nothing to look
+  # up. The workspace shown is recorded, so the next redraw does not take it
+  # for one you just went to and open its group again.
+  if [[ "${2:-}" == repo:* ]]; then
+    set_picker_option @devws_picker_current "$picker_current"
+  else
+    prepare_expansion
+  fi
   key="${2:-}"
   key="${key#*:}"
-  case "${2:-}" in workspace:*|group:*)
-    value=open
-    [ "$1" != --collapse ] || value=closed
-    set_expanded "$key" "$value"
-    ;;
+  value=open
+  [ "$1" != --collapse ] || value=closed
+  case "${2:-}" in
+    workspace:*|group:*) set_expanded "$key" "$value" ;;
+    repo:*)
+      set_repo_expanded "${2}" "$value"
+      # The redraw fzf runs next (--rows) reuses the rows. The other
+      # workspaces' sidebars redraw when you go there (only marked now).
+      [ -z "${DEVWS_PICKER_ROWS:-}" ] || : > "$DEVWS_PICKER_ROWS.fast"
+      "$HOME/.tmuxinator/refresh_devws_pickers.sh" --mark-groups --except "$picker_pane"
+      ;;
   esac
   exit 0
 fi
@@ -655,6 +858,11 @@ fi
 if [ "${1:-}" = --rows ]; then
   rows_file="${DEVWS_PICKER_ROWS:?}"
   rm -f "$rows_file.stale"
+  # Right after opening or closing a group (--expand, --collapse).
+  if [ -e "$rows_file.fast" ]; then
+    rm -f "$rows_file.fast"
+    export DEVWS_PICKER_FAST=1
+  fi
   write_rows
   cat "$rows_file"
   exit 0
@@ -686,6 +894,22 @@ go_to() {
       ;;
     # A task's heading takes you to its first workspace.
     task:*) workspace="$(workspace_for_task "${key#task:}")" ;;
+    # A repo's heading opens or closes, as → and ← do, and is drawn again.
+    repo:*)
+      # Only the groups' state: the redraw below reads the rest.
+      picker_query="$(picker_option @devws_picker_query)"
+      repo_expansion="$(tmux show-option -gqv @devws_repo_expansion 2>/dev/null)"
+      if is_repo_expanded "${key#repo:}"; then set_repo_expanded "$key" closed; else set_repo_expanded "$key" open; fi
+      # This sidebar redraws with the rows it has; the others when you go to
+      # their workspace (only marked now).
+      export DEVWS_PICKER_FAST=1
+      "$HOME/.tmuxinator/refresh_devws_pickers.sh" --mark-groups --except "$picker_pane"
+      if [ -n "${DEVWS_PICKER_ROWS:-}" ] && [ -S "$(picker_option @devws_picker_socket)" ]; then
+        rows_file="$DEVWS_PICKER_ROWS"
+        redraw "$(picker_option @devws_picker_socket)"
+      fi
+      return 0
+      ;;
   esac
   [ -n "${workspace:-}" ] || return 0
   [[ "$key" == agent:* ]] || tmux switch-client -t "$workspace" 2>/dev/null

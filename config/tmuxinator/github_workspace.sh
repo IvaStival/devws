@@ -3,8 +3,8 @@
 # before (recent.sh, newest first, and the worktrees never opened), a local
 # folder (one in DEVWS_PROJECTS, or a typed path), or a branch of one of
 # your GitHub repos, or of another repo cloned by URL: one already on GitHub,
-# tracking it, or a new one off a fresh origin/<default branch>
-# (github_repo.sh, worktree.sh). The questions
+# tracking it, or a new one off a fresh origin/<base>, the default branch
+# unless another is picked (github_repo.sh, worktree.sh). The questions
 # use the terminal; only the folder is printed. Run by `devws` with no folder
 # and by the menu's "New GitHub workspace".
 #
@@ -151,8 +151,10 @@ seed_shared() {
   [ "${#files[@]}" -eq 0 ] || "$shared_files" seed "$repo_dir" "$source" "${files[@]}"
 }
 
+# <bare>: a name for a new branch. One that exists is refused: opening it
+# would reopen that branch, from the base it was made on, without saying so.
 ask_branch() {
-  local prefix description branch
+  local bare="$1" prefix description branch
   prefix="$(printf '%s\n' $prefixes "$custom_name" | "$picker" Kind 'What the branch is for')" || return 1
   while :; do
     if [ "$prefix" = "$custom_name" ]; then
@@ -165,10 +167,20 @@ ask_branch() {
       }
     fi
     [ -n "$branch" ] || return 1
-    git check-ref-format --branch "$branch" >/dev/null 2>&1 && break
-    printf 'Not a valid branch name: %s\n' "$branch" >&2
+    if ! git check-ref-format --branch "$branch" >/dev/null 2>&1; then
+      printf 'Not a valid branch name: %s\n' "$branch" >&2
+    elif branch_exists "$bare" "$branch"; then
+      printf '%s already exists: pick it from the list to open it, or type another name.\n' "$branch" >&2
+    else
+      break
+    fi
   done
   printf '%s\n' "$branch"
+}
+
+branch_exists() {
+  git -C "$1" show-ref --quiet --verify "refs/remotes/origin/$2" ||
+    git -C "$1" show-ref --quiet --verify "refs/heads/$2"
 }
 
 # A branch on GitHub (its folder, when it has one, is marked), or a new one
@@ -192,12 +204,27 @@ pick_branch() {
           --delimiter=$'\t' --with-nth=1,2 --tabstop=32
     )" || return 1
     if [ "${choice%%$'\t'*}" = "$new_row" ]; then
-      ask_branch && return 0
+      ask_branch "$bare" && return 0
       continue
     fi
     printf '%s\n' "${choice##*$'\t'}"
     return 0
   done
+}
+
+# The branch a new one starts from, as origin/<branch>: the repo's last used
+# base, then the default, so Enter keeps it. Remembered for the next one.
+pick_base() {
+  local bare="$1" base
+  base="$(
+    "$github_repo" base-branches "$bare" |
+      "$picker" Base 'The branch the new one starts from (Enter: the first)' \
+        --delimiter=$'\t' --with-nth=1,2 --tabstop=32
+  )" || return 1
+  base="${base%%$'\t'*}"
+  [ -n "$base" ] || return 1
+  "$github_repo" remember-base "$bare" "$base"
+  printf 'origin/%s\n' "$base"
 }
 
 # A folder on this machine: one in DEVWS_PROJECTS (a git repo shows its
@@ -290,7 +317,11 @@ main() {
     fi
     [ -z "$folder" ] || break
     if branch="$(pick_branch "$bare")"; then
+      # A branch already on GitHub or here keeps its own history.
       base="origin/$("$github_repo" default-branch "$bare")"
+      if ! branch_exists "$bare" "$branch"; then
+        base="$(pick_base "$bare")" || continue
+      fi
       folder="$("$worktree" ensure "$bare" "$branch" "$base")" || return
       break
     fi

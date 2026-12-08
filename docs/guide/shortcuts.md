@@ -47,7 +47,7 @@ one click runs or picks a row too (a multi-select ticks it).
 
 | Keys | Action |
 | ---- | ------ |
-| `←` / `→` | Collapse / expand the selected workspace or team group |
+| `←` / `→` | Collapse / expand the selected repo heading, workspace or team group (`Enter` on a repo heading too) |
 | Typing | Find workspaces and agents, including collapsed descendants |
 | `Enter` | Go to the workspace or agent |
 | `Space` | The selected workspace's actions ([Workspaces](workspaces.md#the-sidebar)); a space while you type a search |

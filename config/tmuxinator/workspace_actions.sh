@@ -794,8 +794,23 @@ agent_screen() {
 
 # Opens a workspace on a git worktree of the current workspace's repo: an
 # existing branch, or a new one off its HEAD (worktree.sh).
+# <repo folder>: the branch a new one starts from, as origin/<branch>: the
+# repo's last used base, then the default, so Enter keeps it. Prints nothing
+# for a repo without GitHub branches (the new one starts from HEAD).
+choose_base() {
+  local root="$1" bases base
+  bases="$("$HOME/.tmuxinator/github_repo.sh" base-branches "$root")"
+  [ -n "$bases" ] || return 0
+  base="$(pick Base 'The branch the new one starts from (Enter: the first)' \
+    --delimiter=$'\t' --with-nth=1,2 --tabstop=32 <<<"$bases")" || return 1
+  base="${base%%$'\t'*}"
+  [ -n "$base" ] || return 1
+  "$HOME/.tmuxinator/github_repo.sh" remember-base "$root" "$base"
+  printf 'origin/%s\n' "$base"
+}
+
 new_worktree_workspace() {
-  local session root branch folder agent editor new_branch='+ New branch…'
+  local session root branch base="" folder agent editor new_branch='+ New branch…'
   session="$(current_workspace)"
   root="$(tmux show-options -t "$session" -v @devws_root 2>/dev/null)"
 
@@ -820,10 +835,18 @@ new_worktree_workspace() {
     while :; do
       read -e -r -p 'New branch name (Ctrl-C to cancel): ' branch
       [ -n "$branch" ] || { trap - INT; return; }
-      git check-ref-format --branch "$branch" >/dev/null 2>&1 && break
-      printf 'Not a valid branch name: %s\n' "$branch"
+      if ! git check-ref-format --branch "$branch" >/dev/null 2>&1; then
+        printf 'Not a valid branch name: %s\n' "$branch"
+      elif git -C "$root" show-ref --quiet --verify "refs/heads/$branch" ||
+        git -C "$root" show-ref --quiet --verify "refs/remotes/origin/$branch"; then
+        # It would only reopen that branch, from the base it was made on.
+        printf '%s already exists: pick it from the list to open it, or type another name.\n' "$branch"
+      else
+        break
+      fi
     done
     trap - INT
+    base="$(choose_base "$root")" || return
   fi
 
   agent="$(choose_agent)" || return
@@ -831,7 +854,7 @@ new_worktree_workspace() {
   editor="$(choose_editor)" || return
   [ -n "$editor" ] || return
 
-  if ! folder="$("$HOME/.tmuxinator/worktree.sh" ensure "$root" "$branch")"; then
+  if ! folder="$("$HOME/.tmuxinator/worktree.sh" ensure "$root" "$branch" ${base:+"$base"})"; then
     printf 'Press Enter to return…'
     read -r
     return
