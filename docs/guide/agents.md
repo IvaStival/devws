@@ -119,7 +119,7 @@ price there.
 Each program is a module: a folder in `config/tmuxinator/agents` for devws
 and a provider in `agentic/src/providers` for agent teams. Adding a program
 means adding those two; tests check that nothing else needs to change
-([AI programs as modules](../architecture/agent-modules.md)).
+([AI programs as modules](../../agentic/docs/INTEGRATION.md)).
 
 ## Agent memory (ai-memory)
 

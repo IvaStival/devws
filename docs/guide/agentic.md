@@ -71,7 +71,7 @@ repos get their own worktrees the same way, as the leader opens them.
   finished its turn; the new leader catches up from the task and tells you.
   Accounts at 85% of their week or five-hour window receive no new workers;
   workers automatically try compatible alternatives, including Codex when Claude
-  is exhausted. See [worker availability](../user/devagentics-execution.md#continue-when-a-provider-or-model-is-unavailable).
+  is exhausted. See [worker availability](../../agentic/docs/WORKERS.md).
   Starting, stopping and replacing this project's agents need no extra approval;
   actions outside the project, such as adding another repo or publishing PRs,
   still ask first.

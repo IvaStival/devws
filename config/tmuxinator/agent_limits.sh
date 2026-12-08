@@ -16,7 +16,7 @@
 #   agent_limit_wrapper <agent>   sets agent_limit_wrapper=(…): the command
 #                                 that runs the agent inside its limits, empty
 #                                 for none; notes go to stderr
-#   agent_limits_describe         what applies here, for `devws agent limits`
+#   agent_limits_describe         what applies here, for `devws agent resources`
 #
 # DEVWS_MEMINFO replaces /proc/meminfo, for tests.
 

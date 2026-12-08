@@ -1,7 +1,8 @@
 # Using devAgentics
 
-[How devAgentics works](how-it-works.md) explains the pieces, a step from
-start to finish, and every tool the leader and the workers use.
+[The developer documentation](README.md) explains how devAgentics works:
+the pieces, a task from start to finish, and every tool the leader and the
+workers use.
 
 devAgentics runs a team of agents on one task. You talk to one of them, the
 **leader**; the leader opens the others (a planner, executors, any role you
@@ -41,45 +42,30 @@ Every role is in one of three groups (`group` in its file):
 
 ## What happens
 
-1. **Plan.** The leader has a senior write the overall plan, goes through it
-   with you, and asks whether you approve. When you say yes in the leader's
-   chat it records it (`approve_plan`) and goes on; you can also run
-   `devagentics task approve <task>`. Agents that write the repo cannot start
-   before.
-2. **Execution plans.** For each part, the leader orders a senior to plan its
-   execution: steps for the factory floor, with their files and what done
-   means (`devagentics plan write` again, now for its step). The leader reads
-   it (`read_plan`) and accepts that step, which approves the plan; you are
-   not asked again.
-3. **Lanes.** The leader splits the work by area with `add_lane`: back
-   (`backend/**`), front (`frontend/**`), infra, docs… Each lane is a worktree
-   of its own (`lanes/<name>` in the task's folder) on a branch off the
-   task's (`feat/x--back`), and one hammer writes it, so hammers of different
-   lanes build at the same time. Before each order a lane takes in what the
-   other lanes merged; accepting a step merges its lane into the task's
-   branch. Lanes must not share files: a clash is undone and named.
-4. **Work.** The leader keeps one hammer per lane and gives it the next step
-   of its lane when it finishes: an order naming the plan (`plan`), the step,
-   what done means, and its files (the lane's, unless `allowed` narrows them;
-   `forbidden` excludes some). An agent has one order at a time. The order is typed into the agent when it
-   is done or idle, never in the middle of its work. The hammer reads the plan
-   (`devagentics plan show <step>`); when something is unclear it asks
-   (`devagentics ask "…"`) and the senior who planned it answers
-   (`devagentics answer q… "…"`), or the leader (`answer_question`) when that
-   senior is gone. The answer is typed back into the hammer.
-5. **Check.** When the agent reports (`devagentics report done --order <order-id> "…"`), devAgentics
-   checks the work itself, not the agent's word:
-   - the tree is clean (the work is committed);
-   - only the allowed files changed, none of the forbidden ones;
-   - the repo's check command passes (`make test`, set with `set_check` or in
-     the order; `true` for an order that changes no files).
-   What it finds goes to the leader. A step that fails any of them is failed;
-   one that passes waits for the leader's review (`accept_step`/`reject_step`).
-6. **Pull requests.** When every step is accepted, `open_prs` pushes each
-   repo's branch and opens a draft pull request per repo, each linking the
-   others. You review them.
+1. **Plan.** A read-only planner interviews you about the whole system and,
+   with validated slices on, agrees the slice map with you. It proposes the
+   baseline: the goal, non-goals, decisions, items and milestones. You approve
+   it in the leader's chat (it records `approve`), or with `devagentics task
+   approve <task>`. Agents that write can't start before.
+2. **Setup.** The leader configures the runner (the containers checks run
+   in) and the checks, and splits the work into lanes: back, front, docs…
+   Each lane is a worktree of its own.
+3. **Slices.** You start each slice you'll see: Grill me, Add a note or Go,
+   on the board, the devws page or `devagentics slice start`.
+4. **Work.** The leader gives each worker one order at a time. Workers edit
+   in a container on a snapshot of the project, commit to their lane, run the
+   order's checks and report. devAgentics verifies the report before the
+   leader hears.
+5. **Review.** The lane merged onto the task branch is checked on the whole
+   suite, then a code-reviewer approves it, and the leader accepts it: it
+   merges.
+6. **Check.** When a slice's work is merged, its check card comes to you:
+   Yes, Change, or No (its merges are reverted).
+7. **Pull requests.** When every step is accepted, `open_prs` opens a draft
+   pull request per repo, each linking the others. You review them.
 
 The leader asks you (`escalate`) for what it cannot decide.
+[TASK_FLOW.md](TASK_FLOW.md) follows every stage in the code.
 
 ## The board
 
@@ -89,23 +75,23 @@ in its top edge (`● 2 need you`, hidden at none), the views, a progress bar of
 accepted work (braille dots, `⣿` done and `⣀` left, which every terminal
 draws as a texture): a reviewed task counts its baseline's items
 (`4/56 · 7% · +24 helper steps`, the leader's plans, preflights and
-corrections apart), a legacy task its steps; the team's cost at API prices with its input, output and
-cache tokens (every agent the task has had), and a row per account with its
+corrections apart), a legacy task its steps; and a row per account with its
 5-hour and week limit bars (green, yellow from 60 %, red from 85 %; narrow
 panes keep the 5-hour bar). A pane too short for the frame keeps its top row.
 
 The default **Overview** is one list of sections, each after a blank line and
-left out when empty: **Needs you**, only what you must act on (the leader's
-question to you, `● leader asks: …`, unanswered questions, leader calls
-waiting for your approval — `⚠ p7 open_prs · external · {…}`, with the
-exact arguments you approve — failed steps, agents waiting or gone,
-a dispatcher problem); **Preview**, while the team runs an application for
+left out when empty: **Needs you**, only what you must act on: a dispatcher problem, slices to
+start or check, images to approve, the leader's question to you
+(`● leader asks: …`), a plan revision, leader calls waiting for your
+approval (`⚠ p7 open_prs · external · {…}`, with the exact arguments you
+approve), and agents waiting or gone. Workers' questions go under **Questions
+for the leader**, and failed steps under **Leader reviewing**; **Preview**, while the team runs an application for
 you to look at (`◆ http://127.0.0.1:13000 · 3h40 left`, see
 `preview_start`); **CTO**; **Leader reviewing** (steps reported,
 failed, blocked or sent back, which the leader acts on); **Leader backlog**
 (the steps it left); **Seniors** and
-**Floor**, each with what its running agents cost and their tokens in all, and
-each agent with its program (and lane), state, cost and tokens in columns,
+**Floor**, each agent with its number, id, program (and lane) and state
+(cost and tokens are in the Usage view),
 over a dim line with its current step, the steps it got accepted and its
 retries; the number of queued orders; and **Done**, finished work by spec:
 one row per spec whose steps are all accepted, newest first, with its step
@@ -131,7 +117,7 @@ The
 frames use the devws menu's muted blue accent, while green marks successful
 states. Selection skips section titles, second lines and blank lines, and the wheel
 scrolls the whole list, down to the oldest done step. Panes under 60 columns
-drop the cost and token columns.
+drop the week limit bar.
 
 The board reads the team (states, usage, limits) in the background, so slow
 readings never hold up keys or the wheel; every pending wheel turn is applied
@@ -323,7 +309,7 @@ waiting for you takes it as your answer.
   order is refused with the other order named.
 - No agent that writes before you approve the plan; a new plan needs approval
   again.
-- At most `max_agents` writers running (6), and as many read-only agents
+- At most `max_agents` writers running (3 in a new task; 6 when the key is missing), and as many read-only agents
   (planners, reviewers) apart, so an idle senior never keeps a writer from
   starting. No new agent starts while this machine is busy: a 1-minute load
   above 1.5 per CPU or under 10% memory free (`task.toml` `[host]`
@@ -343,7 +329,7 @@ waiting for you takes it as your answer.
 - No new agents on an account at 95% of its week or five-hour limit. Workers
   automatically try available alternatives, including Claude → Codex, without
   asking you again. Their role, lane and queued work stay the same. See
-  [worker availability and configuration](../../docs/user/devagentics-execution.md#continue-when-a-provider-or-model-is-unavailable).
+  [worker availability](WORKERS.md).
 - Project-local agent start, stop and replacement require no extra approval.
   Adding another repository and publishing pull requests still ask first.
 - **The leader has two programs**: its role's and its role's `[fallback]`
@@ -425,9 +411,8 @@ waiting for you takes it as your answer.
 | `devagentics leader-read <task> inbox` | Pending Leader messages, roster and ready work. Acknowledge handled IDs through MCP. |
 | `devagentics leader-read <task> guide <topic>` | A part of the leader's role its prompt leaves out (`accounts`, `reviewed`, `legacy`, `previews`); the same text as `application_workflow action=guide` |
 
-The leader's tools: `task_status`, `approve_plan`, `spawn_agent`, `add_lane`, `add_repo`,
-`send_order`, `read_plan`, `design_references`, `previews`, `answer_question`, `accept_step`, `reject_step`, `close_step`, `allow_attempts`, `read_check_log`, `snapshot_path`, `read_file`, `search_code`, `git_log`, `git_diff`, `stop_agent`, `set_check`, `read_log`,
-`escalate`, `switch_leader`, `open_prs`.
+The leader's tools are listed in [LEADER.md](LEADER.md), and every command in
+[CLI.md](CLI.md).
 
 ## Roles
 
@@ -460,9 +445,10 @@ A task's state lives in `~/.devagentics/tasks/<task>/`, on the machine that
 runs it. So that the work can go on elsewhere, every accepted step also
 writes the team's history into the repo and commits it on the task's
 branch: `.devagentics/history/<task>/` with `history.json` (the accepted
-steps, in order, with their spec's release version; whether the plan was
-approved), `plan.md` and the seniors' execution plans in `plans/`. The
-commit (`chore(team): record 1.83.2 …`) takes only those files, so an
+steps, in order, with their version, which in a reviewed task is the item's
+scope; whether the plan was approved; the baseline, reviews and
+integrations), `plan.md` and the seniors' execution plans in `plans/`. The
+commit, which names the step, takes only those files, so an
 agent's work in progress in the same worktree is left alone, and the work
 check ignores that folder. When saving fails, the step stays accepted and
 the log says why.
@@ -566,11 +552,14 @@ How to build the firmware…
 | `task.toml` | The branch, the workspace, the repos, their checks |
 | `state.json` | Agents, steps, orders, plans, questions, what waits to be delivered |
 | `log.jsonl` | Everything that happened, written by devAgentics only |
-| `plan.md` | The plan |
-| `plans/<step>.md` | The seniors' execution plans |
+| `plans/<step>.md` | The seniors' execution plans (a reviewed task keeps its plan in `state.json`; legacy tasks also have `plan.md`) |
 | `lanes/<name>/` | Each lane's worktree |
 | `leader.args`, `agents/*.args`, `mcp.json` | How the agents were started |
-| `checks/<step>-<n>.log` | Each check's output |
+| `checks/<order>-<time>-<pid>/` | Each check run: `evidence.json` and its logs |
+| `candidate-checks/`, `milestone-checks/` | The merge checks and milestone checks |
+| `workers/<agent>/` | Each worker's raw turns and results |
+
+Every file and folder, with an example of each: [STATE.md](STATE.md).
 
 The state is exact and kept under a lock; ai-memory is for what the team
 learned, not for where it stands. With ai-memory installed, devAgentics keeps
@@ -596,12 +585,14 @@ in a new conversation.
 | `DEVAGENTICS_DEVWS` | `devws` | The devws command |
 | `DEVAGENTICS_TMUX` | `tmux` | The tmux command (for pane markers) |
 | `DEVAGENTICS_GH` | `gh` | The GitHub CLI |
-| `DEVAGENTICS_CHECK_TIMEOUT` | `900` | Seconds a check may run |
+| `DEVAGENTICS_CHECK_TIMEOUT` | `900` | Seconds a legacy host check may run (a reviewed check uses the runner's and the profile's `timeout_seconds`) |
+
+Every setting: [CONFIGURATION.md](CONFIGURATION.md). The board in detail: [BOARD_AND_WEB.md](BOARD_AND_WEB.md).
 
 ## Antigravity agents
 
 An Antigravity account (`agy`, kind `antigravity` in devws) runs any role in a
-normal task, the leader too. Its arguments are `-i <first message>`,
+legacy task, the leader too. Reviewed tasks (the default) refuse it. Its arguments are `-i <first message>`,
 `--model`, `--effort` and `--mode`. `--mode` is the role's `approvals`
 (`accept-edits`, `auto` or `plan`), else `accept-edits` for a role that writes
 and agy's own asking for the rest. A role that writes also gets `--add-dir`
@@ -691,16 +682,14 @@ devagentics opencode model leader opencode/<model> # a stronger one you pay for
 
 ## Known limits
 
-- OpenCode supports floor and senior workers in legacy and reviewed tasks;
-  the leader remains on Claude or Codex. The reviewed adapter targets verified
-  OpenCode 1.19.6 on Linux and refuses other versions or platforms until verified.
-  OpenRouter models are not there yet.
 - An opencode account's credit left is an estimate from the balance you
   entered.
 - A message for the leader is typed in when the leader is done or idle. If you
   are typing in its input at that moment it lands in your draft.
 - A planner or executor starts by answering "ready"; its first order waits for
   that answer.
+
+The rest, with where each lives in the code: [KNOWN_LIMITS.md](KNOWN_LIMITS.md).
 
 ## Risk routing and budgets (reviewed tasks)
 
@@ -736,14 +725,14 @@ nothing is lost, and you are asked. To go on, raise the limit and run
 
 ## Reliable execution
 
-See the [order, recovery and isolated-check guide](../../docs/user/devagentics-execution.md) for required report IDs, audited amendments, interrupt/resume, named check configuration and result formats.
+Orders, amendments, interrupt and resume: [WORKERS.md](WORKERS.md) and [DISPATCHER.md](DISPATCHER.md). Named checks and their evidence: [RUNNER_AND_CHECKS.md](RUNNER_AND_CHECKS.md).
 
 A step gets the task's `max_attempts` (5, in `task.toml`) failures of its
 work: failed checks, reviews asking for changes, and failures the leader
 diagnosed as the work's. Re-checks after stale evidence, revision resets,
 stopped agents and the environment cost none, and every re-order after a
 failure carries the leader's diagnosis (see
-[How devAgentics works](how-it-works.md#failure-history-and-diagnosis)).
+[REVIEW_AND_MERGE.md](REVIEW_AND_MERGE.md)).
 Tasks started before this count from zero; a step that had already failed
 needs one diagnosis. When they are used, devAgentics waits 15 minutes and gives
 the step one more attempt on its own; if that fails too, the step shows a red
@@ -763,7 +752,7 @@ codex-reviewers <task> on` lets Codex run the read-only reviewers.
 bench compare <a> <b>` measure finished runs: first-pass acceptance,
 corrections by cause, waits, what you had to do and the cost.
 `scripts/bench_team.sh notes <legacy|reviewed>` prepares a fresh run of the
-fixed `notes` fixture. See [Measuring an agent team](../../docs/user/devagentics-bench.md).
+fixed `notes` fixture. See [BENCH.md](BENCH.md).
 
 ## Worker usage-limit approval
 
@@ -777,4 +766,4 @@ running. The leader's inbox explains why each worker was skipped.
 Approval survives restarts until revoked and applies
 only to this task. Tell the leader to revoke it to guard future launches again;
 running workers are left in place. Denial is not repeatedly prompted. Provider
-quota errors remain enforced. See the [usage-limit guide](../../docs/user/devagentics-execution.md#continue-above-the-worker-percentage-threshold).
+quota errors remain enforced. See [LEADER.md](LEADER.md).

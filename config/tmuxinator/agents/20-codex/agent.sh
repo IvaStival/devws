@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Codex in devws (agents.sh loads it; docs/architecture/agent-modules.md lists
+# Codex in devws (agents.sh loads it; agentic/docs/INTEGRATION.md lists
 # the hooks). An account is a CODEX_HOME. Its hooks, status line and the
 # editor prompt are passed as -c overrides, so the account's config.toml
 # stays as it is.

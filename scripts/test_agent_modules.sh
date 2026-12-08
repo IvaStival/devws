@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The AI programs are modules (config/tmuxinator/agents/<n>-<kind>/agent.sh,
-# docs/architecture/agent-modules.md): each defines the hooks it must, and
+# agentic/docs/INTEGRATION.md): each defines the hooks it must, and
 # nothing else at its top level; no script outside them names a program in a
 # branch; and installing a program is adding its folder, nothing more.
 

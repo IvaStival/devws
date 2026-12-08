@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::process::{Command, Stdio};
 
-/// The project a task's own notes go to (docs/design.md).
+/// The project a task's own notes go to (agentic/docs/STATE.md).
 pub const TASKS_PROJECT: &str = "devagentics-tasks";
 const WORKSPACE: &str = "default";
 /// The most of a note's body kept: a note is a summary, not a transcript.

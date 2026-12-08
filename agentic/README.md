@@ -1,19 +1,18 @@
 # devAgentics
 
-Agent teams for devws, the module in this folder (it began as its own repo).
-A planner
-writes the plan; you approve it; a leader agent, the tech lead, starts
-executors and helpers in each repo's worktree, hands them one order at a
-time, checks their work, and opens linked draft pull requests for you to
-review.
+A reviewed team of AI agents for devws, the module in this folder. You talk
+to a leader that plans with you and writes no code; workers write the code in
+sealed containers, an independent reviewer reads every change, and you check
+the result in small slices. At the end the team opens linked draft pull
+requests.
 
 devws stays the screen and workspace layer (panes, agent states, worktrees);
-devAgentics adds the team: roles, tasks across repos, order queues, the log
-and the leader's tools.
+devAgentics adds the team: roles, tasks across repos, orders, reviews, checks,
+the log and the leader's tools.
 
-Status: v1 built and tested end to end with a stub devws; not yet run with
-real agents. Start with [docs/usage.md](docs/usage.md); the design is in
-[docs/design.md](docs/design.md).
+- Using a team: [docs/usage.md](docs/usage.md).
+- How it works, for developers: [docs/README.md](docs/README.md), starting
+  with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ```sh
 cargo test                                    # unit tests and a whole task through the binary

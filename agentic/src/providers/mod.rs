@@ -2,7 +2,7 @@
 //! behind `Provider`. Installing a program is its module here, a `Kind`
 //! variant and its line in `Kind::provider`, beside its devws module
 //! (config/tmuxinator/agents/<n>-<kind>/agent.sh); a test checks the two
-//! sides list the same programs (docs/architecture/agent-modules.md).
+//! sides list the same programs (agentic/docs/INTEGRATION.md).
 //! Nothing outside this module matches on a `Kind`: it asks its provider.
 
 mod antigravity;

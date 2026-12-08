@@ -13,7 +13,7 @@
 #
 # The folder defaults to ~/Projects/devws-bench/<fixture>-<mode>-<time>. When
 # the team has stopped, `devagentics bench report <task>` measures the run;
-# docs/user/devagentics-bench.md has the protocol.
+# agentic/docs/BENCH.md has the protocol.
 
 set -euo pipefail
 

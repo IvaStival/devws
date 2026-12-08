@@ -4,7 +4,7 @@
 # Each program is a module: a folder in agents/ (agents/10-claude,
 # agents/40-antigravity…), its number the order programs are offered in, with
 # an agent.sh that defines the program's hooks as <kind>_<hook> functions
-# (docs/architecture/agent-modules.md). Installing a program is adding its
+# (agentic/docs/INTEGRATION.md). Installing a program is adding its
 # folder: every script asks the modules (agent_hook) instead of naming
 # programs itself.
 #
