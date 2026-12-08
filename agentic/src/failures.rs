@@ -323,7 +323,7 @@ pub fn ensure_may_take(state: &State, step: &str, agent: &crate::state::Agent) -
         if failed >= FLOOR_TRIES {
             bail!(
                 "{step} failed {failed} times on the factory floor: start an expert in its lane \
-                 (start_agent role expert) and order it there; devAgentics gives it what was tried"
+                 (spawn_agent with role expert) and order it there; devAgentics gives it what was tried"
             );
         }
     }
@@ -1203,6 +1203,8 @@ mod tests {
             error.contains("failed 3 times on the factory floor: start an expert"),
             "{error}"
         );
+        // It names the leader's real tool.
+        assert!(error.contains("(spawn_agent with role expert)"), "{error}");
         ensure_may_take(&state, "P-I", &expert).unwrap();
         let tried = tried(&state, "P-I");
         assert!(tried.contains("You take over P-I"), "{tried}");

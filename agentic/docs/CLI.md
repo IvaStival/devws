@@ -168,6 +168,8 @@ repo's `.devws/roles/` count.
 | `devagentics role list` | `[--repo <folder>]` | Every role: group, account, model, effort, approvals, reads or writes, and where it comes from |
 | `devagentics role set` | `<role> [--model <m>] [--effort <e>] [--approvals <a>] [--repo <folder>]` | Changes those settings in the role's file; an empty value removes one. Agents started from then on use it |
 | `devagentics role choices` | `<role> model\|effort\|approvals [--repo <folder>]` | The values the role's program takes for a setting, one a line; for a model, the known ones |
+| `devagentics skill list` | `[--repo <folder>]` | Every skill: its name, where it comes from (built in, `~/.devagentics/skills/`, the repo's `.devws/skills/`), what it is for and which roles, lanes and paths it fits (`skills.rs`) |
+| `devagentics skill show` | `<name> [--repo <folder>]` | A skill's whole text |
 
 `role list` prints one row per role: name, group, account, model, effort,
 approvals, reads or writes, and where the file is (real output, shortened;

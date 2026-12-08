@@ -1,3 +1,6 @@
++++
+description = "How every agent on the team works: reading first, TDD, scope, the team's memory, protected data"
++++
 # Specialist implementation standards — version 1
 
 Read the assigned project's canonical instructions and execution contract first.

@@ -40,6 +40,11 @@ impl Home {
         self.root.join("roles")
     }
 
+    /// The user's skills (skills.rs).
+    pub fn skills_dir(&self) -> PathBuf {
+        self.root.join("skills")
+    }
+
     pub fn task_dir(&self, id: &str) -> PathBuf {
         self.root.join("tasks").join(id)
     }

@@ -29,6 +29,8 @@ pub enum Kind {
     Budget,
     /// A move the leader router made for the leader (router.rs).
     Route,
+    /// Skills offered to an order, or a skill an agent read (skills.rs).
+    Skill,
 }
 
 /// One line of `log.jsonl`: what happened in the team, written by devAgentics

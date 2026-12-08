@@ -827,6 +827,8 @@ impl Board {
             summary.push("Paused.".to_string());
         }
 
+        let log = task.log_lines()?;
+        let skills = order_skills(&log);
         let mut details = BTreeMap::new();
         if state.workflow == crate::execution::Workflow::Reviewed {
             details.insert(
@@ -887,6 +889,16 @@ impl Board {
                 step.attempts,
                 tries_line(&state, &step.id, config.max_attempts)
             );
+            if let Some(line) = skills_line(
+                &skills,
+                state
+                    .orders
+                    .iter()
+                    .filter(|order| order.step == step.id)
+                    .map(|order| order.id.as_str()),
+            ) {
+                text.push_str(&format!("\n{line}"));
+            }
             for order in state.orders.iter().filter(|order| order.step == step.id) {
                 text.push_str(&format!(
                     "\n\nOrder {} → {} · {:?}\nDelivered: {} · Stalled: {}\n{}",
@@ -937,7 +949,6 @@ impl Board {
         };
         let (leader_review, stale_review) =
             split_reviews(&state.steps, leader_state, crate::log::now());
-        let log = task.log_lines()?;
         Ok(Self {
             phase: if state.paused {
                 "Paused"
@@ -1065,6 +1076,82 @@ fn tries_line(state: &crate::state::State, step: &str, max_attempts: u32) -> Str
 
 /// The leader's latest escalation while it waits on the user, but not a
 /// permission request: those have rows of their own.
+/// The skills offered to each order and those its agent read, from the
+/// log's skill lines (skills.rs, the leader's send_order).
+#[derive(Debug, Default, PartialEq)]
+pub struct OrderSkills {
+    pub offered: Vec<String>,
+    pub read: Vec<String>,
+}
+
+fn order_skills(log_lines: &[String]) -> BTreeMap<String, OrderSkills> {
+    let mut by_order: BTreeMap<String, OrderSkills> = BTreeMap::new();
+    for line in log_lines {
+        let Ok(entry) = serde_json::from_str::<crate::log::Entry>(line) else {
+            continue;
+        };
+        if entry.kind != crate::log::Kind::Skill {
+            continue;
+        }
+        if let Some((order, names)) = entry
+            .text
+            .strip_prefix("skills offered to ")
+            .and_then(|rest| rest.split_once(": "))
+        {
+            by_order.entry(order.into()).or_default().offered =
+                names.split(", ").map(String::from).collect();
+        } else if let Some((name, order)) = entry
+            .text
+            .split_once(" read skill ")
+            .and_then(|(_, rest)| rest.split_once(" for "))
+        {
+            let read = &mut by_order.entry(order.into()).or_default().read;
+            if !read.iter().any(|known| known == name) {
+                read.push(name.into());
+            }
+        }
+    }
+    by_order
+}
+
+/// `Skills: offered a, b · read a` for a step's orders; None without any.
+fn skills_line<'a>(
+    skills: &BTreeMap<String, OrderSkills>,
+    orders: impl Iterator<Item = &'a str>,
+) -> Option<String> {
+    let mut offered: Vec<&str> = Vec::new();
+    let mut read: Vec<&str> = Vec::new();
+    for order in orders {
+        if let Some(found) = skills.get(order) {
+            for name in &found.offered {
+                if !offered.contains(&name.as_str()) {
+                    offered.push(name);
+                }
+            }
+            for name in &found.read {
+                if !read.contains(&name.as_str()) {
+                    read.push(name);
+                }
+            }
+        }
+    }
+    if offered.is_empty() && read.is_empty() {
+        return None;
+    }
+    let listed = |names: &[&str]| {
+        if names.is_empty() {
+            "none".to_string()
+        } else {
+            names.join(", ")
+        }
+    };
+    Some(format!(
+        "Skills: offered {} · read {}",
+        listed(&offered),
+        listed(&read)
+    ))
+}
+
 fn leader_question(log_lines: &[String], wait: LeaderWait) -> Option<String> {
     if wait == LeaderWait::No {
         return None;
@@ -1112,6 +1199,36 @@ fn split_reviews(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn a_steps_details_name_the_skills_offered_and_read() {
+        let entry = |text: &str| {
+            serde_json::to_string(&crate::log::Entry::new(
+                crate::log::Kind::Skill,
+                Some("hammer-1"),
+                None,
+                text,
+            ))
+            .unwrap()
+        };
+        let log = vec![
+            entry("skills offered to o3: firmware, acceptance-tests"),
+            entry("hammer-1 read skill firmware for o3"),
+            entry("hammer-1 read skill firmware for o3"),
+            entry("skills offered to o9: docs"),
+            "not json".to_string(),
+        ];
+        let skills = order_skills(&log);
+        assert_eq!(
+            skills_line(&skills, ["o3"].into_iter()).as_deref(),
+            Some("Skills: offered firmware, acceptance-tests · read firmware")
+        );
+        assert_eq!(
+            skills_line(&skills, ["o9"].into_iter()).as_deref(),
+            Some("Skills: offered docs · read none")
+        );
+        assert_eq!(skills_line(&skills, ["o1"].into_iter()), None);
+    }
+
     use super::*;
     use crate::devws::Limits;
     use crate::devws::fake::FakeDevws;
