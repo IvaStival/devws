@@ -220,7 +220,8 @@ base_branches() {
     last=""
   fi
   git -C "$1" show-ref --verify --quiet "refs/remotes/origin/$default" && printf '%s\tdefault\n' "$default"
-  branches "$1" | awk -F '\t' -v default="$default" -v last="$last" '$1 != default && $1 != last'
+  # Not `default`: gawk reserves it (switch) and refuses the whole program.
+  branches "$1" | awk -F '\t' -v base="$default" -v last="$last" '$1 != base && $1 != last'
 }
 
 pr_file() {
