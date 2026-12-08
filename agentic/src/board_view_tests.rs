@@ -1946,6 +1946,7 @@ fn a_milestone_shows_what_it_did_not_verify() {
             "mock firmware stays 1.0.0".into(),
         ],
         items: vec![],
+        slice: None,
     }];
     let rows = entries(&board, View::Plan, false, &[], None);
     let row = rows
@@ -2009,6 +2010,7 @@ fn the_plan_view_says_what_each_code_builds_and_what_serves_it_now() {
         title: "Ledger Live/History workspaces".into(),
         description: None,
         unverified: vec![],
+        slice: None,
         items: vec![
             item(
                 "D3",
@@ -2087,6 +2089,7 @@ fn the_overview_says_what_is_being_built_now_in_plain_words() {
             title: "Ledger workspaces".into(),
             description: None,
             unverified: vec![],
+            slice: None,
             items: vec![item("D6", "Ledger runbook", Some(StepStatus::Accepted))],
         },
         PlanPart {
@@ -2097,6 +2100,7 @@ fn the_overview_says_what_is_being_built_now_in_plain_words() {
                 "The old observations screens go; their reads move to the new pages.".into(),
             ),
             unverified: vec![],
+            slice: None,
             items: vec![
                 item("E0", "Already done", Some(StepStatus::Accepted)),
                 e1,
@@ -2375,6 +2379,7 @@ fn a_step_tells_what_it_does_which_files_and_the_latest_from_its_agent() {
         title: "Refactor foundation".into(),
         description: None,
         unverified: vec![],
+        slice: None,
         items: vec![PlanItem {
             id: "FR-METRICS".into(),
             title: "Serve KPI tiles per system".into(),
@@ -2435,4 +2440,153 @@ fn a_step_tells_what_it_does_which_files_and_the_latest_from_its_agent() {
             step.detail
         );
     }
+}
+
+/// A plan part that is a slice, with `status`.
+fn slice_part(id: &str, title: &str, status: crate::slices::Status) -> crate::board_plan::PlanPart {
+    crate::board_plan::PlanPart {
+        id: id.into(),
+        version: "1.1.0".into(),
+        title: title.into(),
+        description: None,
+        items: vec![],
+        unverified: vec!["not run on the phone".into()],
+        slice: Some(crate::board_plan::SliceView {
+            status,
+            internal: false,
+            check: crate::execution::CheckCard {
+                open: vec!["apps/desktop/dev.sh".into()],
+                steps: vec!["Open the login screen".into()],
+                expect: vec!["The form shows".into()],
+            },
+            assumed: vec![],
+            questions: vec![crate::slices::Question {
+                id: "q1".into(),
+                question: "Remember me?".into(),
+                recommendation: "no".into(),
+                answer: Some("yes, for 30 days".into()),
+            }],
+            verdicts: vec![],
+            waits: None,
+        }),
+    }
+}
+
+#[test]
+fn the_plan_marks_each_slice_with_its_status_and_its_check_card() {
+    use crate::slices::Status;
+    let mut board = board();
+    let mut queued = slice_part(
+        "S2",
+        "Profile page",
+        Status::Queued {
+            why: "S2-B1 waits for the user's check of slice S1 (Login form), which slice S2 builds on".into(),
+        },
+    );
+    queued.slice.as_mut().unwrap().waits = Some(
+        "S2-B1 waits for the user's check of slice S1 (Login form), which slice S2 builds on"
+            .into(),
+    );
+    board.plan = vec![
+        slice_part("S1", "Login form", Status::WaitsForCheck),
+        queued,
+    ];
+    let rows = entries(&board, View::Plan, false, &[], None);
+    let labels: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
+    assert!(
+        labels.contains(&"● S1  Login form · slice · waits for your check  0/0"),
+        "{labels:#?}"
+    );
+    assert!(
+        labels.contains(&"○ S2  Profile page · slice · queued  0/0"),
+        "{labels:#?}"
+    );
+    let waits = rows.iter().find(|row| row.id == "slice-waits:S2").unwrap();
+    assert!(
+        waits
+            .label
+            .contains("waits for the user's check of slice S1"),
+        "{}",
+        waits.label
+    );
+    let card = rows.iter().find(|row| row.id == "slice-card:S1").unwrap();
+    assert_eq!(card.label, "  Check card: Open the login screen");
+    for part in [
+        "Open: apps/desktop/dev.sh",
+        "1. Open the login screen",
+        "- The form shows",
+        "Remember me? → yes, for 30 days (recommended: no)",
+        "Not verified:\n- not run on the phone",
+    ] {
+        assert!(card.detail.contains(part), "{part}: {}", card.detail);
+    }
+}
+
+#[test]
+fn a_plan_without_slices_has_no_slice_rows() {
+    let board = board();
+    let rows = entries(&board, View::Plan, false, &[], None);
+    assert!(
+        rows.iter().all(|row| !row.id.starts_with("slice")),
+        "{:?}",
+        rows.iter().map(|row| &row.id).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn the_overview_shows_the_slice_map_with_how_many_are_checked() {
+    use crate::slices::Status;
+    let mut board = board();
+    board.plan = vec![
+        slice_part("S1", "Login form", Status::Yes),
+        slice_part(
+            "S2",
+            "Profile page",
+            Status::InProgress { done: 1, total: 3 },
+        ),
+        slice_part("S3", "Settings", Status::WaitsForStart),
+    ];
+    let rows = entries(&board, View::Overview, false, &[], None);
+    let heading = rows
+        .iter()
+        .position(|row| row.label == "SLICES · 1 of 3 checked")
+        .expect("the SLICES card");
+    let map: Vec<&str> = rows[heading + 1..heading + 4]
+        .iter()
+        .map(|row| row.label.as_str())
+        .collect();
+    assert_eq!(
+        map,
+        [
+            "✓ S1  Login form · Yes: checked",
+            "◐ S2  Profile page · in progress · 1/3 done",
+            "● S3  Settings · waits for you to start it",
+        ]
+    );
+    let row = &rows[heading + 1];
+    assert_eq!(row.id, "slice-map:S1");
+    assert!(row.detail.contains("Check card"), "{}", row.detail);
+}
+
+#[test]
+fn no_slices_no_slice_card_and_no_slice_count() {
+    let board = board();
+    let rows = entries(&board, View::Overview, false, &[], None);
+    assert!(rows.iter().all(|row| !row.label.starts_with("SLICES")));
+    assert_eq!(slice_count(&board), None);
+}
+
+#[test]
+fn progress_counts_the_checked_slices() {
+    use crate::slices::Status;
+    let mut board = board();
+    board.plan = vec![
+        slice_part("S1", "Login form", Status::Change { follow_up: None }),
+        slice_part("S2", "Profile page", Status::WaitsForCheck),
+    ];
+    assert_eq!(slice_count(&board), Some((1, 2)));
+    let summary = progress_summary(&board);
+    assert!(summary.contains(" · slices 1/2 checked · "), "{summary}");
+    board.plan.clear();
+    assert!(!progress_summary(&board).contains("slices"));
 }

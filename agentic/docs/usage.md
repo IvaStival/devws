@@ -150,6 +150,10 @@ Use Tab / Shift-Tab to move between six views:
   what serves it now (its plan step, the agent on it) and its tests (`D4-AT`,
   written first). Enter shows what the item does, when it is done and what it
   needs first. An agent's "now" line also names the item a helper step is for.
+  A part that is a slice leads with its mark and status
+  (`● S3  Login form · slice · waits for your check  2/2`), says why it waits
+  when it does, and has a **Check card** row: Enter shows the card, what the
+  leader went on, your answers, what was not verified and your verdicts.
 - **Steps** shows unfinished work, each row marked (`✓` accepted, `⠋` ordered,
   `●` to review, `⚠` failed, blocked or sent back). `c` includes completed steps.
 - **Activity** shows events newest first; Enter reveals the complete event text.
@@ -237,6 +241,13 @@ which ones build on which. Nothing is ordered before you approve it.
   in five minutes: what to open, at most 5 steps, and what you should see.
   Work you would not see (refactors, test setup, images) is an *internal*
   slice that checks and reviewers validate without you.
+- **Where they stand.** The overview's **SLICES** card is the slice map:
+  `SLICES · 3 of 8 checked`, then one row per slice in plan order with its
+  mark (`●` needs you, `◐` under way, `○` queued, `✓` checked, `↺` No,
+  starting again) and status: waits for you to start it, grill me (questions
+  open), in progress (items done), work done and being checked, waits for
+  your check, Yes, Change (its follow-up), or internal. PROGRESS adds
+  `slices 3/8 checked`.
 - **Starting it is yours** (NEEDS YOU, the devws page's Slices section, or
   `devagentics slice start`): **Grill me** (the leader asks at most 7
   questions in its pane, each with its recommendation), **Add a note**, or
