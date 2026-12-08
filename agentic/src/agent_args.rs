@@ -160,6 +160,7 @@ mod tests {
             fallback: None,
             alternatives: Vec::new(),
             shows_references: false,
+            skills: vec![],
         }
     }
 

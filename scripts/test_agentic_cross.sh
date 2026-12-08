@@ -60,6 +60,9 @@ printf 'DEVWS_AGENTS="claude codex"\nDEVWS_EDITORS="nvim"\n' > "$ROOT/home/.tmux
 
 export PATH="$ROOT/bin:$DA_BIN:$PATH" HOME="$ROOT/home"
 export DEVAGENTICS_HOME="$ROOT/da" DEVAGENTICS_DEVWS="$ROOT/bin/devws" DEVAGENTICS_TMUX="$ROOT/bin/tmux"
+# check.sh runs the suites side by side, which loads the machine: the
+# busy-machine gate (host_load.rs) would refuse the agents this test starts.
+export DEVAGENTICS_HOST_CHECK=off
 export DEVWS_NOTIFY_COMMAND=true DEVWS_AUTO_RESTORE=0 DEVWS_HOME="$ROOT/devws"
 unset TMUX
 

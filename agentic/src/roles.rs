@@ -161,6 +161,10 @@ pub struct Role {
     /// approve (references.rs).
     #[serde(default)]
     pub shows_references: bool,
+    /// Skills it always carries: their text is added to its instructions
+    /// when it starts (skills.rs).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
 }
 
 /// Another program for the same role: `[fallback]` in a role's settings.
@@ -269,6 +273,8 @@ struct FrontMatter {
     alternatives: Vec<Fallback>,
     #[serde(default)]
     references: bool,
+    #[serde(default)]
+    skills: Vec<String>,
 }
 
 const FENCE: &str = "+++";
@@ -329,6 +335,7 @@ pub(crate) fn parse(name: &str, text: &str, source: Source, origin: &str) -> Res
         fallback: front.fallback,
         alternatives: front.alternatives,
         shows_references: front.references,
+        skills: front.skills,
     })
 }
 
@@ -565,57 +572,69 @@ pub fn naming_legacy_commands(roles: &Roles) -> Vec<String> {
         .collect()
 }
 
-/// Installs the specialist samples. A role the user does not have is
-/// written; one installed earlier and never edited is replaced by the new
-/// sample; one the user edited, or wrote, is never touched.
+/// Installs the specialist samples, each naming the skills it carries
+/// (skills.rs) instead of holding their text, so a repo's own standards
+/// replace the built-in ones. A role the user does not have is written; one
+/// installed earlier and never edited is replaced by the new sample; one the
+/// user edited, or wrote, is never touched.
 pub fn provision_specialists(home: &Home) -> Result<()> {
     use std::io::Write;
     let folder = home.roles_dir();
     fs::create_dir_all(&folder)?;
-    let reviewer_standards = format!(
-        "{}\n{}",
-        include_str!("../roles/standards/frontend.md"),
-        include_str!("../roles/standards/backend.md")
-    );
-    for (name, template, domain) in [
-        ("planner", include_str!("../roles/samples/planner.md"), ""),
+    let expert_skills = [
+        "backend-standards",
+        "frontend-standards",
+        "acceptance-tests",
+    ];
+    for (name, template, skills) in [
+        (
+            "planner",
+            include_str!("../roles/samples/planner.md"),
+            &[][..],
+        ),
         (
             "backend-data",
             include_str!("../roles/samples/backend-data.md"),
-            include_str!("../roles/standards/backend.md"),
+            &["backend-standards", "acceptance-tests"][..],
         ),
         (
             "api-integration",
             include_str!("../roles/samples/api-integration.md"),
-            include_str!("../roles/standards/backend.md"),
+            &["backend-standards", "acceptance-tests"][..],
         ),
         (
             "frontend-ui",
             include_str!("../roles/samples/frontend-ui.md"),
-            include_str!("../roles/standards/frontend.md"),
+            &["frontend-standards", "acceptance-tests"][..],
         ),
         (
             "documentation",
             include_str!("../roles/samples/documentation.md"),
-            "",
+            &[][..],
         ),
         (
             "code-reviewer",
             include_str!("../roles/samples/code-reviewer.md"),
-            reviewer_standards.as_str(),
+            &[
+                "backend-standards",
+                "frontend-standards",
+                "acceptance-tests",
+                "reviewing-a-candidate",
+            ][..],
         ),
-        ("infra", include_str!("../roles/samples/infra.md"), ""),
+        (
+            "infra",
+            include_str!("../roles/samples/infra.md"),
+            &["runner-images"][..],
+        ),
         (
             "expert",
             include_str!("../roles/samples/expert.md"),
-            reviewer_standards.as_str(),
+            &expert_skills[..],
         ),
     ] {
         let path = folder.join(format!("{name}.md"));
-        let body = format!(
-            "{template}\n{}\n{domain}",
-            include_str!("../roles/standards/shared.md")
-        );
+        let body = with_skills(template, skills);
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -635,6 +654,19 @@ pub fn provision_specialists(home: &Home) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A role template with `skills = [...]` added to its settings.
+fn with_skills(template: &str, skills: &[&str]) -> String {
+    if skills.is_empty() {
+        return template.to_string();
+    }
+    let names: Vec<String> = skills.iter().map(|name| format!("\"{name}\"")).collect();
+    let line = format!("skills = [{}]\n", names.join(", "));
+    match template.strip_prefix("+++\n") {
+        Some(rest) => format!("+++\n{line}{rest}"),
+        None => template.to_string(),
+    }
 }
 
 #[cfg(test)]
