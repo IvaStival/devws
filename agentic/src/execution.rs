@@ -550,11 +550,72 @@ pub struct CheckCard {
 pub const SLICE_ITEMS: usize = 3;
 /// A check card has at most this many steps.
 pub const CHECK_STEPS: usize = 5;
+/// A plan revision as builds before `RevisionFile` kept it: the whole
+/// previous plan inline. Still read, because a process running an older build
+/// after an upgrade keeps adding these; the next transaction moves them out
+/// (`move_inline_revisions`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Revision {
     pub previous: Application,
     pub reason: String,
     pub affected: Vec<String>,
+}
+
+/// A plan revision. The previous plan is in its own file, `file` relative to
+/// the task's folder: a copy per revision in state.json made every read and
+/// write of it carry them all.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RevisionFile {
+    pub file: String,
+    pub reason: String,
+    pub affected: Vec<String>,
+}
+
+/// The folder, in the task's, that holds the previous plan of each revision.
+const REVISIONS_FOLDER: &str = "application-revisions";
+
+/// Writes `previous` to its own file, then records the revision. Named by
+/// position as well as revision number: one revision can be proposed twice.
+fn record_revision(
+    task_folder: &std::path::Path,
+    state: &mut crate::state::State,
+    previous: &Application,
+    reason: String,
+    affected: Vec<String>,
+) -> Result<()> {
+    let file = format!(
+        "{REVISIONS_FOLDER}/{:04}-r{}.json",
+        state.application_revision_files.len(),
+        previous.revision
+    );
+    let path = task_folder.join(&file);
+    std::fs::create_dir_all(task_folder.join(REVISIONS_FOLDER))
+        .with_context(|| format!("creating {}", task_folder.join(REVISIONS_FOLDER).display()))?;
+    std::fs::write(&path, serde_json::to_vec_pretty(previous)?)
+        .with_context(|| format!("writing {}", path.display()))?;
+    state.application_revision_files.push(RevisionFile {
+        file,
+        reason,
+        affected,
+    });
+    Ok(())
+}
+
+/// Moves the revisions an older build kept inline to their own files.
+pub(crate) fn move_inline_revisions(
+    task_folder: &std::path::Path,
+    state: &mut crate::state::State,
+) -> Result<()> {
+    for revision in std::mem::take(&mut state.application_revisions) {
+        record_revision(
+            task_folder,
+            state,
+            &revision.previous,
+            revision.reason,
+            revision.affected,
+        )?;
+    }
+    Ok(())
 }
 
 fn text(value: &str, name: &str) -> Result<()> {
@@ -1369,11 +1430,14 @@ pub fn store(task: &Task, mut proposal: Application, reason: &str) -> Result<Vec
                 );
             }
         }
-        tx.state.application_revisions.push(Revision {
-            previous: old.clone(),
-            reason: reason.into(),
-            affected: affected.iter().cloned().collect(),
-        });
+        let previous = old.clone();
+        record_revision(
+            task.dir(),
+            &mut tx.state,
+            &previous,
+            reason.into(),
+            affected.iter().cloned().collect(),
+        )?;
         tx.state.application_proposal = Some(proposal);
         tx.log(
             Kind::Plan,
@@ -3425,6 +3489,72 @@ pub mod tests {
             (&next.goal, &next.milestones),
             (&base.goal, &base.milestones)
         );
+    }
+
+    fn revision_file(task: &Task, revision: &RevisionFile) -> Application {
+        let text = std::fs::read_to_string(task.dir().join(&revision.file)).unwrap();
+        serde_json::from_str(&text).unwrap()
+    }
+
+    // A copy of the whole previous plan per revision made one task's
+    // state.json 290 MB, read and written in full on every change.
+    #[test]
+    fn a_revision_keeps_the_previous_plan_in_its_own_file() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, _repo) = crate::board::tests::started(&directory);
+        let before = task.state().unwrap().application;
+        store(&task, baseline(), "first").unwrap();
+
+        let state = task.state().unwrap();
+        assert!(state.application_revisions.is_empty());
+        let [revision] = state.application_revision_files.as_slice() else {
+            panic!("one revision: {:?}", state.application_revision_files);
+        };
+        assert_eq!(revision.file, "application-revisions/0000-r0.json");
+        assert_eq!(revision.reason, "first");
+        assert_eq!(revision_file(&task, revision), before);
+        let saved = std::fs::read_to_string(task.dir().join("state.json")).unwrap();
+        assert!(!saved.contains("\"previous\""), "no plan copy in the state");
+    }
+
+    // A process still running an older build after an upgrade keeps adding
+    // revisions the old way; the next change moves them out.
+    #[test]
+    fn revisions_kept_in_the_state_by_an_older_build_move_to_files() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, _repo) = crate::board::tests::started(&directory);
+        let mut older = baseline();
+        older.revision = 7;
+        let path = task.dir().join("state.json");
+        let mut written: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        written["application_revisions"] = serde_json::json!([{
+            "previous": older, "reason": "older build", "affected": ["S01-B01"],
+        }]);
+        std::fs::write(&path, written.to_string()).unwrap();
+
+        task.transaction(|tx| {
+            tx.state.paused = true;
+            Ok(())
+        })
+        .unwrap();
+
+        let state = task.state().unwrap();
+        assert!(state.application_revisions.is_empty());
+        assert_eq!(
+            state.application_revision_files,
+            [RevisionFile {
+                file: "application-revisions/0000-r7.json".into(),
+                reason: "older build".into(),
+                affected: vec!["S01-B01".into()],
+            }]
+        );
+        assert_eq!(
+            revision_file(&task, &state.application_revision_files[0]),
+            older
+        );
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("application_revisions\""));
     }
 
     #[test]
