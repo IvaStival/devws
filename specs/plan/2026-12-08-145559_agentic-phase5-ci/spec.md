@@ -2,7 +2,7 @@
 
 - **Date:** 08-12-2026
 - **Branch:** `feat/agentic-ci`, stacked on `feat/agentic-architecture`
-- **Status:** Executed locally; first run on GitHub pending
+- **Status:** Executed; green on GitHub
 
 ## Context
 
@@ -40,5 +40,5 @@ devAgentics's real container-isolation tests (`runner.rs`, `docker_tests`) are `
 ## Success Criteria
 
 - [x] The workflow is valid YAML with jobs `check` and `isolation`.
-- [ ] The first pull request run is green on macOS and Ubuntu.
-- [ ] The `isolation` job passes `docker_tests`.
+- [x] Green on macOS and Ubuntu (run 48142949104), after the fixes the first runs asked for.
+- [x] The `isolation` job passes `docker_tests` (rootless Docker with the cgroupfs driver).
