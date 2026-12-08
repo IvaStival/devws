@@ -24,14 +24,21 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # Homebrew on both systems, as the Brewfile: Ubuntu's own fzf is too
+      # old for devws (--id-nth), and tmuxinator starts every workspace.
       - name: Tools on macOS
         if: runner.os == 'macOS'
-        run: brew install tmux zsh zstd jq fzf neovim
+        run: brew install tmux tmuxinator zsh zstd jq fzf neovim
       - name: Tools on Linux
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y tmux zsh zstd jq fzf neovim ruby sqlite3 lsof
+          sudo apt-get install -y zsh ruby sqlite3 lsof locales
+          # The header test reads numbers under a pt_BR locale.
+          sudo locale-gen pt_BR.UTF-8
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          brew install tmux tmuxinator zstd jq fzf neovim
+          echo "/home/linuxbrew/.linuxbrew/bin" >> "$GITHUB_PATH"
       # Tests make commits; a runner has no git identity of its own.
       - name: Git identity
         run: |
@@ -50,9 +57,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Rootless Docker
+        id: docker
         uses: docker/setup-docker-action@v4
         with:
           rootless: true
+      # devAgentics looks for a rootless daemon at $XDG_RUNTIME_DIR/docker.sock,
+      # as `dockerd-rootless` puts it; the action puts it elsewhere.
+      - name: The daemon where devAgentics looks
+        run: |
+          socket="${{ steps.docker.outputs.sock }}"
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR, the action's socket: $socket"
+          mkdir -p "$XDG_RUNTIME_DIR"
+          ln -sf "${socket#unix://}" "$XDG_RUNTIME_DIR/docker.sock"
       - name: Git identity
         run: |
           git config --global user.name "devws ci"
