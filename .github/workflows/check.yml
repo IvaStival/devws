@@ -75,6 +75,15 @@ jobs:
           git config --global user.email "ci@devws.invalid"
       # The runner never pulls: the test image is pulled here and named by
       # its exact ID, as a user's would be.
+      # What the daemon allows a container (the runner's limits need cgroup
+      # delegation): shown, so a refusal reads in the log.
+      - name: The runner's container flags on this daemon
+        run: |
+          docker info --format '{{.SecurityOptions}} cgroup {{.CgroupVersion}} {{.CgroupDriver}}'
+          docker pull -q alpine:3.20
+          docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --pids-limit=128 --memory=512m --memory-swap=512m \
+            --cpus=1 --user 0:0 alpine:3.20 true && echo "the runner's flags work"
       - name: Container isolation tests
         working-directory: agentic
         run: |

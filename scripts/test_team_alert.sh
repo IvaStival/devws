@@ -186,12 +186,15 @@ test_no_alert_while_a_team_workspace_is_on_screen_or_turned_off() {
   reset
   task_state false 0
   pane_states done done
-  TMUX='' on_a_terminal "$REAL_TMUX" -L "$SOCKET" attach -t dev-app-feat-x-floor >/dev/null 2>&1 &
+  # An input that stays open: without one (CI), `script` ends at once and
+  # the client detaches before the check.
+  TMUX='' on_a_terminal "$REAL_TMUX" -L "$SOCKET" attach -t dev-app-feat-x-floor >/dev/null 2>&1 < <(sleep 30) &
   local attempt
   for attempt in $(seq 1 30); do
     [ -n "$(tmux list-clients 2>/dev/null)" ] && break
     sleep 0.2
   done
+  [ -n "$(tmux list-clients 2>/dev/null)" ] || fail "no client attached to the floor workspace: the test needs a terminal (script)"
   quiet_for 21
   sweep
   [ "$(alerts)" = 0 ] || fail "alerted while the floor is on screen: $(notifications)"
