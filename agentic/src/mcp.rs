@@ -471,6 +471,8 @@ fn effect(name: &str) -> Option<Effect> {
         | "git_diff"
         | "escalate"
         | "switch_leader"
+        | "pair"
+        | "reset_seat"
         | "authorize_action" => Some(Effect::System),
         _ => None,
     }
@@ -1935,6 +1937,16 @@ mod tests {
             json!({"kind": "digest", "title": "x", "body": "y"}),
         );
         assert!(failed, "a digest is devAgentics' own: {text}");
+    }
+
+    #[test]
+    fn every_leader_tool_has_an_effect() {
+        // A tool without one is logged as unknown_tool and its description
+        // says nothing about what it may change.
+        for tool in tools() {
+            let name = tool["name"].as_str().unwrap();
+            assert!(effect(name).is_some(), "{name} has no effect");
+        }
     }
 
     #[test]
