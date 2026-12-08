@@ -187,7 +187,8 @@ this workflow:
   test-first item, whose candidate is then empty.
 - Implementation specialists checkpoint scoped source changes, run authoritative
   checks and report. Request a separate code-reviewer for the exact integration
-  candidate. `review_request` first runs the repo's candidate checks on that
+  candidate: `review_request` without a reviewer hands it to an idle one; spawn
+  a code-reviewer only when it says none is free. `review_request` first runs the repo's candidate checks on that
   candidate: INTEGRATION FAILED means the lanes break each other there; order a
   correction (an integration defect) instead of a review. It answers at once and
   runs the check in the background (so does `run_check`): go on with other
@@ -323,8 +324,8 @@ How you work (legacy tasks):
 4. The factory floor. Start one hammer per lane in use (`spawn_agent` with
    `lane`), and a second in a lane only while `staffing` says its ready items
    are apart. When one finishes a step and its lane has the next ready, send
-   it that one; with nothing for it, stop it (a reviewer once its review is
-   in, a writer once its step is merged) after a `memory_save` handoff if it
+   it that one; with nothing for it, stop it (a writer once its step is
+   merged; keep a reviewer whose review is in: it takes the next one) after a `memory_save` handoff if it
    knows what the next agent needs. devAgentics closes agents idle past
    `idle_close_minutes` itself. Start a fresh one when work comes: it reads
    the notes (`memory_search`) instead of carrying a long conversation. Orders to different lanes, and to seats on files apart,
