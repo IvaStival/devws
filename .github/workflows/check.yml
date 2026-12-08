@@ -1,0 +1,67 @@
+# The merge gate, on both systems devws runs on (CLAUDE.md: scripts/check.sh
+# must pass before a change is merged), and devAgentics's container
+# isolation tests, which `cargo test` skips without a rootless Docker.
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Tools on macOS
+        if: runner.os == 'macOS'
+        run: brew install tmux zsh zstd jq fzf neovim
+      - name: Tools on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tmux zsh zstd jq fzf neovim ruby sqlite3 lsof
+      # Tests make commits; a runner has no git identity of its own.
+      - name: Git identity
+        run: |
+          git config --global user.name "devws ci"
+          git config --global user.email "ci@devws.invalid"
+      - name: scripts/check.sh
+        # A shared runner is often loaded: agents would wait for room.
+        env:
+          DEVAGENTICS_HOST_CHECK: "off"
+        run: scripts/check.sh
+
+  isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Rootless Docker
+        uses: docker/setup-docker-action@v4
+        with:
+          rootless: true
+      - name: Git identity
+        run: |
+          git config --global user.name "devws ci"
+          git config --global user.email "ci@devws.invalid"
+      # The runner never pulls: the test image is pulled here and named by
+      # its exact ID, as a user's would be.
+      - name: Container isolation tests
+        working-directory: agentic
+        run: |
+          docker pull alpine:3.20
+          export DEVAGENTICS_TEST_IMAGE="$(docker image inspect --format '{{.Id}}' alpine:3.20)"
+          cargo test -- --ignored docker_tests
