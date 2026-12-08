@@ -286,7 +286,7 @@ Every key:
 | `id` | required | The task id. Also the folder name |
 | `branch` | required | The task branch. Accepted work merges into it |
 | `workspace` | required | The devws session of the leader's workspace |
-| `max_agents` | 6 | How many agents may run at once. Writers and read-only agents each get this many places (`State::live_agents`) |
+| `max_agents` | 3 | How many agents may run at once. Writers and read-only agents each get this many places (`State::live_agents`) |
 | `max_attempts` | 5 | How many orders a step gets. A review that asks for changes counts too. Then devAgentics waits and gives one more try. Then the step is exhausted |
 | `max_seats` | 2 | How many writers one lane may have at once. Each gets its own seat (`lanes::seat`) |
 | `idle_close_minutes` | 30 | Minutes an agent may sit with nothing open before it is closed (`idle.rs`). 0 never closes it |

@@ -421,7 +421,7 @@ pub fn start_task_with_workflow(
                     id: id.clone(),
                     branch: branch.clone(),
                     workspace: session_name(&folder),
-                    max_agents: 3,
+                    max_agents: crate::task::DEFAULT_MAX_AGENTS,
                     max_attempts: crate::task::DEFAULT_MAX_ATTEMPTS,
                     max_seats: crate::task::DEFAULT_MAX_SEATS,
                     idle_close_minutes: crate::task::DEFAULT_IDLE_CLOSE_MINUTES,

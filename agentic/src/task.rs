@@ -8,7 +8,9 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 
-const DEFAULT_MAX_AGENTS: usize = 6;
+/// One default for a new task and for a `task.toml` without the key: they
+/// used to differ (3 and 6), and the docs had to explain both.
+pub const DEFAULT_MAX_AGENTS: usize = 3;
 
 fn default_max_agents() -> usize {
     DEFAULT_MAX_AGENTS

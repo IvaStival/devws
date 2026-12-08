@@ -349,7 +349,7 @@ other than the task's first opens a workspace of its own (`Team::launch`).
 `Team::spawn_agent_on` enforces, under the control lock: an isolated runner
 that passed its preflight (`workflow::block_unverified_runner`); the task not
 paused; an approved plan before any role that writes; a free place
-(`max_agents`, 6 by default, counted separately for writers and read-only
+(`max_agents`, 3 by default, counted separately for writers and read-only
 agents); a lane for a writer when its repo has lanes, and no lane for a
 reader; a machine that isn't busy (`host_load::busy_now`). The agent is
 reserved in the state before its pane opens, so two spawns can't both pass.
