@@ -1,3 +1,7 @@
++++
+description = "Backend conventions: thin entry points, typed DTOs, transactions, idempotent jobs, access checks"
+roles = ["backend-data", "api-integration", "code-reviewer", "expert"]
++++
 # Backend conventions
 
 Adapted from maestro; follow the target repository's real architecture.

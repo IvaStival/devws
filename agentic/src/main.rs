@@ -52,6 +52,7 @@ mod reviews;
 mod roles;
 mod runner;
 mod seen;
+mod skills;
 mod slices;
 mod specs;
 mod start;
@@ -182,6 +183,11 @@ enum Command {
     Role {
         #[command(subcommand)]
         action: RoleAction,
+    },
+    /// The skills agents are offered: built in, yours and the repo's
+    Skill {
+        #[command(subcommand)]
+        action: SkillAction,
     },
     /// Team agents on opencode: the switches and the models
     Opencode {
@@ -445,6 +451,24 @@ enum TaskAction {
     },
     /// The tasks
     List,
+}
+
+#[derive(Subcommand)]
+enum SkillAction {
+    /// Every skill: its name, where it comes from, what it is for and when
+    /// it is offered
+    List {
+        /// A repo whose own `.devws/skills` count
+        #[arg(long)]
+        repo: Option<PathBuf>,
+    },
+    /// A skill's whole text
+    Show {
+        name: String,
+        /// A repo whose own `.devws/skills` count
+        #[arg(long)]
+        repo: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1025,6 +1049,22 @@ fn run() -> Result<()> {
             }
             TaskAction::List => println!("{}", task_list(&home)?),
         },
+        Command::Skill {
+            action: SkillAction::List { repo },
+        } => {
+            print!(
+                "{}",
+                skills::Skills::load(&home, repo.as_deref())?.listing()
+            );
+        }
+        Command::Skill {
+            action: SkillAction::Show { name, repo },
+        } => {
+            print!(
+                "{}",
+                skills::Skills::load(&home, repo.as_deref())?.show(&name)?
+            );
+        }
         Command::Role {
             action: RoleAction::List { repo },
         } => {
