@@ -1834,6 +1834,7 @@ pub fn entries(
         }));
     }
     if view == View::Usage {
+        entries.extend(team_history_entries(board));
         let mut ids: Vec<String> = if board.accounts.is_empty() {
             vec!["account:none".into()]
         } else {
@@ -1910,12 +1911,7 @@ fn human(count: u64) -> String {
 }
 
 fn dollars(usage: &Usage) -> String {
-    let sign = if usage.unpriced { "+" } else { "" };
-    if usage.cost < 10.0 {
-        format!("${:.2}{sign}", usage.cost)
-    } else {
-        format!("${:.0}{sign}", usage.cost)
-    }
+    money(usage.cost, usage.unpriced)
 }
 
 fn usage_line(name: &str, usage: &Usage, name_width: usize, style: Style) -> Line<'static> {
@@ -1929,6 +1925,99 @@ fn usage_line(name: &str, usage: &Usage, name_width: usize, style: Style) -> Lin
             dollars(usage)
         )),
     ])
+}
+
+/// $1.23 below $10, then whole dollars; `+` when a model had no price.
+fn money(cost: f64, unpriced: bool) -> String {
+    let sign = if unpriced { "+" } else { "" };
+    if cost < 10.0 {
+        format!("${cost:.2}{sign}")
+    } else {
+        format!("${cost:.0}{sign}")
+    }
+}
+
+/// TEAM USAGE: the team's whole use from every log, the workers' too, by
+/// period: in all, per agent (most used first) and per model. Nothing until
+/// devws has answered.
+fn team_history_entries(board: &Board) -> Vec<Entry> {
+    use crate::board_usage::PERIODS;
+    let Some(history) = &board.team_history else {
+        return Vec::new();
+    };
+    let mut entries = vec![Entry::section("TEAM USAGE", None)];
+    let agents = history.names("agent");
+    let models = history.names("model");
+    let width = agents
+        .iter()
+        .chain(&models)
+        .map(|name| name.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(12)
+        + 2;
+    let header: String = PERIODS
+        .iter()
+        .map(|(_, title)| format!("{title:<16}"))
+        .collect();
+    entries.push(Entry::text(
+        "history:periods".into(),
+        format!("{:width$}{header}", ""),
+        String::new(),
+        false,
+    ));
+    let row = |section: &str, name: &str, label: &str| {
+        let cells: String = PERIODS
+            .iter()
+            .map(|(period, _)| match history.get(section, name, period) {
+                Some(row) if row.tokens > 0 => {
+                    format!(
+                        "{:<16}",
+                        format!("{} {}", money(row.cost, row.unpriced), human(row.tokens))
+                    )
+                }
+                _ => format!("{:<16}", "·"),
+            })
+            .collect();
+        let text = format!("{label:<width$}{cells}");
+        Entry::text(
+            format!("history:{section}:{name}"),
+            text.clone(),
+            text,
+            false,
+        )
+    };
+    entries.push(row("total", "team", "whole team"));
+    entries.push(Entry::text(
+        "history:agents".into(),
+        "per agent".into(),
+        String::new(),
+        false,
+    ));
+    entries.extend(
+        agents
+            .iter()
+            .map(|agent| row("agent", agent, &format!("  {agent}"))),
+    );
+    entries.push(Entry::text(
+        "history:models".into(),
+        "per model".into(),
+        String::new(),
+        false,
+    ));
+    entries.extend(
+        models
+            .iter()
+            .map(|model| row("model", model, &format!("  {model}"))),
+    );
+    entries.push(Entry::text(
+        "history:note".into(),
+        "every log of the leader and the workers, at API prices (+: a model without a price)"
+            .into(),
+        String::new(),
+        false,
+    ));
+    entries
 }
 
 fn usage_lines(board: &Board) -> Vec<Line<'static>> {

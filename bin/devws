@@ -122,9 +122,14 @@ devws() {
   fi
 
   # Every workspace's, team's and account's token usage, from the agents' own
-  # logs: today, 7 and 30 days, all time (usage_history.sh).
+  # logs: today, 7 and 30 days, all time (usage_history.sh); `usage team
+  # <task>` one agent team's, for its board.
   if [[ "${1:-}" == "usage" ]]; then
-    "$HOME/.tmuxinator/usage_history.sh" show
+    if [[ "${2:-}" == "team" ]]; then
+      "$HOME/.tmuxinator/usage_history.sh" team "${3:-}"
+    else
+      "$HOME/.tmuxinator/usage_history.sh" show
+    fi
     return
   fi
 
