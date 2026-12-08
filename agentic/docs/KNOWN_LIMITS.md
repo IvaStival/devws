@@ -74,6 +74,8 @@ flowchart TB
 | `scripts/check.sh` skips the Rust crates when `cargo` is not found, and `test_agentic_cross.sh` skips without cargo | On such a machine the gate passes without any Rust test | `scripts/check.sh`, `scripts/test_agentic_cross.sh` |
 | A suite that fails beside others runs again alone, and passing alone counts | A timing-dependent failure under load is reported but does not fail the gate | `scripts/check.sh` |
 | CI runs the gate with `DEVAGENTICS_HOST_CHECK=off`, on GitHub's shared runners | The busy-machine wait is not exercised there; it is tested with stubs | `.github/workflows/check.yml` |
+| An approval carried over to a moved base (`[reviews] carry_over`, off by default) is not read again by a reviewer | Only the candidate checks test the new combination; the pull requests list each such step under "Approvals carried over", and `bench` counts them beside escaped defects | `reviews::carry`, `prs::carried_over_section` |
+| After a lane's catch-up merge, the order's own check evidence is of the old head | An approval carries over only once the order's checks ran again on the new head; until then the leader gets a fresh review | `reviews::bind`, `reviews::evidence_at` |
 | A repo without `candidate` check profiles merges reviewed work untested in combination | Two lanes that pass alone can break together, found only at the milestone; `application_workflow status` warns | `workflow::status`, `check_profiles.rs` |
 | The legacy workflow is kept for tasks from before the reviewed one: interactive panes, `devagentics report`, a host check command, merge on accept with no separate review | Old tasks keep weaker guarantees until adopted (`application_workflow adopt`) | `execution::Workflow::Legacy`, `workflow::call` (`adopt`) |
 

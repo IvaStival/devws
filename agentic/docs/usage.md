@@ -693,7 +693,15 @@ leader is asked to start one. In `task.toml`:
 [reviews]              # optional; these are the defaults, 0 turns one off
 nudge_minutes = 20
 reassign_minutes = 40
+carry_over = false     # true: an approval survives a base that moved beside it
 ```
+
+With `carry_over = true`, an approval that went stale only because other
+work merged into the task branch stands for the new candidate. That needs
+the same change, no file in common with that work, and passing candidate
+checks (the repo must have some). No reviewer reads the new combination, so
+each such step is listed in the pull requests under "Approvals carried
+over", and `devagentics bench report` counts them.
 
 ## Reliable execution
 

@@ -29,6 +29,10 @@ pub struct Report {
     /// Reviews that ended without a verdict: their reviewer went quiet, was
     /// lost or was stopped (`reviews::abandon`). Not counted in `reviews`.
     pub reviews_abandoned: u64,
+    /// Approvals carried over to a moved base without a reviewer
+    /// (`reviews::carry`). Not counted in `reviews`: compare them with
+    /// `escaped_defects`.
+    pub carried_reviews: u64,
     /// Light items the leader accepted on its reason, without a reviewer.
     pub light_acceptances: u64,
     /// Items by the rigor they are routed at now.
@@ -334,11 +338,11 @@ fn escaped_defects(state: &State, log: &[Entry]) -> BTreeMap<String, u64> {
 
 fn review_rounds_per_reviewed_step(state: &State) -> Option<f64> {
     let mut rounds: BTreeMap<&str, u64> = BTreeMap::new();
-    for review in state
-        .reviews
-        .iter()
-        .filter(|review| review.verdict.is_some() && review.reviewer != crate::state::LEADER)
-    {
+    for review in state.reviews.iter().filter(|review| {
+        review.verdict.is_some()
+            && review.reviewer != crate::state::LEADER
+            && !state.carried_reviews.contains_key(&review.id)
+    }) {
         if let Some(order) = state.orders.iter().find(|order| order.id == review.order) {
             *rounds.entry(&order.step).or_default() += 1;
         }
@@ -401,9 +405,14 @@ pub fn build(
         reviews: state
             .reviews
             .iter()
-            .filter(|review| review.verdict.is_some() && review.reviewer != crate::state::LEADER)
+            .filter(|review| {
+                review.verdict.is_some()
+                    && review.reviewer != crate::state::LEADER
+                    && !state.carried_reviews.contains_key(&review.id)
+            })
             .count() as u64,
         reviews_abandoned: state.abandoned_reviews.len() as u64,
+        carried_reviews: state.carried_reviews.len() as u64,
         light_acceptances: state
             .reviews
             .iter()
@@ -670,6 +679,10 @@ fn lines(report: &Report) -> Vec<(String, String)> {
         (
             "reviews abandoned (quiet or gone reviewer)".into(),
             report.reviews_abandoned.to_string(),
+        ),
+        (
+            "approvals carried over (base moved)".into(),
+            report.carried_reviews.to_string(),
         ),
         (
             "light acceptances (no reviewer)".into(),

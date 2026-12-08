@@ -416,6 +416,114 @@ fn candidate_configuration(
     Ok((profiles, signature))
 }
 
+/// The repo has candidate checks for this lane: what re-tests a combination
+/// nobody re-read before an approval may carry over to it.
+pub fn has_candidate_checks(task: &Task, repo: &str, lane: Option<&str>) -> Result<bool> {
+    Ok(!candidate_configuration(task, repo, lane, false)?
+        .0
+        .is_empty())
+}
+
+/// Two ends of a step's change: the task branch it merges into, and the
+/// lane head it merges.
+#[derive(Clone, Copy, Debug)]
+pub struct Ends<'a> {
+    pub target: &'a str,
+    pub source: &'a str,
+}
+
+/// Whether the step's change between `reviewed` and `now` is the same one,
+/// with only its base moved: the lane took no commit of its own (only
+/// catch-up merges of the task branch), its change has the same patch, and
+/// nothing the task branch changed since touches a file of the change. The
+/// refusal says why, for the log.
+pub fn same_change_on_a_moved_base(
+    repo: &std::path::Path,
+    reviewed: Ends,
+    now: Ends,
+) -> Result<std::result::Result<(), String>> {
+    let ancestor = |older: &str, newer: &str| {
+        crate::runner::safe_git(repo, &["merge-base", "--is-ancestor", older, newer]).is_ok()
+    };
+    if !ancestor(reviewed.source, now.source) || !ancestor(reviewed.target, now.target) {
+        return Ok(Err("the lane or the task branch was rewritten".into()));
+    }
+    let own = crate::runner::safe_git(
+        repo,
+        &[
+            "rev-list",
+            "--no-merges",
+            &format!("{}..{}", reviewed.source, now.source),
+            &format!("^{}", now.target),
+        ],
+    )?;
+    if !own.trim().is_empty() {
+        return Ok(Err("the lane has new commits of its own".into()));
+    }
+    if patch_id(repo, reviewed)? != patch_id(repo, now)? {
+        return Ok(Err("the step's change is not the same any more".into()));
+    }
+    let names = |range: String| -> Result<std::collections::BTreeSet<String>> {
+        Ok(
+            crate::runner::safe_git(repo, &["diff", "--name-only", "--no-renames", &range])?
+                .lines()
+                .filter(|line| !line.is_empty())
+                .map(str::to_string)
+                .collect(),
+        )
+    };
+    let moved = names(format!("{}..{}", reviewed.target, now.target))?;
+    let change = names(format!("{}...{}", now.target, now.source))?;
+    let shared: Vec<&String> = moved.intersection(&change).collect();
+    if !shared.is_empty() {
+        return Ok(Err(format!(
+            "the task branch changed files the step changes: {}",
+            shared
+                .iter()
+                .map(|name| name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )));
+    }
+    Ok(Ok(()))
+}
+
+/// `git patch-id --stable` of the step's change: the same for the same
+/// change, whatever its base.
+fn patch_id(repo: &std::path::Path, ends: Ends) -> Result<String> {
+    use std::io::Write;
+    let diff = crate::runner::safe_git(
+        repo,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            &format!("{}...{}", ends.target, ends.source),
+        ],
+    )?;
+    let mut process = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["patch-id", "--stable"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .context("running git patch-id")?;
+    process
+        .stdin
+        .take()
+        .context("git patch-id's input")?
+        .write_all(format!("{diff}\n").as_bytes())?;
+    let output = process.wait_with_output()?;
+    ensure!(output.status.success(), "git patch-id failed");
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_string())
+}
+
 /// Runs the repo's candidate profiles on `candidate` in a disposable runner
 /// workspace of its own (never an agent's identity), without holding the
 /// control lock. None when the repo configures no candidate check. Passing
@@ -584,13 +692,111 @@ pub fn require_candidate_evidence(task: &Task, repo: &str, review: &Review) -> R
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::check_profiles::{Outcome, Phase, RepositoryChecks};
     use crate::checks::tests::{commit_file, repo, run as git};
 
     fn rev(dir: &std::path::Path, what: &str) -> String {
         crate::runner::safe_git(dir, &["rev-parse", what]).unwrap()
+    }
+
+    #[test]
+    fn a_change_whose_base_moved_beside_it_is_the_same_change() {
+        let repo = repo();
+        let dir = repo.path();
+        commit_file(dir, "README.md", "start\n", "start");
+        git(dir, &["checkout", "-q", "-b", "lane"]);
+        commit_file(dir, "back/a.rs", "fn a() {}\n", "the step");
+        git(dir, &["checkout", "-q", "main"]);
+        let reviewed_target = rev(dir, "main");
+        let reviewed_source = rev(dir, "lane");
+        let reviewed = Ends {
+            target: &reviewed_target,
+            source: &reviewed_source,
+        };
+        commit_file(dir, "front/b.ts", "b\n", "another step merged");
+        let target = rev(dir, "main");
+        assert_eq!(
+            same_change_on_a_moved_base(
+                dir,
+                reviewed,
+                Ends {
+                    target: &target,
+                    source: &reviewed_source
+                }
+            )
+            .unwrap(),
+            Ok(())
+        );
+
+        // The lane caught up with the branch: still the same change.
+        git(dir, &["checkout", "-q", "lane"]);
+        git(dir, &["merge", "-q", "--no-edit", "main"]);
+        let caught_up = rev(dir, "lane");
+        assert_eq!(
+            same_change_on_a_moved_base(
+                dir,
+                reviewed,
+                Ends {
+                    target: &target,
+                    source: &caught_up
+                }
+            )
+            .unwrap(),
+            Ok(())
+        );
+
+        // A commit of its own is new work nobody read.
+        commit_file(dir, "back/c.rs", "fn c() {}\n", "more work");
+        let more = rev(dir, "lane");
+        assert_eq!(
+            same_change_on_a_moved_base(
+                dir,
+                reviewed,
+                Ends {
+                    target: &target,
+                    source: &more
+                }
+            )
+            .unwrap(),
+            Err("the lane has new commits of its own".into())
+        );
+    }
+
+    #[test]
+    fn a_base_that_moved_on_the_steps_own_files_needs_a_review() {
+        let repo = repo();
+        let dir = repo.path();
+        commit_file(dir, "back/a.rs", "fn a() {}\n", "start");
+        git(dir, &["checkout", "-q", "-b", "lane"]);
+        commit_file(dir, "back/a.rs", "fn a() { 1 }\n", "the step");
+        git(dir, &["checkout", "-q", "main"]);
+        let reviewed_target = rev(dir, "main");
+        let source = rev(dir, "lane");
+        commit_file(dir, "back/b.rs", "fn b() {}\n", "unrelated");
+        commit_file(
+            dir,
+            "back/a.rs",
+            "fn a() {}\n// note\n",
+            "another step on a.rs",
+        );
+        let target = rev(dir, "main");
+        assert_eq!(
+            same_change_on_a_moved_base(
+                dir,
+                Ends {
+                    target: &reviewed_target,
+                    source: &source
+                },
+                Ends {
+                    target: &target,
+                    source: &source
+                }
+            )
+            .unwrap(),
+            Err("the task branch changed files the step changes: back/a.rs".into())
+        );
     }
 
     /// Merges a lane commit adding `file` into `main` the way devAgentics
@@ -729,7 +935,7 @@ mod tests {
     }
 
     /// A reviewed task's repo with one candidate profile.
-    fn with_candidate_profile(task: &Task, repo: &str) {
+    pub(crate) fn with_candidate_profile(task: &Task, repo: &str) {
         task.transaction(|tx| {
             tx.state.workflow = Workflow::Reviewed;
             Ok(())
