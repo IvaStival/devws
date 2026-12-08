@@ -17,6 +17,23 @@ pub struct PlanPart {
     pub items: Vec<PlanItem>,
     /// What its checks did not verify (`milestones::set_unverified`).
     pub unverified: Vec<String>,
+    /// When the part is a validated slice: where it stands.
+    pub slice: Option<SliceView>,
+}
+
+/// A slice as the board shows it: its status, its check card, the leader's
+/// questions with the user's answers, and the user's verdicts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SliceView {
+    pub status: crate::slices::Status,
+    pub internal: bool,
+    pub check: crate::execution::CheckCard,
+    /// The leader's recommendations it went on (Go).
+    pub assumed: Vec<String>,
+    pub questions: Vec<crate::slices::Question>,
+    pub verdicts: Vec<crate::slices::VerdictRecord>,
+    /// Why its work may not be ordered yet (`slices::hold`).
+    pub waits: Option<String>,
 }
 
 impl PlanPart {
@@ -123,8 +140,40 @@ pub fn parts(state: &State) -> Vec<PlanPart> {
                 .get(id)
                 .cloned()
                 .unwrap_or_default(),
+            slice: slice_view(state, id),
         })
         .collect()
+}
+
+fn slice_view(state: &State, id: &str) -> Option<SliceView> {
+    let milestone = state.application.milestones.get(id)?;
+    let slice = milestone.slice.as_ref()?;
+    let record = state.slices.get(id).cloned().unwrap_or_default();
+    let went_on_recommendations = record
+        .start
+        .as_ref()
+        .is_some_and(|start| start.choice == crate::slices::Choice::Go);
+    let assumed = if went_on_recommendations {
+        record
+            .questions
+            .iter()
+            .map(|question| format!("{} → {}", question.question, question.recommendation))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Some(SliceView {
+        status: crate::slices::status(state, id)?,
+        internal: slice.internal,
+        check: slice.check.clone(),
+        assumed,
+        questions: record.questions,
+        verdicts: record.verdicts,
+        waits: milestone
+            .required
+            .iter()
+            .find_map(|item| crate::slices::hold(state, &state.application, item)),
+    })
 }
 
 fn plan_item(state: &State, id: &str, contract: &Contract) -> PlanItem {
@@ -405,6 +454,31 @@ mod tests {
             part.items[0].helpers.is_empty(),
             "a closed helper is not shown"
         );
+    }
+
+    #[test]
+    fn a_slice_part_carries_its_status_and_a_plain_part_none() {
+        let mut state = state();
+        assert!(parts(&state).iter().all(|part| part.slice.is_none()));
+        let (id, milestone) = state.application.milestones.iter_mut().next().unwrap();
+        let id = id.clone();
+        milestone.slice = Some(crate::execution::Slice {
+            check: crate::execution::CheckCard {
+                expect: vec!["the list shows".into()],
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        state.validated_slices = true;
+        let parts = parts(&state);
+        let slice = parts
+            .iter()
+            .find(|part| part.id == id)
+            .and_then(|part| part.slice.as_ref())
+            .expect("a slice part");
+        assert_eq!(slice.check.expect, vec!["the list shows".to_string()]);
+        assert!(!slice.internal);
+        assert!(slice.verdicts.is_empty());
     }
 
     #[test]

@@ -12,7 +12,7 @@ use crate::watch;
 use anyhow::{Context, Result};
 use ratatui::crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    Event, KeyCode, KeyEventKind, MouseButton, MouseEventKind,
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
 };
 use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
@@ -387,10 +387,36 @@ impl SlicePicker {
 
     fn keys(&self) -> &'static str {
         match (&self.typing, self.checking()) {
-            (Some(_), _) => "type · Enter: send · Esc: back",
+            (Some(_), _) => "Enter: send · Alt+Enter: new line · Esc",
             (None, true) => "y: Yes · c: Change · n: No · Esc",
             (None, false) => "g: Grill me · n: Add a note · o: Go · Esc",
         }
+    }
+
+    /// Alt+Enter or Ctrl+J while a note is typed: Enter sends it. Terminals
+    /// in tmux tell Shift+Enter from Enter only with extended keys.
+    fn new_line(&mut self, key: &KeyEvent) -> bool {
+        let Some((_, text)) = self.typing.as_mut() else {
+            return false;
+        };
+        let is_new_line = match key.code {
+            KeyCode::Enter => key.modifiers.contains(KeyModifiers::ALT),
+            KeyCode::Char('j') => key.modifiers.contains(KeyModifiers::CONTROL),
+            _ => false,
+        };
+        if is_new_line {
+            text.push('\n');
+        }
+        is_new_line
+    }
+
+    /// A paste into the note keeps its lines; nothing is typed otherwise.
+    fn paste(&mut self, pasted: &str) -> bool {
+        let Some((_, text)) = self.typing.as_mut() else {
+            return false;
+        };
+        text.push_str(&pasted.replace("\r\n", "\n").replace('\r', "\n"));
+        true
     }
 
     fn key(&mut self, code: KeyCode) -> Option<Action> {
@@ -438,74 +464,121 @@ impl SlicePicker {
         }
     }
 
-    fn lines(&self) -> Vec<Line<'static>> {
+    /// The menu's lines, each wrapped at `width`, the menu's text width:
+    /// the menu draws its lines as given, and cut ones hid the card's text.
+    fn lines(&self, width: u16) -> Vec<Line<'static>> {
+        let width = usize::from(width.max(1));
         let bold = Style::new().add_modifier(Modifier::BOLD);
         let label = Style::new().fg(Color::DarkGray);
         let key = Style::new().fg(Color::Cyan);
         let mut lines = Vec::new();
-        let mut section = |title: &str, items: &[String]| {
-            if items.is_empty() {
-                return;
-            }
-            lines.push(Line::styled(title.to_string(), label));
-            for item in items {
-                lines.push(Line::raw(format!("  - {item}")));
+        let mut push = |text: &str, style: Style, indent: &str| {
+            for row in wrap_rows(text, width, indent) {
+                lines.push(Line::styled(row, style));
             }
         };
-        section("Open", &self.card.open);
-        section("Do", &self.card.steps);
-        section("Expect", &self.card.expect);
-        section("The leader assumed (look at these)", &self.card.assumed);
-        section("Not verified by the checks", &self.card.unverified);
-        lines.push(Line::raw(""));
-        if self.checking() {
-            lines.push(Line::styled(
+        let sections = [
+            ("Open", &self.card.open),
+            ("Do", &self.card.steps),
+            ("Expect", &self.card.expect),
+            ("The leader assumed (look at these)", &self.card.assumed),
+            ("Not verified by the checks", &self.card.unverified),
+        ];
+        for (title, items) in sections.into_iter().filter(|(_, items)| !items.is_empty()) {
+            push(title, label, "");
+            for item in items {
+                push(&format!("  - {item}"), Style::new(), "    ");
+            }
+        }
+        push("", Style::new(), "");
+        let (question, choices): (&str, [&str; 3]) = if self.checking() {
+            (
                 "Its work passed its checks. Is it right?",
-                bold,
-            ));
-            lines.push(Line::styled("  y  Yes: what builds on it may start", key));
-            lines.push(Line::styled(
-                "  c  Change: your note becomes a small follow-up slice",
-                key,
-            ));
-            lines.push(Line::styled(
-                "  n  No: it is reverted and starts again",
-                key,
-            ));
+                [
+                    "  y  Yes: what builds on it may start",
+                    "  c  Change: your note becomes a small follow-up slice",
+                    "  n  No: it is reverted and starts again",
+                ],
+            )
         } else {
-            lines.push(Line::styled("How do you want to start it?", bold));
-            lines.push(Line::styled(
-                "  g  Grill me: the leader asks its questions first, in its pane",
-                key,
-            ));
-            lines.push(Line::styled("  n  Add a note: a comment is enough", key));
-            lines.push(Line::styled(
-                "  o  Go: the leader goes on its recommendations",
-                key,
-            ));
+            (
+                "How do you want to start it?",
+                [
+                    "  g  Grill me: the leader asks its questions first, in its pane",
+                    "  n  Add a note: a comment is enough",
+                    "  o  Go: the leader goes on its recommendations",
+                ],
+            )
+        };
+        push(question, bold, "");
+        for choice in choices {
+            push(choice, key, "     ");
         }
         if self.confirm_no && self.typing.is_none() {
-            lines.push(Line::styled(
+            push(
                 "Press n again to revert this slice's work; Esc keeps it.",
                 Style::new().fg(Color::Yellow),
-            ));
+                "",
+            );
         }
         if let Some((choice, text)) = &self.typing {
-            let what = if *choice == 'c' {
-                "What to change"
-            } else {
-                "Your note"
-            };
-            lines.push(Line::from(vec![
-                Span::styled(format!("{what}  "), label),
-                Span::styled(
-                    format!("{text}█"),
-                    Style::new().fg(Color::White).bg(Color::Indexed(238)),
-                ),
-            ]));
+            push(
+                if *choice == 'c' {
+                    "What to change"
+                } else {
+                    "Your note"
+                },
+                label,
+                "",
+            );
+            push(
+                &format!("{text}█"),
+                Style::new().fg(Color::White).bg(Color::Indexed(238)),
+                "",
+            );
         }
         lines
     }
+}
+
+/// `text` in rows of at most `width` characters, broken between words; a
+/// word longer than a row is cut. Each of its lines starts a row, an empty
+/// one too, keeping its leading spaces, and a row that continues a line
+/// starts with `indent`.
+fn wrap_rows(text: &str, width: usize, indent: &str) -> Vec<String> {
+    let indent = if indent.chars().count() < width {
+        indent
+    } else {
+        ""
+    };
+    let mut rows = Vec::new();
+    for line in text.split('\n') {
+        let words = line.trim_start_matches(' ');
+        let mut row = line[..line.len() - words.len()].to_string();
+        let mut used = row.chars().count();
+        let mut first = true;
+        for word in words.split(' ') {
+            let length = word.chars().count();
+            if !first && used + 1 + length > width {
+                rows.push(std::mem::replace(&mut row, indent.to_string()));
+                used = indent.chars().count();
+            } else if !first {
+                row.push(' ');
+                used += 1;
+            }
+            first = false;
+            for character in word.chars() {
+                if used >= width {
+                    rows.push(std::mem::replace(&mut row, indent.to_string()));
+                    used = indent.chars().count();
+                }
+                row.push(character);
+                used += 1;
+            }
+        }
+        rows.push(row);
+    }
+    rows
 }
 
 /// The menu where a step's images are answered without the browser: each
@@ -1166,8 +1239,17 @@ impl Interaction {
         }
         .max(1);
         let action = match event {
+            Event::Key(key)
+                if key.kind == KeyEventKind::Press
+                    && self.slice.as_mut().is_some_and(|menu| menu.new_line(&key)) =>
+            {
+                Action::None
+            }
             Event::Key(key) if key.kind == KeyEventKind::Press => {
                 self.key(key.code, board, entries, page)
+            }
+            Event::Paste(text) if self.slice.as_mut().is_some_and(|menu| menu.paste(&text)) => {
+                Action::None
             }
             Event::Paste(text) => {
                 self.paste(&text, entries);
@@ -1329,11 +1411,21 @@ impl Interaction {
             ));
         }
         if let Some(menu) = &self.slice {
+            let lines = menu.lines(board_view::menu_text_width(
+                screen.area.width,
+                screen.area.height,
+            ));
+            // A note longer than the dialog keeps its end, where the cursor is.
+            let focus = if menu.typing.is_some() {
+                lines.len().saturating_sub(1)
+            } else {
+                0
+            };
             map.dialog = Some(board_view::draw_menu(
                 &mut screen,
                 &format!("Slice {} · {}", menu.card.id, menu.card.title),
-                menu.lines(),
-                0,
+                lines,
+                focus,
                 menu.keys(),
                 anchor,
             ));
@@ -2879,6 +2971,96 @@ mod tests {
         assert_eq!(
             SlicePicker::new(card(CardKind::Check)).key(KeyCode::Char('y')),
             Some(Action::SliceVerdict("M01".into(), Verdict::Yes, None))
+        );
+    }
+
+    // A long note sat on one line and ran out of the dialog, and a note could
+    // not have a second line.
+    #[test]
+    fn a_slice_note_takes_several_lines_and_shows_them_all() {
+        use crate::slices::{Card, CardKind, Choice};
+        use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
+        use ratatui::layout::Rect;
+        let dir = tempfile::TempDir::new().unwrap();
+        let (home, devws, task, _repo) = crate::board::tests::started(&dir);
+        let board = load(&task, &devws, &home, &mut UsageReader::new(Duration::ZERO)).unwrap();
+        let card = Card {
+            id: "M01".into(),
+            title: "Device list".into(),
+            kind: CardKind::Start,
+            open: vec![],
+            steps: vec![],
+            expect: vec![],
+            assumed: vec![],
+            unverified: vec![],
+        };
+        let mut ui = Interaction::new(View::Overview);
+        ui.slice = Some(SlicePicker::new(card));
+        let size = Rect::new(0, 0, 40, 30);
+        let key = |code, modifiers| Event::Key(KeyEvent::new(code, modifiers));
+        let mut send = |event| ui.apply(event, &board, &[], size);
+        send(key(KeyCode::Char('n'), KeyModifiers::NONE));
+        for character in "first".chars() {
+            send(key(KeyCode::Char(character), KeyModifiers::NONE));
+        }
+        assert_eq!(
+            send(key(KeyCode::Enter, KeyModifiers::ALT)),
+            Action::None,
+            "Alt+Enter starts a new line"
+        );
+        send(key(KeyCode::Char('j'), KeyModifiers::CONTROL));
+        send(Event::Paste("pasted\r\nlines".into()));
+        assert_eq!(
+            send(key(KeyCode::Enter, KeyModifiers::NONE)),
+            Action::SliceStart(
+                "M01".into(),
+                Choice::Note,
+                Some("first\n\npasted\nlines".into())
+            ),
+            "Ctrl+J is a new line too, and a paste keeps its lines"
+        );
+
+        let mut menu = SlicePicker::new(Card {
+            id: "M01".into(),
+            title: "Device list".into(),
+            kind: CardKind::Check,
+            open: vec![],
+            steps: vec!["Click a bar near the left of Activity, then one on the right".into()],
+            expect: vec![],
+            assumed: vec![],
+            unverified: vec![],
+        });
+        menu.key(KeyCode::Char('c'));
+        menu.paste("the battery percentage must show on every device row\nsecond line");
+        let shown: Vec<String> = menu.lines(20).iter().map(|line| line.to_string()).collect();
+        assert!(
+            shown.iter().all(|line| line.chars().count() <= 20),
+            "every line of the dialog fits, the card's too: {shown:#?}"
+        );
+        let words =
+            |text: &str| -> Vec<String> { text.split_whitespace().map(str::to_string).collect() };
+        let all_words: Vec<String> = shown.iter().flat_map(|line| words(line)).collect();
+        for word in words(
+            "Click a bar near the left of Activity, then one on the right \
+             the battery percentage must show on every device row second line█",
+        ) {
+            assert!(
+                all_words.contains(&word),
+                "{word:?} shows whole: {shown:#?}"
+            );
+        }
+        assert!(
+            shown.iter().any(|line| line.starts_with("  - Click")),
+            "an item keeps its own indent: {shown:#?}"
+        );
+        assert!(
+            shown.iter().any(|line| line.starts_with("    ")),
+            "a wrapped item keeps its indent: {shown:#?}"
+        );
+        assert_eq!(
+            wrap_rows("ab  cd", 3, ""),
+            ["ab ", "cd"],
+            "spaces at a row's end never pass the width"
         );
     }
 

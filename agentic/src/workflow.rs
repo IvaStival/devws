@@ -304,13 +304,36 @@ fn guide(task: &Task, topic: &str) -> Result<Value> {
     let instructions = crate::leader::instructions(task)?;
     let text = crate::roles::part(&instructions, topic)
         .or_else(|| crate::roles::part(crate::roles::LEADER, topic));
-    match text {
-        Some(text) => Ok(json!({"topic": topic, "text": text})),
-        None => anyhow::bail!(
-            "unknown guide topic {topic}; topics: {}",
-            crate::roles::parts(crate::roles::LEADER).join(", ")
-        ),
+    if let Some(text) = text {
+        return Ok(json!({"topic": topic, "text": text}));
     }
+    // The leader's own skills, next to the built-in parts.
+    let skills = crate::skills::for_task(task)?;
+    let leader_skills: Vec<&crate::skills::Skill> = skills
+        .all()
+        .filter(|skill| skill.roles.iter().any(|role| role == crate::state::LEADER))
+        .collect();
+    if let Some(skill) = leader_skills.iter().find(|skill| skill.name == topic) {
+        return Ok(json!({"topic": topic, "skill": true, "text": skill.body}));
+    }
+    if topic == "skills" {
+        let listed: Vec<Value> = leader_skills
+            .iter()
+            .map(|skill| json!({"name": skill.name, "description": skill.description}))
+            .collect();
+        return Ok(json!({"topic": topic, "skills": listed}));
+    }
+    let mut topics: Vec<String> = crate::roles::parts(crate::roles::LEADER)
+        .into_iter()
+        .map(String::from)
+        .collect();
+    topics.push("skills (yours, listed)".into());
+    topics.extend(
+        leader_skills
+            .iter()
+            .map(|skill| format!("{} (your skill: {})", skill.name, skill.description)),
+    );
+    anyhow::bail!("unknown guide topic {topic}; topics: {}", topics.join(", "))
 }
 
 /// Caller must be the leader/user. Worker tools never expose this catalog.
@@ -1763,13 +1786,50 @@ mod tests {
         assert!(execution::store(&task, proposal, "release claim").is_err());
     }
     #[test]
+    fn the_leaders_guide_serves_its_skills() {
+        use crate::skills::tests::skill_text;
+        let dir = tempfile::TempDir::new().unwrap();
+        let (home, _devws, task, _repo) = crate::board::tests::started(&dir);
+        std::fs::create_dir_all(home.skills_dir()).unwrap();
+        std::fs::write(
+            home.skills_dir().join("my-slicing.md"),
+            skill_text(
+                "How I like slices cut",
+                "roles = [\"leader\"]\n",
+                "One screen per slice.",
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            home.skills_dir().join("firmware.md"),
+            skill_text("Firmware", "roles = [\"executor\"]\n", "idf.py"),
+        )
+        .unwrap();
+        let read = guide(&task, "my-slicing").unwrap();
+        assert_eq!(read["text"], "One screen per slice.");
+        let listed = guide(&task, "skills").unwrap();
+        assert_eq!(listed["skills"][0]["name"], "my-slicing");
+        assert_eq!(listed["skills"].as_array().unwrap().len(), 1);
+        let error = guide(&task, "firmware").unwrap_err().to_string();
+        assert!(
+            error.contains("my-slicing (your skill: How I like slices cut)")
+                && error.contains("slices"),
+            "a skill for other roles is not the leader's: {error}"
+        );
+    }
+    #[test]
     fn portable_specialist_roles_never_overwrite_existing_customizations() {
         let root = tempfile::TempDir::new().unwrap();
         let home = crate::home::Home::at(root.path().into());
         crate::roles::provision_specialists(&home).unwrap();
         let path = home.roles_dir().join("backend-data.md");
         let original = std::fs::read_to_string(&path).unwrap();
-        assert!(original.contains("SOLID") && original.contains("database"));
+        // It names its skills instead of holding their text.
+        assert!(
+            original.contains("skills = [\"backend-standards\", \"acceptance-tests\"]")
+                && !original.contains("SOLID"),
+            "{original}"
+        );
         let roles = crate::roles::Roles::load(&home, None).unwrap();
         let infra = roles.get("infra").expect("an infra senior is provisioned");
         assert!(!infra.writes, "infra changes no repo file");
