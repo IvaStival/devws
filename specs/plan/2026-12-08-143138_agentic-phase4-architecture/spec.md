@@ -24,9 +24,7 @@ Phase 4 of the devAgentics improvement roadmap:
    - It becomes the new build after a reinstall.
    - It ends when `dispatcher.stop` asks it to, or when its task folder loses `task.toml`.
    - `task archive` stops it before taking the lock.
-2. **Plan revisions go to an append-only `revisions.jsonl`.**
-   - Revisions an older build left in `state.json` move there on the next transaction.
-   - A failed write may repeat a revision but never loses one.
+2. **Dropped: plan revisions out of `state.json`.** PR #79 does it better (each revision in its own file, a pointer kept in the state, verified 290 MB → 33 MB), so this phase's version (`revisions.jsonl`) was removed from the branch.
 3. **A reviewer's `worker` tool has `check_log`.** It reads the order's checks, or the merge check of exactly the candidate under review (by tree).
 4. **Docs and the `max_agents` default match the code:** 3 everywhere.
 
@@ -34,7 +32,7 @@ Phase 4 of the devAgentics improvement roadmap:
 
 - **One dispatcher per task**, still guaranteed by `watch.lock`. Two boards may both try to start one; the second fails on the lock and exits.
 - **A stop never interrupts a pass**: the dispatcher reads the stop request between passes.
-- **No new settings.** Old builds still read the state (`application_revisions` defaults to empty).
+- **No new settings.**
 - **Not done: persisted stall and idle clocks.** The roadmap planned to save them in the state. The dispatcher now restarts only after a reinstall or a crash, and saving the clocks would write the state every time an agent goes idle, so they stay in memory. KNOWN_LIMITS keeps the note.
 
 ## Files Involved
@@ -44,7 +42,6 @@ Phase 4 of the devAgentics improvement roadmap:
 | `agentic/src/watch.rs` | Status, stop and the ensure-running supervisor; handover and reinstall in `run` |
 | `agentic/src/board_tui.rs` | A supervisor thread instead of the dispatch thread |
 | `agentic/src/archive.rs` | Stop the dispatcher first |
-| `agentic/src/task.rs`, `state.rs`, `execution.rs` | `Tx::record_revision`, migration |
 | `agentic/src/check_logs.rs`, `worker_tools.rs` | `read_for_review`, the `check_log` action |
 | `agentic/src/start.rs` | One `max_agents` default |
 | `agentic/docs/*` | DISPATCHER, BOARD_AND_WEB, STATE, ARCHITECTURE, GLOSSARY, LEADER, usage, CONFIGURATION, WORKERS, REVIEW_AND_MERGE |
@@ -52,7 +49,6 @@ Phase 4 of the devAgentics improvement roadmap:
 ## Success Criteria
 
 - [x] `a_dispatcher_for_good_reports_hands_over_and_stops_when_asked`, `a_dispatcher_ends_when_its_task_is_archived`, `the_leader_is_handed_over_when_asked_or_every_minute` and `the_board_says_when_the_dispatcher_is_down_or_stuck` pass.
-- [x] `revisions_move_out_of_an_old_state_and_new_ones_go_to_their_file` passes. On the real data, `main-2`'s state would go from 10 MB to 4.1 MB.
 - [x] `a_reviewer_reads_the_merge_check_of_its_own_candidate` passes.
 - [x] `test_agentic_cross` passes with a real board starting the dispatcher in the background, a second dispatcher is refused, and no process is left behind.
 - [x] `scripts/check.sh` exits 0.
