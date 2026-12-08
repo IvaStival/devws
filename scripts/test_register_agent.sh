@@ -173,7 +173,8 @@ test_folder_changes_an_agents_folder() {
 test_remove_drops_a_name() {
   reset_env
   register add work claude "~/.claude-work" >/dev/null
-  register remove codex >/dev/null || fail "remove failed"
+  local said
+  said="$(register remove codex 2>&1)" || fail "remove failed: $said"
   register remove claude >/dev/null || fail "removing the default failed"
   [ "$(registry)" = "work|work|work=claude:$HOME/.claude-work" ] || fail "unexpected registry after remove: $(registry)"
   ! register remove work 2>/dev/null || fail "the last agent was removed"

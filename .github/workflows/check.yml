@@ -46,8 +46,11 @@ jobs:
           git config --global user.email "ci@devws.invalid"
       - name: scripts/check.sh
         # A shared runner is often loaded: agents would wait for room.
+        # A runner has no terminal type: tmux refuses to attach a client
+        # without one, and the suites attach clients.
         env:
           DEVAGENTICS_HOST_CHECK: "off"
+          TERM: xterm-256color
         run: scripts/check.sh
 
   isolation:
@@ -61,6 +64,10 @@ jobs:
         uses: docker/setup-docker-action@v4
         with:
           rootless: true
+          # The runner has no systemd user session to start a container's
+          # scope in, so the daemon manages cgroups itself.
+          daemon-config: |
+            {"exec-opts": ["native.cgroupdriver=cgroupfs"]}
       # devAgentics looks for a rootless daemon at $XDG_RUNTIME_DIR/docker.sock,
       # as `dockerd-rootless` puts it; the action puts it elsewhere.
       - name: The daemon where devAgentics looks

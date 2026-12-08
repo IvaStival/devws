@@ -706,7 +706,7 @@ test_the_layout_spreads_the_groups() {
     [ "$(wc -l <<< "$output" | tr -d ' ')" -eq 3 ] || fail "the layout at $width is not three rows"
     while IFS= read -r line; do
       [ "${#line}" -eq "$width" ] || fail "a row at $width is ${#line} wide: '$line'"
-      [ "$(tr -cd '│' <<< "$line" | wc -m | tr -d ' ')" -eq 3 ] ||
+      [ "$(grep -o '│' <<< "$line" | wc -l | tr -d ' ')" -eq 3 ] ||
         fail "a row at $width does not separate four groups: '$line'"
     done <<< "$output"
   done
@@ -757,7 +757,7 @@ test_the_job_group_spans_the_last_two_groups() {
       before="$(sed -n "${row}p" <<< "$plain_rows" | awk -F '│' '{ print $1 "│" $2 "│" }')"
       after="$(awk -F '│' '{ print $1 "│" $2 "│" }' <<< "$line")"
       [ "$before" = "$after" ] || fail "the groups before the job group moved at $width: '$after' was '$before'"
-      [ "$(tr -cd '│' <<< "$line" | wc -m | tr -d ' ')" -eq 2 ] ||
+      [ "$(grep -o '│' <<< "$line" | wc -l | tr -d ' ')" -eq 2 ] ||
         fail "the job group is not one span at $width: '$line'"
     done
     shows "$(sed -n 1p <<< "$spanned_rows")" '│  *⏵ phi-planner → feat/x 0:42' ||
@@ -784,7 +784,7 @@ test_the_layout_leaves_out_the_clock_when_narrow() {
   clock="$(DEVWS_CLOCK_TIME=12:34 "$SCRIPTS/header_clock.sh")"
   output="$({ printf '%s\n' "$clock"; layout_rows; } | "$SCRIPTS/header_layout.sh" 238 5 --optional-first | plain)"
   shows "$(sed -n 1p <<< "$output")" '^ ▀█  ▀▀█ ▄ ▀▀█ █ █ *│ *CPU' || fail "the clock is not first: $output"
-  [ "$(sed -n 1p <<< "$output" | tr -cd '│' | wc -m | tr -d ' ')" -eq 4 ] || fail "the clock is not a group of its own"
+  [ "$(sed -n 1p <<< "$output" | grep -o '│' | wc -l | tr -d ' ')" -eq 4 ] || fail "the clock is not a group of its own"
   output="$({ printf '%s\n' "$clock"; layout_rows; } | "$SCRIPTS/header_layout.sh" 100 5 --optional-first | plain)"
   ! shows "$output" '▀▀█' || fail "a narrow header kept the clock: $output"
   [ "$(sed -n 1p <<< "$output")" = "$(layout_rows | "$SCRIPTS/header_layout.sh" 100 4 | plain | sed -n 1p)" ] ||
