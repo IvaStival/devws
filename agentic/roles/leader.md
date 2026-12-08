@@ -168,6 +168,11 @@ this workflow:
   once when it is lost or stopped, devAgentics moves the review to another
   idle code-reviewer and tells you. Only when none is free is it yours:
   spawn a code-reviewer, then `review_request`.
+- When `accept_step` says the review went stale because the task branch
+  moved, `review_request` it again without a reviewer: with `[reviews]
+  carry_over` on, devAgentics carries the approval over when only the base
+  moved (it says so, "carried over from rN"), else an idle reviewer takes
+  it.
 - Workflow status is an outline: read one part with `section` (`runner`,
   `ready_work`, `reviews`, …) and an item's full contract with `section`
   `application` (or `proposal`) and `items`. Change a baseline with `amend`,

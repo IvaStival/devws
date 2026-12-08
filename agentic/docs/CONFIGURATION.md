@@ -133,6 +133,7 @@ while it holds the defaults. See
 | --- | --- | --- |
 | `nudge_minutes` | `20` | Minutes without a turn before a reviewer is reminded of its pending review, once; `0` is off |
 | `reassign_minutes` | `40` | Minutes without a turn before the review moves to another idle reviewer; `0` is off. A lost or stopped reviewer's review moves at once whatever this says |
+| `carry_over` | `false` | `true`: an approval stands for a new merge candidate when only the base moved: the same change, no file in common with what the branch changed, and the candidate checks pass. Needs candidate check profiles. See [`REVIEW_AND_MERGE.md`](REVIEW_AND_MERGE.md#approval-carry-over-on-a-moved-base) |
 
 ### [budget]
 

@@ -47,6 +47,7 @@
 | **Router** | Code in front of the leader (`router.rs`): it decides which inbox messages wake the leader and when, and makes the two moves the leader's rules fix (a passing report to review, a clean approval accepted when `auto_accept` is on) | "devAgentics sent o12 to review by code-reviewer-3" |
 | **Notice** | An inbox message that needs no reply: it never wakes the leader, who reads it with its next wake | "Merge check for o12 passed; review r40 handed to code-reviewer-3." |
 | **Abandoned review** | A pending review ended without a verdict, because its reviewer went quiet too long, was lost or was stopped. It moves to another idle reviewer, and the gate looks past it | "review r40 abandoned: no verdict from code-reviewer-3 in 40 minutes" |
+| **Carried-over approval** | With `[reviews] carry_over`, an approval that stands for a new merge candidate because only the base moved and the candidate checks passed on it; no reviewer reads it again, and the pull requests list it | "review r52 carried over from r40" |
 | **Handover** | Moving the leader to another account or program, with a saved handoff | Claude to Codex when Claude's week reaches 95% |
 | **Knowledge** | Notes about an area of the code in ai-memory, given to every order in that area | `tasks/main-2/knowledge/apps/knowledge-<stamp>-firmwareimage-getters-after-r527-hash-is-optiona.md` |
 | **History** | The plan, execution plans and decisions committed to `.devagentics/history/<task>/` | `.devagentics/history/main-2/history.json` |

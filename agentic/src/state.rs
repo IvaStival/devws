@@ -39,6 +39,10 @@ pub struct State {
     /// fields, and an older build keeps this one as a newer field.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub abandoned_reviews: std::collections::BTreeMap<String, crate::reviews::Abandon>,
+    /// Approvals carried over to a new merge candidate (reviews.rs
+    /// `carry`): the new review's id, then the review it carries.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub carried_reviews: std::collections::BTreeMap<String, String>,
     /// Pending reviews whose quiet reviewer was nudged once.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub reviews_nudged: std::collections::BTreeSet<String>,

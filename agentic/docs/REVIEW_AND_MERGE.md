@@ -316,6 +316,42 @@ doesn't know. An abandoned review:
 - isn't counted as a review round in `bench`, which counts it under `reviews
   abandoned`.
 
+### Approval carry-over on a moved base
+
+An approval is bound to one exact candidate. Another step merging into the
+task branch, or the lane catching up with it, used to make it stale and
+cost a whole new review, though the step's own change was the same. With
+`[reviews] carry_over = true` (off by default), `review_request` without a
+reviewer (the leader's, or the router's) first asks `reviews::carry_over_from`.
+The approval carries over only when:
+
+| Rule | Why | Code |
+| --- | --- | --- |
+| The order's newest review not abandoned is an independent approval (not a light one) | Only what a reviewer read carries | `reviews::deciding` |
+| The order's contract, revision and base are unchanged | The approval was of that contract | `reviews::carry_over_from` |
+| The repo has candidate check profiles | Something must test the new combination | `integration::has_candidate_checks` |
+| The lane took no commit of its own, only catch-up merges of the task branch | New work is unread work | `integration::same_change_on_a_moved_base` |
+| The step's change has the same patch (`git patch-id --stable`) | A merge resolution that changed it is new work | same |
+| Nothing the task branch changed since touches a file the step changes | Overlap is where combinations break | same |
+
+When it may, a background run (`review_carry_over`) runs the candidate
+checks on the new candidate. When they pass, it records a new review: the
+old one's verdict and findings, bound to the new candidate, its summary
+starting "Carried over from rN". The leader gets "the approval carried over
+as review rM (carried over from rN)", routed as an accept, so the router
+may accept it with `auto_accept`.
+
+Each carried approval stays visible:
+- `State.carried_reviews` (new id to old id);
+- `carried_from` in the status's reviews;
+- a log line on the step;
+- a section "Approvals carried over" in the pull requests;
+- `approvals carried over` in `bench`, which leaves them out of the review
+  rounds.
+
+A refusal is logged with why, and an idle reviewer takes the review as
+before.
+
 ### Reminded reviews
 
 A step that waits for the leader (reported, failed, blocked, rejected,

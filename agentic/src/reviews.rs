@@ -92,12 +92,16 @@ pub struct Abandon {
 /// `[reviews]` in task.toml: how long a reviewer may stay quiet on a pending
 /// review. 0 turns a limit off.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, default)]
+#[serde(default)]
 pub struct Settings {
     /// Minutes without a turn before the reviewer is reminded, once.
     pub nudge_minutes: u64,
     /// Minutes without a turn before the review moves to another reviewer.
     pub reassign_minutes: u64,
+    /// An approval stands for a new merge candidate when only the base
+    /// moved (`carry`). Off by default: nobody reads the combination again,
+    /// only the candidate checks test it.
+    pub carry_over: bool,
 }
 
 pub const DEFAULT_NUDGE_MINUTES: u64 = 20;
@@ -108,6 +112,7 @@ impl Default for Settings {
         Settings {
             nudge_minutes: DEFAULT_NUDGE_MINUTES,
             reassign_minutes: DEFAULT_REASSIGN_MINUTES,
+            carry_over: false,
         }
     }
 }
@@ -516,6 +521,211 @@ fn precheck(state: &crate::state::State, order_id: &str, reviewer: &str) -> Resu
         "assigned reviewer must be a live read-only code-reviewer"
     );
     Ok(())
+}
+
+/// Whether the order's approval may stand for its merge candidate now:
+/// None when it does not apply (carry-over is off, no independent approval,
+/// nothing moved), else the approval carried, or why it may not be.
+pub fn carry_over_from(
+    task: &Task,
+    state: &crate::state::State,
+    order_id: &str,
+) -> Result<Option<std::result::Result<String, String>>> {
+    if !task.config()?.reviews.carry_over || state.workflow != Workflow::Reviewed {
+        return Ok(None);
+    }
+    let Some(order) = state.orders.iter().find(|order| order.id == order_id) else {
+        return Ok(None);
+    };
+    let Some(previous) = deciding(state, order_id).filter(|review| {
+        review.verdict == Some(Verdict::Approved) && review.reviewer != crate::state::LEADER
+    }) else {
+        return Ok(None);
+    };
+    let author = state.agent(&order.agent).context("unknown author")?;
+    let Some(lane) = crate::lanes::of_agent(task, author)? else {
+        return Ok(None);
+    };
+    let config = task.config()?;
+    let repo = config
+        .repos
+        .iter()
+        .find(|repo| repo.name == lane.repo)
+        .context("unknown repo")?;
+    let source = checks::head(&lane.worktree)?;
+    let target = checks::head(&repo.worktree)?;
+    if source == previous.source && target == previous.target {
+        return Ok(None);
+    }
+    let refused = |why: &str| Ok(Some(Err(why.to_string())));
+    if state.contract_bindings.get(&order.id) != state.application.items.get(&order.step)
+        || state.revision(&order.id) != previous.order_revision
+        || order.base != previous.base
+    {
+        return refused("the order's contract or revision changed");
+    }
+    if !crate::integration::has_candidate_checks(task, &lane.repo, Some(&lane.name))? {
+        return refused("the repo has no candidate checks to test the new combination");
+    }
+    Ok(Some(
+        crate::integration::same_change_on_a_moved_base(
+            &repo.worktree,
+            crate::integration::Ends {
+                target: &previous.target,
+                source: &previous.source,
+            },
+            crate::integration::Ends {
+                target: &target,
+                source: &source,
+            },
+        )?
+        .map(|()| previous.id.clone()),
+    ))
+}
+
+/// A review request without a reviewer named: the order's approval carries
+/// over when it may (`carry_over_from`), else an idle code-reviewer takes it.
+pub fn start_or_carry(
+    task: &Task,
+    order_id: &str,
+    reviewer: Option<&str>,
+    command: &str,
+) -> Result<serde_json::Value> {
+    if let Some(reviewer) = reviewer {
+        return start(task, order_id, reviewer, command);
+    }
+    let state = task.state()?;
+    match carry_over_from(task, &state, order_id)? {
+        Some(Ok(previous)) => {
+            crate::background::start(
+                task,
+                &format!("review {order_id}"),
+                &format!("merge check of {order_id}, then carrying over {previous}'s approval"),
+                "review_carry_over",
+                serde_json::json!({ "order": order_id }),
+                command,
+                None,
+            )?;
+            return Ok(serde_json::json!({
+                "started": order_id,
+                "carrying_over": previous,
+                "next": "only the base moved: the merge check runs again in the background, and the approval carries over if it passes. The result comes to your inbox; do not ask again."
+            }));
+        }
+        Some(Err(why)) => task.transaction(|tx| {
+            tx.log(
+                Kind::Review,
+                None,
+                None,
+                &format!("the approval of {order_id} does not carry over: {why}"),
+            );
+            Ok(())
+        })?,
+        None => {}
+    }
+    let reviewer = idle_reviewer(&state, order_id)
+        .context("no code-reviewer is free for this review: spawn_agent a code-reviewer, then review_request again (without a reviewer, an idle one is reused)")?
+        .to_string();
+    start(task, order_id, &reviewer, command)
+}
+
+/// Carries the order's approval over to its merge candidate now: the
+/// candidate checks run on it first, and must pass. The new review is the
+/// old one's verdict and findings, bound to the new candidate, and says it
+/// is carried (`State.carried_reviews`, its summary, the log).
+pub fn carry(task: &Task, order_id: &str) -> Result<Review> {
+    let checked = check_candidate_first(task, order_id)?.context(
+        "an approval carries over only after the repo's candidate checks pass on the new candidate",
+    )?;
+    let _control = task.control_lock()?;
+    let state = task.state()?;
+    let previous_id = match carry_over_from(task, &state, order_id)? {
+        Some(Ok(previous)) => previous,
+        Some(Err(why)) => anyhow::bail!("the approval does not carry over: {why}"),
+        None => anyhow::bail!("there is no approval to carry over"),
+    };
+    let previous = state
+        .reviews
+        .iter()
+        .find(|review| review.id == previous_id)
+        .context("the carried review disappeared")?
+        .clone();
+    let order = state
+        .orders
+        .iter()
+        .find(|order| order.id == order_id)
+        .context("unknown order")?;
+    let step = order.step.clone();
+    let bound = bind(task, &state, order, Some(&checked))?;
+    ensure!(
+        bound.review.automatic.is_empty(),
+        "the change weakens tests on the new base: it needs a fresh review"
+    );
+    task.transaction(|tx| {
+        tx.state.next_id += 1;
+        let now = crate::log::now();
+        let review = Review {
+            id: format!("r{}", tx.state.next_id),
+            reviewer: previous.reviewer.clone(),
+            verdict: Some(Verdict::Approved),
+            findings: previous.findings.clone(),
+            summary: Some(format!(
+                "Carried over from {}: only the base moved. {}",
+                previous.id,
+                previous.summary.as_deref().unwrap_or_default()
+            )),
+            requested_at: now,
+            submitted_at: Some(now),
+            ..bound.review.clone()
+        };
+        tx.state
+            .carried_reviews
+            .insert(review.id.clone(), previous.id.clone());
+        tx.state.reviews.push(review.clone());
+        tx.log(
+            Kind::Review,
+            Some(&previous.reviewer),
+            Some(&step),
+            &format!(
+                "review {} carried over from {}: only the base moved, and the candidate checks passed",
+                review.id, previous.id
+            ),
+        );
+        Ok(review)
+    })
+}
+
+/// The end of a background carry-over: on success its next move is the
+/// accept (the router may make it); otherwise the leader decides.
+pub fn finish_carry(task: &Task, order_id: &str, outcome: &Result<Review>) -> Result<()> {
+    let state = task.state()?;
+    let step = state
+        .orders
+        .iter()
+        .find(|order| order.id == order_id)
+        .map(|order| order.step.clone())
+        .unwrap_or_default();
+    let (message, route) = match outcome {
+        Ok(review) => (
+            format!(
+                "Merge check for {order_id} passed on the moved branch; the approval carried over as review {} (carried over from {}): only the base moved. Next: accept_step {step}.",
+                review.id,
+                state
+                    .carried_reviews
+                    .get(&review.id)
+                    .map(String::as_str)
+                    .unwrap_or("an earlier review")
+            ),
+            crate::state::Route::Accept { step },
+        ),
+        Err(error) => (
+            format!(
+                "The approval of {order_id} did not carry over: {error:#}. review_request {order_id} with a reviewer named to have it reviewed again."
+            ),
+            crate::state::Route::Act,
+        ),
+    };
+    crate::background::finish_routed(task, &format!("review {order_id}"), message, route)
 }
 
 /// The merge check before a review takes minutes (a full suite): it runs in
@@ -1472,6 +1682,7 @@ mod tests {
         let off = Settings {
             nudge_minutes: 0,
             reassign_minutes: 0,
+            carry_over: false,
         };
         assert!(quiet_reviews(&state, &off, |_| 0, at(600)).is_empty());
 
@@ -1480,6 +1691,103 @@ mod tests {
         assert!(quiet_reviews(&state, &settings, |_| 0, at(600)).is_empty());
         assert!(pending(&state, "code-reviewer-1").is_none());
         assert!(deciding(&state, "o1").is_none());
+    }
+
+    /// A reviewed task whose executor-1 wrote o5 (step s1) in lane back,
+    /// approved by code-reviewer-1 as r1; then another step merged a file
+    /// of its own (`moved`) into the task branch.
+    fn approved_then_moved(moved: &str) -> (tempfile::TempDir, Task, tempfile::TempDir) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, repo) = crate::board::tests::started(&dir);
+        let lane = crate::lanes::add(&task, "back", &["back/**".into()], None).unwrap();
+        crate::checks::tests::commit_file(&lane.worktree, "back/a.rs", "fn a() {}\n", "the step");
+        let source = checks::head(&lane.worktree).unwrap();
+        let target = checks::head(repo.path()).unwrap();
+        let agent = |id: &str, role: &str, lane: Option<&str>| -> crate::state::Agent {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "role": role, "agent": "claude", "repo": lane.map_or("x", |_| "x"),
+                "session": "", "pane": "%9", "writes": role == "executor", "live": true,
+                "unavailable": false, "ready": true, "lost": false, "lane": lane
+            }))
+            .unwrap()
+        };
+        let repo_name = task.config().unwrap().repos[0].name.clone();
+        task.transaction(|tx| {
+            tx.state.workflow = Workflow::Reviewed;
+            let mut writer = agent("executor-1", "executor", Some("back"));
+            writer.repo = repo_name.clone();
+            tx.state.agents.push(writer);
+            tx.state
+                .agents
+                .push(agent("code-reviewer-1", "code-reviewer", None));
+            tx.state.orders.push(
+                serde_json::from_value(serde_json::json!({
+                    "id": "o5", "step": "s1", "agent": "executor-1", "text": "",
+                    "allowed": [], "forbidden": [], "check": null, "base": "",
+                    "status": "closed", "delivered": true
+                }))
+                .unwrap(),
+            );
+            tx.state.reviews.push(Review {
+                id: "r1".into(),
+                order: "o5".into(),
+                author: "executor-1".into(),
+                reviewer: "code-reviewer-1".into(),
+                order_revision: tx.state.revision("o5"),
+                source: source.clone(),
+                target: target.clone(),
+                verdict: Some(Verdict::Approved),
+                ..Review::default()
+            });
+            Ok(())
+        })
+        .unwrap();
+        crate::checks::tests::commit_file(repo.path(), moved, "other\n", "another step");
+        (dir, task, repo)
+    }
+
+    fn turn_carry_over_on(task: &Task) {
+        let mut config = task.config().unwrap();
+        config.reviews.carry_over = true;
+        task.write_config(&config).unwrap();
+    }
+
+    #[test]
+    fn an_approval_carries_over_only_when_turned_on_with_candidate_checks_and_no_overlap() {
+        let (_dir, task, _repo) = approved_then_moved("front/b.ts");
+        let state = task.state().unwrap();
+        assert_eq!(carry_over_from(&task, &state, "o5").unwrap(), None, "off");
+
+        turn_carry_over_on(&task);
+        assert_eq!(
+            carry_over_from(&task, &state, "o5").unwrap(),
+            Some(Err(
+                "the repo has no candidate checks to test the new combination".into()
+            ))
+        );
+
+        let repo_name = task.config().unwrap().repos[0].name.clone();
+        crate::integration::tests::with_candidate_profile(&task, &repo_name);
+        let state = task.state().unwrap();
+        assert_eq!(
+            carry_over_from(&task, &state, "o5").unwrap(),
+            Some(Ok("r1".into()))
+        );
+    }
+
+    #[test]
+    fn an_approval_never_carries_over_to_a_base_that_changed_the_steps_files() {
+        let (_dir, task, _repo) = approved_then_moved("back/a.rs");
+        turn_carry_over_on(&task);
+        let repo_name = task.config().unwrap().repos[0].name.clone();
+        crate::integration::tests::with_candidate_profile(&task, &repo_name);
+        let state = task.state().unwrap();
+        assert_eq!(
+            carry_over_from(&task, &state, "o5").unwrap(),
+            Some(Err(
+                "the task branch changed files the step changes: back/a.rs".into()
+            ))
+        );
     }
 
     #[test]

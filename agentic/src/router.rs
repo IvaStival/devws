@@ -198,6 +198,26 @@ fn review(task: &Task, order_id: &str, command: &str) -> Result<(Option<String>,
             order.step
         ));
     }
+    // Only the base moved since its approval: it carries over (off by
+    // default, [reviews] carry_over), after the candidate checks.
+    if let Some(Ok(previous)) = crate::reviews::carry_over_from(task, &state, order_id)? {
+        return Ok(
+            match crate::reviews::start_or_carry(task, order_id, None, command) {
+                Ok(_) => (
+                    Some(format!(
+                        "devAgentics is carrying over {previous}'s approval of {order_id}: only the base moved, and the merge check runs again in the background. Do not request this review again."
+                    )),
+                    Route::Notice,
+                ),
+                Err(error) => (
+                    Some(format!(
+                        "devAgentics could not carry over the approval of {order_id}: {error:#}"
+                    )),
+                    Route::Act,
+                ),
+            },
+        );
+    }
     let Some(reviewer) = crate::reviews::idle_reviewer(&state, order_id) else {
         return refused(format!(
             "no code-reviewer is free: spawn_agent a code-reviewer, then review_request {order_id}"

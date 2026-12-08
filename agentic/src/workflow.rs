@@ -188,7 +188,7 @@ const RECENT_ATTENTION: usize = 15;
 /// do, each item in one line; their sections have the rest.
 fn slim_growing_parts(status: &mut Value, state: &crate::state::State) {
     let skipped = state.reviews.len().saturating_sub(RECENT_REVIEWS);
-    status["reviews"] = json!(state.reviews[skipped..].iter().map(|review| json!({"id":review.id,"order":review.order,"author":review.author,"reviewer":review.reviewer,"verdict":review.verdict,"findings":review.findings.len(),"submitted_at":review.submitted_at})).collect::<Vec<_>>());
+    status["reviews"] = json!(state.reviews[skipped..].iter().map(|review| json!({"id":review.id,"order":review.order,"author":review.author,"reviewer":review.reviewer,"verdict":review.verdict,"findings":review.findings.len(),"submitted_at":review.submitted_at,"carried_from":state.carried_reviews.get(&review.id),"abandoned":state.abandoned_reviews.get(&review.id).map(|abandoned| abandoned.reason.clone())})).collect::<Vec<_>>());
     status["reviews_total"] = json!(state.reviews.len());
     let attention = status["attention"].as_array().cloned().unwrap_or_default();
     status["attention_total"] = json!(attention.len());
@@ -515,8 +515,23 @@ pub fn call(task: &Task, action: &str, input: &Value) -> Result<Value> {
             )?;
             Ok(json!({"recorded":action}))
         }
+        "review_carry_over" => {
+            // Only start_or_carry starts it, in the background.
+            ensure!(
+                input["background"] == true,
+                "review_carry_over runs in the background: use review_request"
+            );
+            let order = input["order"].as_str().context("order required")?;
+            let outcome = reviews::carry(task, order);
+            reviews::finish_carry(task, order, &outcome)?;
+            Ok(serde_json::to_value(outcome?)?)
+        }
         "review_request" => {
             let order = input["order"].as_str().context("order required")?;
+            if input["wait"] != true && input["background"] != true {
+                let command = crate::executable::own()?.display().to_string();
+                return reviews::start_or_carry(task, order, input["reviewer"].as_str(), &command);
+            }
             // Without a reviewer named, an idle one takes it: a new reviewer
             // reads the whole project again before it can start.
             let chosen = match input["reviewer"].as_str() {
@@ -526,10 +541,6 @@ pub fn call(task: &Task, action: &str, input: &Value) -> Result<Value> {
                     .to_string(),
             };
             let reviewer = chosen.as_str();
-            if input["wait"] != true && input["background"] != true {
-                let command = crate::executable::own()?.display().to_string();
-                return reviews::start(task, order, reviewer, &command);
-            }
             let outcome = reviews::request(task, order, reviewer)
                 .map_err(|error| crate::failures::note_stale(task, None, Some(order), error));
             if input["background"] == true {

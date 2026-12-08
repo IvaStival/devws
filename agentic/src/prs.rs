@@ -58,6 +58,37 @@ fn not_verified_section(state: &crate::state::State) -> Option<String> {
     ))
 }
 
+const CARRIED_OVER: &str = "## Approvals carried over";
+
+/// The accepted steps whose approval carried over to a moved base without a
+/// reviewer reading the new combination: the user sees each one.
+fn carried_over_section(state: &crate::state::State) -> Option<String> {
+    let lines: Vec<String> = state
+        .carried_reviews
+        .iter()
+        .filter_map(|(carried, from)| {
+            let review = state.reviews.iter().find(|review| &review.id == carried)?;
+            let step = state
+                .orders
+                .iter()
+                .find(|order| order.id == review.order)?
+                .step
+                .clone();
+            let accepted = state
+                .integrations
+                .values()
+                .any(|journal| journal.accepted && journal.review == *carried);
+            accepted.then(|| format!("- {step}: review {carried}, carried over from {from}"))
+        })
+        .collect();
+    (!lines.is_empty()).then(|| {
+        format!(
+            "{CARRIED_OVER}\n\nOnly the base of these steps moved after their approval: their change was the same and touched no file the branch changed, and the candidate checks passed on the new combination, but no reviewer read it again.\n\n{}",
+            lines.join("\n")
+        )
+    })
+}
+
 /// A pull request for each repo of the task, as (repo, url). Only when every
 /// step is accepted and every worktree is clean.
 pub fn open_prs(task: &Task, gh: &str) -> Result<Vec<(String, String)>> {
@@ -146,14 +177,21 @@ pub fn open_prs(task: &Task, gh: &str) -> Result<Vec<(String, String)>> {
 
     // Passing checks are not read as more than they are: what the milestones
     // did not verify goes in each pull request, once.
-    if let Some(section) = not_verified_section(&task.state()?) {
+    let state = task.state()?;
+    for (heading, section) in [
+        (NOT_VERIFIED, not_verified_section(&state)),
+        (CARRIED_OVER, carried_over_section(&state)),
+    ] {
+        let Some(section) = section else {
+            continue;
+        };
         for (repo, url) in &requests {
             let body = succeed(
                 gh,
                 &repo.worktree,
                 &["pr", "view", url, "--json", "body", "-q", ".body"],
             )?;
-            if !body.contains(NOT_VERIFIED) {
+            if !body.contains(heading) {
                 let noted = format!("{body}\n\n{section}");
                 succeed(gh, &repo.worktree, &["pr", "edit", url, "--body", &noted])?;
             }
@@ -177,6 +215,44 @@ pub fn open_prs(task: &Task, gh: &str) -> Result<Vec<(String, String)>> {
 mod tests {
     use super::*;
     use crate::checks::tests::{commit_file, repo, run as git, write_script};
+
+    #[test]
+    fn an_accepted_step_whose_approval_carried_over_is_named_in_the_pull_requests() {
+        let mut state = crate::state::State::default();
+        assert_eq!(carried_over_section(&state), None);
+        state.orders.push(
+            serde_json::from_value(serde_json::json!({
+                "id": "o5", "step": "s1", "agent": "executor-1", "text": "",
+                "allowed": [], "forbidden": [], "check": null, "base": "",
+                "status": "closed", "delivered": true
+            }))
+            .unwrap(),
+        );
+        state.reviews.push(crate::reviews::Review {
+            id: "r9".into(),
+            order: "o5".into(),
+            ..crate::reviews::Review::default()
+        });
+        state.carried_reviews.insert("r9".into(), "r4".into());
+        assert_eq!(carried_over_section(&state), None, "not accepted yet");
+        state.integrations.insert(
+            "s1".into(),
+            crate::integration::Journal {
+                step: "s1".into(),
+                review: "r9".into(),
+                repo: "app".into(),
+                candidate: Default::default(),
+                merged: true,
+                accepted: true,
+            },
+        );
+        let section = carried_over_section(&state).unwrap();
+        assert!(section.starts_with(CARRIED_OVER));
+        assert!(
+            section.ends_with("- s1: review r9, carried over from r4"),
+            "{section}"
+        );
+    }
     use crate::home::Home;
     use crate::state::Step;
     use crate::task::{Repo, TaskConfig};
