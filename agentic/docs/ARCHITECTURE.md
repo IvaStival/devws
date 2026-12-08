@@ -21,7 +21,7 @@ flowchart TB
     leader["Leader<br/>Claude Code with no shell (or Codex, read-only)"]
     tools["Leader tools<br/>devagentics mcp: every rule enforced here"]
     state["Task state<br/>~/.devagentics/tasks/&lt;id&gt;/"]
-    dispatcher["Dispatcher<br/>every second, inside the board"]
+    dispatcher["Dispatcher<br/>every second, its own process"]
     workers["Workers<br/>devagentics worker-panel, one turn per message"]
     worker_tool["worker tool<br/>execute, checkpoint, check, report"]
     runner["Runner<br/>Docker, a snapshot, no network"]

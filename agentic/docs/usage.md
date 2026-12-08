@@ -164,7 +164,8 @@ On an agent row, `o` goes to its workspace and `v` peeks it under the board;
 peek again to send it back. The first nine agents also have direct `1`–`9`
 shortcuts and `p` followed by a number to peek. Selected-row navigation works
 with any number of agents. `L` returns to the leader by pane identity, `l`
-toggles Activity, and `r` refreshes. `q` closes details/help, or quits the board.
+toggles Activity, and `r` refreshes. `q` closes details/help, or quits the board; the team goes on, as its
+dispatcher runs on its own.
 The board runs the dispatcher while open, so quitting the board stops its
 dispatcher.
 

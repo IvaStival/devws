@@ -11,7 +11,7 @@ server.
 - ai-memory holds the notes agents leave for each other.
 
 Several programs change the same task at the same time: the leader's MCP
-server, the dispatcher inside the board, each worker's panel, and
+server, the dispatcher (`devagentics watch`), each worker's panel, and
 `devagentics` commands. They never collide, because every change goes
 through one locked transaction.
 
@@ -238,6 +238,7 @@ A task's folder is `~/.devagentics/tasks/<id>/`.
 ~/.devagentics/tasks/main-2/
   task.toml  state.json  log.jsonl              settings, state, events
   state.lock  control.lock  watch.lock          locks (empty files)
+  dispatcher.status  watch.log                  the dispatcher's last pass and its errors
   leader.args  mcp.json  agents/                how agents were started
   board-seen.json                               what you saw on the board
   plans/  plan.md                               plans
@@ -254,6 +255,7 @@ A task's folder is `~/.devagentics/tasks/<id>/`.
 | [`task.toml`](#tasktoml) | The task's settings | Every task |
 | [`state.json`](#statejson) | The exact state: plan, steps, orders, agents, evidence… | Every task |
 | [`state.lock`](#statelock), [`control.lock`](#controllock), [`watch.lock`](#watchlock) | Locks | Every task (`control.lock` from its first locked effect) |
+| `dispatcher.status`, `watch.log`, `dispatcher.stop` | The running dispatcher's pid, last pass time and last error, for the board; its error output; a request to stop it (`watch::stop`) | Once a dispatcher ran on its own |
 | [`log.jsonl`](#logjsonl) | One line per event | Every task |
 | [`plan.md`](#planmd), [`plans/`](#plansstepmd) | The legacy plan, and the seniors' execution plans | `plan.md`: legacy tasks. `plans/`: once a senior writes a plan |
 | [`leader.args`](#leaderargs), [`mcp.json`](#mcpjson), [`agents/`](#agentsagentargs) | How the leader and each worker were started | Every task |
@@ -700,8 +702,8 @@ An empty file used as a lock. Only one dispatcher may run per task.
 
 | | |
 | --- | --- |
-| Taken by | `watch::lock`, when a board or `devagentics watch` starts its dispatcher |
-| If taken | A second board shows the team but does not dispatch |
+| Taken by | `watch::lock`, when `devagentics watch` starts (a board starts one in the background when the lock is free) |
+| If taken | A board shows the team and the dispatcher's status; a second `watch` is refused |
 | Released | When the program ends |
 
 ### log.jsonl

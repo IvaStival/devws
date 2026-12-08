@@ -47,7 +47,7 @@ flowchart TB
 
 | Alternative | Problem | What the design does |
 | --- | --- | --- |
-| A separate daemon for the dispatcher | One more process to start, watch and stop | The board runs it; `watch.lock` keeps it to one per task |
+| The dispatcher inside the board | Quitting the board, or closing its pane, stopped the whole team | The dispatcher is its own process; the board starts it when none runs and shows its status. `watch.lock` keeps it to one per task |
 | Read the team on the screen thread | Reading usage and limits takes seconds; keys and the wheel freeze | A loader thread reads; the screen takes each reading when it is ready |
 | Rebuild every row on each refresh | Selection jumps when rows move | Rows have stable ids (`agent:<id>`, `step:<id>`); navigation reconciles by id |
 | Show everything the team does as "needs you" | Real decisions drown | NEEDS YOU holds only what you must act on; the leader's work goes under the leader |
@@ -62,12 +62,13 @@ flowchart TB
 
 ### Threads
 
-`board_tui::run` starts the dispatcher thread and the screen; when the
-screen ends, the dispatcher stops.
+`board_tui::run` starts a supervisor thread and the screen. The supervisor
+starts the task's dispatcher when none runs and reads what it last said; when
+the screen ends, the dispatcher goes on.
 
 | Part | What it does | Code |
 | --- | --- | --- |
-| Dispatcher thread | Takes `watch.lock` (or does nothing when another dispatcher runs), prunes old runner state, expires a finished preview, starts the devws page, then runs `Dispatcher::tick` every second. Every minute, or at once when a move was asked, it calls `leader::hand_over`. Its last error shows as a NEEDS YOU row | `board_tui::dispatch`, `runner::prune_at_start`, `preview::expire` |
+| Supervisor thread | Every 2 seconds: starts `devagentics watch <task>` in the background when no dispatcher holds `watch.lock`, and reads its `dispatcher.status`. Its last error, or that it does not run or has stopped answering, shows as a NEEDS YOU row | `board_tui::supervise`, `watch::supervise_for_board` |
 | Loader thread | Builds a `Board` every 2 seconds, or at once after an action. A failed reading keeps the last board and shows why | `Loader` in `board_tui.rs`, `board_tui::load` |
 | Screen loop | Draws the latest board, answers keys, mouse and paste, runs your actions, and checks the tmux pane option `@devagentics_board_view` on each refresh | `board_tui::show`, `board_tui::screen_loop` |
 | Activity reader | Reads `log.jsonl` only in the Activity view, and only when its size or time changed | `ActivityReader` in `board_tui.rs` |
@@ -272,7 +273,7 @@ A switch shows its new state at once, before the next reading.
 | `j`/`k`, arrows, wheel | Select a row; scroll an open dialog |
 | PgUp/PgDn, `g`/`G`, Home/End | A page; the first or last row |
 | Enter, a second click | Details |
-| Esc, `q` | Close the dialog; `q` with nothing open quits the board and its dispatcher |
+| Esc, `q` | Close the dialog; `q` with nothing open quits the board (the dispatcher goes on) |
 | `y` | Copy the open dialog, or the page's link on a references row |
 | `+` on a step | One more attempt; the leader is told (`orders::allow_one_more`) |
 | Space, Enter on an account | Its switch; its group's model |

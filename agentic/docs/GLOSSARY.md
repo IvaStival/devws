@@ -42,7 +42,7 @@
 | **Grill** | The leader's questions before a slice, at most 7, each with its recommendation | "Should a failed update roll back on its own? I recommend yes." |
 | **Design references** | Images or mockups a designer proposes, which you approve before it plans | Mockups in `design/desktop/screens/` |
 | **Preview** | A running copy of front-end work you can open, or a set of screenshots | `P1`: 30 screenshots of the round-2 mockups |
-| **Dispatcher** | The once-a-second loop inside the board: delivery, nudges, lost agents, retries, handovers | It types "Check your inbox and continue." into the idle leader pane |
+| **Dispatcher** | The once-a-second loop of `devagentics watch`, which the board keeps running: delivery, nudges, lost agents, retries, handovers | It types "Check your inbox and continue." into the idle leader pane |
 | **Inbox** | The messages waiting for the leader, read with `leader_inbox` | Message `531`: "Reviewer code-reviewer-30 submitted review r527…" |
 | **Handover** | Moving the leader to another account or program, with a saved handoff | Claude to Codex when Claude's week reaches 95% |
 | **Knowledge** | Notes about an area of the code in ai-memory, given to every order in that area | `tasks/main-2/knowledge/apps/knowledge-<stamp>-firmwareimage-getters-after-r527-hash-is-optiona.md` |

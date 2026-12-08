@@ -11,6 +11,13 @@ use crate::task::Task;
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 
+/// How long archiving waits for the task's dispatcher to stop.
+const STOP_WAIT: std::time::Duration = if cfg!(test) {
+    std::time::Duration::from_millis(300)
+} else {
+    std::time::Duration::from_secs(10)
+};
+
 /// What archiving did.
 #[derive(Debug, Default)]
 pub struct Archived {
@@ -77,6 +84,14 @@ pub fn archive(home: &Home, task: &Task, delete_lanes: bool, force: bool) -> Res
             config.id
         );
     }
+    // The dispatcher runs on its own (a board keeps it going): it is asked to
+    // stop between two passes, then its lock is taken so none starts again.
+    crate::watch::stop(task, STOP_WAIT).with_context(|| {
+        format!(
+            "task {} has a dispatcher running that did not stop: close its board or `devagentics watch` first",
+            config.id
+        )
+    })?;
     let _dispatcher = crate::watch::lock(task).with_context(|| {
         format!(
             "task {} has a dispatcher running: close its board or `devagentics watch` first",

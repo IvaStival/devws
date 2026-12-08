@@ -18,7 +18,7 @@ you. `leader.rs`, `start.rs` and `mcp.rs` own it; its rules are in
 ```mermaid
 flowchart TB
     accTitle: How the leader runs
-    accDescr: devagentics task start chooses the leader's program and writes leader.args and mcp.json. devws opens the leader pane with no built-in tools. The leader learns the project, then acts only through the leader MCP tools, which change the task state. The dispatcher inside the board nudges an idle leader when its inbox has a message. The board also checks the leader's accounts and, after its turn, hands it over to another program or account with a handoff and a digest.
+    accDescr: devagentics task start chooses the leader's program and writes leader.args and mcp.json. devws opens the leader pane with no built-in tools. The leader learns the project, then acts only through the leader MCP tools, which change the task state. The dispatcher nudges an idle leader when its inbox has a message. It also checks the leader's accounts and, after its turn, hands it over to another program or account with a handoff and a digest.
 
     start["devagentics task start<br/>start::start_task_with_workflow"]
     choose["Choose the program<br/>leader::choose, leader::led_by"]
