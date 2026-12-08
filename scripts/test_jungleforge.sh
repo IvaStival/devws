@@ -200,7 +200,7 @@ test_the_repos_run_configuration_serves_every_branch() {
 test_a_registry_path_that_is_gone_is_repaired() {
   local repo_dir="$TEST_ROOT/devws/acme/Shop"
   jungleforge register shop "$TEST_ROOT" >/dev/null
-  sed -i '' "s|^SHOP_PATH=.*|SHOP_PATH=$TEST_ROOT/gone/Shop|" "$DEVWS_JUNGLEFORGE/.env"
+  sed -i.bak "s|^SHOP_PATH=.*|SHOP_PATH=$TEST_ROOT/gone/Shop|" "$DEVWS_JUNGLEFORGE/.env" && rm -f "$DEVWS_JUNGLEFORGE/.env.bak"
   jungleforge apps "$repo_dir/Shop-feat-y" >/dev/null || fail "apps failed with a dead registry path"
   grep -qx "SHOP_PATH=$repo_dir/Shop-main" "$DEVWS_JUNGLEFORGE/.env" ||
     fail "the dead path was kept: $(grep SHOP_ "$DEVWS_JUNGLEFORGE/.env")"

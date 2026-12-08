@@ -3204,6 +3204,12 @@ fn placed(bounds: Rect, wanted: u16, anchor: Option<u16>) -> Rect {
     Rect::new(bounds.x, y, bounds.width, wanted)
 }
 
+/// How wide a menu's text is on a `width` × `height` pane: what a line it
+/// wraps itself (`draw_menu` never rewraps) may take.
+pub fn menu_text_width(width: u16, height: u16) -> u16 {
+    dialog_text_area(Block::bordered().inner(dialog_bounds(width, height))).width
+}
+
 /// A menu drawn as given: its own coloured lines, one per row, never
 /// rewrapped, just below the row at `anchor`, scrolled so line `focus`
 /// shows, and its keys on the bottom row.
