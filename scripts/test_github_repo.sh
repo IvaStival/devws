@@ -171,7 +171,7 @@ test_a_new_workspace_gets_the_imported_files() {
   printf '.env\n' > "$checkout/.gitignore"
   printf 'APP_KEY=x\n' > "$checkout/.env"
 
-  printf '%s\n' "$checkout" @all '+ New branch' '+ New branch' feat > "$TEST_ROOT/fzf.answers"
+  printf '%s\n' "$checkout" @all '+ New branch' '+ New branch' feat main > "$TEST_ROOT/fzf.answers"
   folder="$(printf 'seeded\n' | "$GITHUB_WORKSPACE" acme/app 2>/dev/null)" ||
     fail "the GitHub workspace flow failed"
   [ "$folder" = "$DEVWS_HOME/acme/app/app-feat-seeded" ] || fail "the flow gave $folder"
@@ -188,7 +188,7 @@ test_a_new_workspace_gets_the_imported_files() {
 # there goes back to the owners), then + New branch and its name (Esc on the
 # kind goes back to the branches).
 test_a_new_branch_is_picked_by_owner() {
-  printf '%s\n' '⎇ Branch' '  acme' '' '  acme' '● app' '+ New branch' '' '+ New branch' 'fix' \
+  printf '%s\n' '⎇ Branch' '  acme' '' '  acme' '● app' '+ New branch' '' '+ New branch' 'fix' 'main' \
     > "$TEST_ROOT/fzf.answers"
   [ "$(printf 'by owner\n' | "$GITHUB_WORKSPACE" 2>/dev/null)" = "$DEVWS_HOME/acme/app/app-fix-by-owner" ] ||
     fail "acme, then app, then fix 'by owner' did not make app-fix-by-owner"
@@ -260,6 +260,52 @@ test_an_existing_github_branch_is_opened() {
   grep -q '^feat/remote.*● folder' "$TEST_ROOT/fzf.branches" || fail "the open branch is not marked: $(cat "$TEST_ROOT/fzf.branches")"
 }
 
+# The bases a new branch can start from: the one used last for this repo,
+# then the default branch, then the others, newest first. A remembered base
+# that left GitHub is not offered.
+test_base_branches_offer_the_last_used_then_the_default() {
+  local bare="$DEVWS_HOME/acme/app/.bare" listed
+  github_repo ensure acme/app >/dev/null 2>&1 || fail "the repo did not fetch"
+  listed="$(github_repo base-branches "$bare")"
+  [ "$(printf '%s\n' "$listed" | head -n 1)" = "main"$'\t'"default" ] || fail "the default is not first: $listed"
+  [ "$(printf '%s\n' "$listed" | cut -f 1 | grep -cx main)" = 1 ] || fail "main is listed twice: $listed"
+
+  github_repo remember-base "$bare" feat/remote
+  listed="$(github_repo base-branches "$bare")"
+  [ "$(printf '%s\n' "$listed" | sed -n 1p)" = "feat/remote"$'\t'"last used" ] || fail "the last used is not first: $listed"
+  [ "$(printf '%s\n' "$listed" | sed -n 2p)" = "main"$'\t'"default" ] || fail "the default is not second: $listed"
+  [ "$(printf '%s\n' "$listed" | cut -f 1 | grep -cx feat/remote)" = 1 ] || fail "feat/remote is listed twice: $listed"
+
+  github_repo remember-base "$bare" gone/away
+  [ "$(github_repo base-branches "$bare" | head -n 1 | cut -f 1)" = main ] ||
+    fail "a base no longer on GitHub is offered: $(github_repo base-branches "$bare")"
+}
+
+# A new branch starts from the base picked for it (Enter keeps the default),
+# and that base is offered first for the repo's next new branch.
+test_a_new_branch_starts_from_the_chosen_base() {
+  local bare="$DEVWS_HOME/acme/app/.bare" folder="$DEVWS_HOME/acme/app/app-feat-on-panel"
+  git -C "$SEED" commit -q --allow-empty -m panel
+  git -C "$SEED" push -q origin HEAD:refs/heads/production/panel-api
+  printf '%s\n' '⎇ Branch' '  acme' '● app' '+ New branch' 'feat' 'production/panel-api' > "$TEST_ROOT/fzf.answers"
+  [ "$(printf 'on panel\n' | "$GITHUB_WORKSPACE" 2>/dev/null)" = "$folder" ] || fail "feat/on-panel did not open in $folder"
+  [ "$(git -C "$folder" rev-parse HEAD)" = "$(git -C "$bare" rev-parse origin/production/panel-api)" ] ||
+    fail "feat/on-panel did not start from production/panel-api"
+  [ "$(github_repo base-branches "$bare" | head -n 1 | cut -f 1)" = production/panel-api ] ||
+    fail "the chosen base is not offered first next time"
+}
+
+# A new branch's name that already exists is refused with why (it would only
+# reopen that branch, from its own base), and another name is asked.
+test_a_new_branch_name_that_exists_is_refused() {
+  local folder="$DEVWS_HOME/acme/app/app-feat-on-panel-again" output
+  printf '%s\n' '⎇ Branch' '  acme' '● app' '+ New branch' 'feat' 'production/panel-api' > "$TEST_ROOT/fzf.answers"
+  output="$(printf 'on panel\non panel again\n' | "$GITHUB_WORKSPACE" 2>&1 >"$TEST_ROOT/folder")" ||
+    fail "the flow failed: $output"
+  [ "$(cat "$TEST_ROOT/folder")" = "$folder" ] || fail "the second name did not make $folder: $(cat "$TEST_ROOT/folder")"
+  grep -q 'feat/on-panel already exists' <<<"$output" || fail "the existing name was not explained: $output"
+}
+
 test_branch_names_from_a_prefix_and_description() {
   [ "$("$GITHUB_WORKSPACE" branch-name feat 'Login page: OAuth & SSO!')" = feat/login-page-oauth-sso ] ||
     fail "slug: $("$GITHUB_WORKSPACE" branch-name feat 'Login page: OAuth & SSO!')"
@@ -280,6 +326,9 @@ test_the_start_screen_reopens_a_folder
 test_the_start_screen_opens_a_local_folder
 test_branches_lists_remote_branches_newest_first
 test_an_existing_github_branch_is_opened
+test_base_branches_offer_the_last_used_then_the_default
+test_a_new_branch_starts_from_the_chosen_base
+test_a_new_branch_name_that_exists_is_refused
 test_branch_names_from_a_prefix_and_description
 
 printf 'GitHub repo tests passed.\n'

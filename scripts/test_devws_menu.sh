@@ -806,6 +806,27 @@ test_a_worktree_workspace_on_a_new_branch() {
   tmux set-option -u -t dev-menu @devws_root
 }
 
+# With a GitHub remote, a new branch starts from the base picked for it.
+test_a_worktree_workspace_starts_from_the_chosen_base() {
+  local remote="$TEST_ROOT/remotes/app.git" folder="$TEST_ROOT/projects/app-feat-on-panel"
+  git init -q --bare -b main "$remote"
+  git -C "$REPO" remote add origin "$remote"
+  git -C "$REPO" push -q origin HEAD:refs/heads/main
+  git -C "$REPO" commit -q --allow-empty -m panel
+  git -C "$REPO" push -q origin HEAD:refs/heads/production/panel-api
+  git -C "$REPO" reset -q --hard HEAD~1
+  git -C "$REPO" fetch -q origin
+  tmux set-option -t dev-menu @devws_root "$REPO"
+  printf '+ New branch…\nproduction/panel-api\nclaude\nnvim\n' > "$TEST_ROOT/fzf.answers"
+  printf 'main\nfeat/on-panel\n' | menu --run worktree >"$TEST_ROOT/worktree.out" 2>&1
+  grep -q 'main already exists' "$TEST_ROOT/worktree.out" || fail "an existing name was not refused: $(cat "$TEST_ROOT/worktree.out")"
+  [ "$(git -C "$folder" rev-parse HEAD 2>/dev/null)" = "$(git -C "$REPO" rev-parse origin/production/panel-api)" ] ||
+    fail "the worktree did not start from production/panel-api"
+  [ "$(git -C "$REPO" config devws.baseBranch)" = production/panel-api ] || fail "the base was not remembered"
+  tmux set-option -u -t dev-menu @devws_root
+  git -C "$REPO" remote remove origin
+}
+
 # github_workspace.sh asks its own questions and prints the folder; a
 # cancelled one (exit 1) starts nothing.
 test_a_github_workspace_opens_the_chosen_folder() {
@@ -1202,6 +1223,7 @@ test_a_worktree_with_only_untracked_files_is_deleted_when_asked
 test_closing_the_main_folder_never_asks
 test_closing_your_workspace_moves_you_to_another
 test_a_worktree_workspace_on_a_new_branch
+test_a_worktree_workspace_starts_from_the_chosen_base
 test_a_github_workspace_opens_the_chosen_folder
 test_push_asks_then_runs_as_a_job
 test_run_this_branch_moves_the_ticked_apps

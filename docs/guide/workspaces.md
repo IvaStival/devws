@@ -33,8 +33,13 @@ devws >
      reopens when it has one (marked `● folder`). Or **+ New branch…**: its
      kind (feat, fix, chore, refactor, docs) and a few words: `feat` +
      "Login page" makes `feat/login-page`. **Custom name…** takes any name.
-     A new branch starts from GitHub's default branch. `Esc` on the kind
-     goes back to the branches.
+     A name that already exists is refused (pick that branch from the list
+     to open it).
+     Then **Base**: the branch the new one starts from. The repo's last
+     used base comes first, then GitHub's default branch, so Enter keeps
+     it; a repo whose work starts from another branch (such as
+     `production/panel-api`) is asked once and offers it first after that.
+     `Esc` on the kind goes back to the branches.
   3. **Agent and editor.**
 - **⌂ Open a local folder…** lists the folders in `~/Projects`
   (`DEVWS_PROJECTS`), each git repo with its branch, or **✎ Type a path…**
@@ -81,7 +86,8 @@ builds left out).
   completes). Same as `devws <folder>`.
 - **⑂ New worktree workspace**: a second checkout of the current repo, so
   two agents never edit each other's files. Pick a branch (local, or a
-  remote one, then tracked) or **+ New branch…** off the current HEAD. The
+  remote one, then tracked) or **+ New branch…**, asking its **Base** as
+  above (off the current HEAD when the repo has no GitHub branches). The
   folder goes beside the repo (`~/Projects/my-app-feat-login`); a branch
   that already has one opens it again. Same as `devws worktree <branch>`.
 - **⌂ Open folder in…**: the workspace's folder in Finder, Zed or VS Code.
@@ -187,6 +193,16 @@ Each dev workspace shows its folder, branch, agent and editor:
 - `· ▶ running`: jungleforge runs its branch;
 - the agent's state: `⠋` working, `● needs you`, `✓ done` ([Agents](agents.md));
 - `· paused`: frozen while unused (below).
+
+In **WORKSPACES** each dev workspace sits under its repo's heading, in bold
+green: `▸ orbitflow-front (3)` with how many of its agents work (`⠋2`), wait
+for you (`●1`) or are done (`✓3`). Every branch of a repo (its worktrees, or
+its main folder and a worktree) shares one heading; a folder outside git has
+one of its own. Under an open heading each workspace shows its branch (`├`,
+`└` for the last) and, below, its agent and editor. Headings start closed,
+except the one of the workspace you are in; `→`, `←`, `Enter` or a click
+opens or closes one, and it stays so in every workspace's sidebar. Typing a
+search finds workspaces inside closed headings.
 
 Workspaces a program groups under a task (`devws open --task`, [Commands](commands.md#for-programs-agent-commands))
 come after the others in **WORKSPACES**, under a `▸ <task>` heading; `Enter` on

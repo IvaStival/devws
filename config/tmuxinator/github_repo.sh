@@ -20,6 +20,11 @@
 #   github_repo.sh worktrees <dir>       "<branch><TAB><folder>" per worktree
 #   github_repo.sh branches <dir>        "<branch><TAB><last commit, as ago>"
 #                                        per branch on GitHub, newest first
+#   github_repo.sh base-branches <dir>   "<branch><TAB><note>" per branch a new
+#                                        one can start from: the last used
+#                                        base, the default, then the others
+#   github_repo.sh remember-base <dir> <branch>
+#                                        the base offered first next time
 #   github_repo.sh pr <dir>              the branch's PR state as last checked:
 #                                        none, draft, open, merged or closed;
 #                                        empty when never checked
@@ -197,6 +202,27 @@ branches() {
     grep -v $'^HEAD\t'
 }
 
+# Kept in the repo's git config, shared by all its worktrees: a repo whose
+# work starts from another branch than GitHub's default (production/…) gets
+# that one offered first.
+remember_base() {
+  git -C "$1" config devws.baseBranch "$2"
+}
+
+base_branches() {
+  local default last
+  default="$(default_branch "$1")"
+  last="$(git -C "$1" config devws.baseBranch 2>/dev/null)"
+  if [ -n "$last" ] && [ "$last" != "$default" ] &&
+    git -C "$1" show-ref --verify --quiet "refs/remotes/origin/$last"; then
+    printf '%s\tlast used\n' "$last"
+  else
+    last=""
+  fi
+  git -C "$1" show-ref --verify --quiet "refs/remotes/origin/$default" && printf '%s\tdefault\n' "$default"
+  branches "$1" | awk -F '\t' -v default="$default" -v last="$last" '$1 != default && $1 != last'
+}
+
 pr_file() {
   local git_dir
   git_dir="$(git -C "$1" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 1
@@ -263,8 +289,10 @@ case "$command" in
   default-branch) [ -n "${1:-}" ] || die "no folder given"; default_branch "$1" ;;
   worktrees) [ -n "${1:-}" ] || die "no folder given"; worktrees "$1" ;;
   branches) [ -n "${1:-}" ] || die "no folder given"; branches "$1" ;;
+  base-branches) [ -n "${1:-}" ] || die "no folder given"; base_branches "$1" ;;
+  remember-base) [ "$#" -eq 2 ] || die "usage: github_repo.sh remember-base <dir> <branch>"; remember_base "$1" "$2" ;;
   pr) [ -n "${1:-}" ] || die "no folder given"; pr "$1" ;;
   pr-query) [ -n "${1:-}" ] || die "no folder given"; pr_query "$1" ;;
   pr-refresh) pr_refresh "$@" ;;
-  *) die "usage: github_repo.sh <home|parse|list|ensure|default-branch|worktrees|pr|pr-query|pr-refresh> …" ;;
+  *) die "usage: github_repo.sh <home|parse|list|ensure|default-branch|worktrees|branches|base-branches|remember-base|pr|pr-query|pr-refresh> …" ;;
 esac
