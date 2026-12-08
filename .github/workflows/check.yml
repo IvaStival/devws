@@ -1,0 +1,100 @@
+# The merge gate, on both systems devws runs on (CLAUDE.md: scripts/check.sh
+# must pass before a change is merged), and devAgentics's container
+# isolation tests, which `cargo test` skips without a rootless Docker.
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      # Homebrew on both systems, as the Brewfile: Ubuntu's own fzf is too
+      # old for devws (--id-nth), and tmuxinator starts every workspace.
+      - name: Tools on macOS
+        if: runner.os == 'macOS'
+        # bash: macOS's own is 3.2, and devws needs 4 or later (Brewfile).
+        run: brew install bash tmux tmuxinator zsh zstd jq fzf neovim
+      - name: Tools on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zsh ruby sqlite3 lsof locales
+          # The header test reads numbers under a pt_BR locale.
+          sudo locale-gen pt_BR.UTF-8
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          brew install tmux tmuxinator zstd jq fzf neovim
+          echo "/home/linuxbrew/.linuxbrew/bin" >> "$GITHUB_PATH"
+      # Tests make commits; a runner has no git identity of its own.
+      - name: Git identity
+        run: |
+          git config --global user.name "devws ci"
+          git config --global user.email "ci@devws.invalid"
+      - name: scripts/check.sh
+        # A shared runner is often loaded: agents would wait for room.
+        # A runner has no terminal type: tmux refuses to attach a client
+        # without one, and the suites attach clients.
+        env:
+          DEVAGENTICS_HOST_CHECK: "off"
+          TERM: xterm-256color
+        run: scripts/check.sh
+
+  isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Rootless Docker
+        id: docker
+        uses: docker/setup-docker-action@v4
+        with:
+          rootless: true
+          # The runner has no systemd user session to start a container's
+          # scope in, so the daemon manages cgroups itself.
+          daemon-config: |
+            {"exec-opts": ["native.cgroupdriver=cgroupfs"]}
+      # devAgentics looks for a rootless daemon at $XDG_RUNTIME_DIR/docker.sock,
+      # as `dockerd-rootless` puts it; the action puts it elsewhere.
+      - name: The daemon where devAgentics looks
+        run: |
+          socket="${{ steps.docker.outputs.sock }}"
+          echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR, the action's socket: $socket"
+          mkdir -p "$XDG_RUNTIME_DIR"
+          ln -sf "${socket#unix://}" "$XDG_RUNTIME_DIR/docker.sock"
+      - name: Git identity
+        run: |
+          git config --global user.name "devws ci"
+          git config --global user.email "ci@devws.invalid"
+      # The runner never pulls: the test image is pulled here and named by
+      # its exact ID, as a user's would be.
+      # What the daemon allows a container (the runner's limits need cgroup
+      # delegation): shown, so a refusal reads in the log.
+      - name: The runner's container flags on this daemon
+        run: |
+          docker info --format '{{.SecurityOptions}} cgroup {{.CgroupVersion}} {{.CgroupDriver}}'
+          docker pull -q alpine:3.20
+          docker run --rm --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --pids-limit=128 --memory=512m --memory-swap=512m \
+            --cpus=1 --user 0:0 alpine:3.20 true && echo "the runner's flags work"
+      - name: Container isolation tests
+        working-directory: agentic
+        run: |
+          docker pull alpine:3.20
+          export DEVAGENTICS_TEST_IMAGE="$(docker image inspect --format '{{.Id}}' alpine:3.20)"
+          cargo test -- --ignored docker_tests

@@ -73,6 +73,16 @@ flowchart TB
 
 ---
 
+## In CI
+
+`.github/workflows/check.yml` runs on every pull request and every push to
+`main`:
+
+| Job | What it runs |
+| --- | --- |
+| `check` (macOS, Ubuntu) | `scripts/check.sh`, with the tools the suites look for (tmux, zsh, zstd, jq, fzf, neovim; ruby, sqlite3 and lsof on Linux) and Rust with rustfmt and clippy. `DEVAGENTICS_HOST_CHECK=off`: a shared runner is often loaded |
+| `isolation` (Ubuntu) | A rootless Docker, an `alpine:3.20` image pulled and named by its exact ID, and `cargo test -- --ignored docker_tests`: the real container isolation `cargo test` skips |
+
 ## The Rust tests
 
 | Kind | Where | What it covers |
