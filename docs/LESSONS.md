@@ -1,0 +1,76 @@
+# Lessons
+
+What devws learned from each fix and update: what went wrong, what it cost,
+and what changed so it does not happen again. The rules in `CLAUDE.md` say
+*what* to do. This page says *why*, so that a rule is not deleted by someone
+who never saw the bug behind it.
+
+Every fix adds a row here, in the same change as the fix. A feature adds one
+when it taught something: a wrong assumption, a dead end, a surprise in a tool.
+
+---
+
+## The lessons
+
+Newest first. **Source** is the commit or pull request that holds the fix.
+
+| Date | Lesson | What happened | What changed | Source |
+| --- | --- | --- | --- | --- |
+| 2026-12-08 | Whatever makes a folder on disk must also say when it goes; and a ref, not a worktree, keeps a commit alive | Each review made a git worktree of its candidate in `review-candidates/` and nothing removed it: 69 of them, 6.9 GB in one task, and 69 stale worktrees in the project's git. The worktree was also the only thing keeping the dangling candidate commit from `git gc` | The reviewer reads a copied snapshot, so the checkout is removed as soon as the copy is made. A ref `refs/devagentics/candidates/<task>/<tree>` keeps the commit until its step is settled, and `task prune` and each dispatcher start sweep old checkouts and settled refs (`review_checkouts.rs`). `task archive` puts finished tasks away | this branch |
+| 2026-12-08 | Text an agent reads must match the tools it has | Worker roles and every order told reviewed workers to run `devagentics report`, `plan show` and `ask`, shell commands only legacy panes have, because the workflow filter on role text ran for the leader only. Installed role copies never updated, so a fixed sample never reached the user | Worker prompts and orders are written per workflow (`roles::for_workflow`, `orders::order_message`); samples have `legacy` and `reviewed` parts; installed samples carry a hash stamp so an unedited copy is refreshed, and a reviewed task's start logs the roles that still name legacy commands | this branch |
+| 2026-12-08 | Git reports a worktree by its real path | The new archive tests failed on macOS: `git worktree list` printed `/private/var/…` while the task folder was `/var/…` | `task archive` compares and moves the task folder by its canonical path | this branch |
+| 2026-12-07 | macOS `awk -v` refuses a value with a newline | The teams' leader folders went to `awk -v`. With two teams the value held a newline, macOS's awk refused it, and the menu's Usage history printed nothing | Values with newlines go to awk through the environment. A regression test runs with two teams | #71, `b3a0ce1` |
+| 2026-12-07 | `/proc` does not exist on macOS | devAgentics looked for its background processes in `/proc/<pid>/stat`, so on macOS none was ever found alive | On macOS, `kill(pid, 0)` says whether the process exists and `ps` whether it is a zombie (`background.rs`, `process_alive`) | #69 |
+| 2026-12-06 | A reinstall on macOS keeps the binary's path | A running devagentics could not tell it had been replaced: Linux marks the old file deleted, macOS just puts a new file at the same path | devagentics remembers its binary's identity at start; a different file at that path is a reinstall, and the page and the leader's tools switch to it | `a7e157f` |
+| 2026-12-06 | On macOS, Docker's limits are the VM's, not the host's | Check containers were sized from `/proc/meminfo`, which macOS lacks, so 4 GB containers overcommitted Docker Desktop's VM | Containers are counted against `docker info` (the daemon's CPUs and memory), once per process | `a7e157f` |
+| 2026-12-06 | A test suite that only passes on one OS is a red baseline | Four suites built paths from macOS's slash-ended `$TMPDIR` and its `/var` link; one used GNU `sed -i`; test repos read the user's global excludes file | Paths are trimmed and compared by their real form, `perl -pi` replaces `sed -i`, tests ignore the user's git config. `CLAUDE.md` gained the portability rules and made `scripts/check.sh` the merge gate | `099c0a3` |
+| 2026-12-06 | An error that says *no* without saying *why* costs a round trip | "lacks reviewed integration" named neither the step nor the reason, so the leader could not fix it alone | The error names the step and every reason. The rule itself did not change | #54, `1ccadd6` |
+| 2026-12-04 | Idle is not the same as finished | A reviewer was closed after 5 idle minutes while its merge check (about 14 minutes) still ran, so its review failed 7 times | A background run names the agent it waits for (`waits_for`), and that agent is not idle while it runs | `bf0f752` |
+| 2026-12-04 | A state nobody wakes from stalls the team in silence | The leader's asking turn ended marked "waiting for the user", an asked leader is never woken, and the team's messages piled up for 35 minutes | That case counts as the turn being over | `bf0f752` |
+| 2026-12-04 | What the user asks for must not wait on the agent | A leader out of tokens never ends its turn, so a move to another account, waiting for that end, never came | A move the user asks for (`leader use`, `switch`, `restart`, turning an account off) is made at once; the leader's own requests still wait | `bf0f752` |
+| 2026-12-04 | A blanket flag removes more than it meant to | The leader started with `--disable-slash-commands`, so `/compact`, `/mcp` and `/context` answered "Unknown command" | The leader keeps its slash commands and its other limits; workers keep the flag | #52, `463f8ac` |
+| 2026-12-03 | Tools change their file formats under you | Codex compresses finished sessions to `.jsonl.zst`; the header only read `.jsonl`, so Codex limits showed "—" and costs $0.00 | `token_cache.pl` reads `.zst` through `zstd`, which joined the Brewfile | #48, `cccb7c1` |
+| 2026-12-03 | Linux-only identity checks lock macOS users out | The devws page checked a connection's owner in `/proc/net/tcp`, so on macOS every connection was refused as another user's | It asks `lsof` for the user's own end of the connection; another user's process is not listed, so it stays refused | #49, `41508c1` |
+| 2026-12-01 | A record that outlives its state lies | A step accepted once kept its "accepted" record after a plan revision reopened it, so every later accept returned "Accepted." and recorded nothing (four tries) | A revision that reopens a step drops its accepted record, and recovery ignores a record whose step is open again | `a574499` |
+| 2026-12-01 | A plain line read is not a key read | The image dialog read a line, so mouse-wheel events arrived as typed text | The dialog reads raw keys with mouse capture and closes only on Enter, Esc or q | `7606e10` |
+| 2026-11-30 | The user's attention is the scarcest resource | A worker's question to the leader showed under NEEDS YOU as internal shorthand, though only the leader answers it | NEEDS YOU holds only what is the user's. The leader's escalation states the decision, the options and its recommendation in plain words | `5dd43b5` |
+| 2026-11-30 | A long-lived server must follow reinstalls | The page server outlived a reinstall, could not read a newer state, and left the user's team out without a word | The page restarts as the new build after a reinstall, and a team whose state cannot be read is shown with why | `c82b650` |
+
+---
+
+## What keeps coming back
+
+Patterns that more than one row above shares. When a new lesson fits one, the
+fix is probably a rule or a tool, not one more patch.
+
+- **macOS is not Linux.** `/proc`, `awk -v`, `sed -i`, `$TMPDIR`, `/var`
+  (twice: test paths, then git's worktree paths), Docker's VM: seven rows. The rules are in `CLAUDE.md`; `scripts/check.sh` on
+  both systems is what holds them.
+- **Long-lived processes and reinstalls.** A server that started before
+  `./install.sh` runs the old code against new state. Anything that outlives a
+  reinstall must notice it and hand over.
+- **The team stands still in silence.** Idle that is not finished, a wait no
+  event ends, a request queued behind a turn that never ends. Each new state
+  needs an answer to "what wakes it?".
+- **Say why.** An error, a refusal or a question to the user names what, why
+  and what to do next.
+
+---
+
+## How to add a lesson
+
+In Claude Code, run `/lessons` after a plan execution or a fix: the skill in
+`.claude/skills/lessons/` finds what changed and writes the rows. By hand:
+
+1. Fix the bug with its regression test, as `CLAUDE.md` asks.
+1. Add a row at the top of the table: the date, the lesson in one line, what
+   happened (with the cost: minutes lost, retries, who saw it), what changed,
+   and the pull request or commit.
+1. Decide whether the lesson should become a tool or a test (preferred) or a
+   rule in `CLAUDE.md`. A rule that only lives in text tends to be broken
+   again; one that a check enforces holds.
+1. If the row fits a pattern above, say so there; if three rows share a new
+   one, add it.
+
+Write the lesson so that someone who never saw the bug understands why the
+code is the way it is.

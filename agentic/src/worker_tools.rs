@@ -1726,7 +1726,14 @@ pub fn panel(task: &Task, agent: &str, identity: &Path, model: Option<&str>) -> 
             .state()?
             .worker_launches
             .get(agent)
-            .map(|launch| launch.role.instructions.clone())
+            .map(|launch| {
+                // A managed worker runs only in a reviewed task: its role's
+                // legacy part (shell commands it does not have) is left out.
+                crate::roles::for_workflow(
+                    &launch.role.instructions,
+                    crate::execution::Workflow::Reviewed,
+                )
+            })
             .unwrap_or_default();
         let standards = include_str!("../roles/standards/shared.md");
         let adapter = program.provider().reviewed_worker();

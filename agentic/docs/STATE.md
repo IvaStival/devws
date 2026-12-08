@@ -132,6 +132,7 @@ one (`Home::from_env` in `home.rs`).
   runner-slots/     one lock file per container slot
   web.log           errors of the devws page
   tasks/            one folder per task
+  archive/          tasks put away with `devagentics task archive`
 ```
 
 ### roles/
@@ -1007,18 +1008,19 @@ fingerprint changes when what the item depends on changes.
 
 ### review-candidates/review-<n>/
 
-This folder holds a git worktree of the exact code a reviewer reads, for
-review `r<n>`.
+This folder holds, for a moment, a git worktree of the exact code a
+reviewer reads, for review `r<n>`.
 
 | | |
 | --- | --- |
-| Named by | `reviews::checkout` |
-| Read by | The reviewer, through its tool |
+| Named by | `review_checkouts::path` |
+| Lives | Only while the reviewer's snapshot is copied from it, at the review request and when a reviewer is started again mid-review (`review_checkouts::with_checkout`). The reviewer reads its snapshot |
+| Its commit | Kept by the ref `refs/devagentics/candidates/<task>/<tree>` in the repo until its step is accepted or closed (`review_checkouts::pin`) |
+| Swept | `task prune` and every dispatcher start remove folders older builds left, and the refs of settled candidates (`review_checkouts::sweep`) |
 
-```text
-review-candidates/review-111/
-  .git  .devagentics/  docs/  scripts/  …
-```
+Why: builds before this kept one worktree per review for good. One task
+collected 69 of them, 6.9 GB, and as many stale worktrees in the project's
+git.
 
 ### runner-probe/<lane, main or check>/
 

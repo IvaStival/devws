@@ -1,5 +1,6 @@
 mod accounts;
 mod agent_args;
+mod archive;
 mod background;
 mod bench;
 mod board;
@@ -48,6 +49,7 @@ mod prs;
 mod questions;
 mod recovery;
 mod references;
+mod review_checkouts;
 mod reviews;
 mod roles;
 mod runner;
@@ -402,9 +404,22 @@ enum TaskAction {
     Resume { task: String },
     /// Stop every agent (the worktrees stay)
     Cancel { task: String },
-    /// Forget the sources of finished checks and stopped agents: they slow
-    /// every state read. A dispatcher does it too when it starts
+    /// Forget the sources of finished checks and stopped agents, and remove
+    /// review checkouts: they slow every state read and fill the disk. A
+    /// dispatcher does it too when it starts
     Prune { task: String },
+    /// Put a stopped task away: save its history, free its checkouts and
+    /// snapshots, and move its folder to the home's archive/. Its id is free
+    /// again. Lanes stay unless --delete-lanes, which removes only clean
+    /// lanes whose commits the task branch holds (--force removes them all).
+    /// Branches are never deleted
+    Archive {
+        task: String,
+        #[arg(long)]
+        delete_lanes: bool,
+        #[arg(long)]
+        force: bool,
+    },
     /// You let Codex run this task's read-only code reviewers (on) or not
     /// (off). In its read-only sandbox it cannot write, but its shell can
     /// read host files; writers always run on Claude.
@@ -874,11 +889,29 @@ fn run() -> Result<()> {
                 .cancel()?;
                 println!("Every agent is stopped; the worktrees stay.");
             }
+            TaskAction::Archive {
+                task,
+                delete_lanes,
+                force,
+            } => {
+                let archived = archive::archive(&home, &open(&task)?, delete_lanes, force)?;
+                println!("Archived to {}.", archived.moved_to.display());
+                for removed in &archived.worktrees_removed {
+                    println!("  removed {}", removed.display());
+                }
+                for (kept, reason) in &archived.worktrees_kept {
+                    println!("  kept {}: {reason}", kept.display());
+                }
+            }
             TaskAction::Prune { task } => {
-                let forgotten = runner::prune(&open(&task)?)?;
+                let task = open(&task)?;
+                let forgotten = runner::prune(&task)?;
+                let swept = review_checkouts::sweep(&task)?;
                 println!(
-                    "Forgot the sources of {} finished workers.",
-                    forgotten.len()
+                    "Forgot the sources of {} finished workers; removed {} review checkouts and {} settled candidate refs.",
+                    forgotten.len(),
+                    swept.checkouts_removed,
+                    swept.refs_removed
                 );
             }
             TaskAction::CodexReviewers { task, switch } => {

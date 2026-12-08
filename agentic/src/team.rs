@@ -400,6 +400,7 @@ impl Team<'_> {
                             .get(&order.id)
                             .map(Vec::as_slice)
                             .unwrap_or(&[]),
+                        tx.state.workflow,
                     ),
                     Some(order.id.clone()),
                 );
@@ -718,13 +719,25 @@ impl Team<'_> {
         if reviewed {
             reviewed_adapter(kind, &role.name, role.writes, CodexPolicy::of(&state))?;
         }
-        let first_message = opening(role, config, id, repo, AGENT_FIRST);
+        let prompt_role = Role {
+            instructions: crate::roles::for_workflow(&role.instructions, state.workflow),
+            ..role.clone()
+        };
+        let first_message = opening(&prompt_role, config, id, repo, AGENT_FIRST);
         let arguments = if reviewed {
             let state = self.task.state()?;
-            let review_source = crate::reviews::pending(&state, id)
-                .map(|review| crate::reviews::checkout(self.task, review));
-            let source = review_source.as_deref().unwrap_or(&repo.worktree);
-            let identity = crate::runner::prepare(self.task, id, source, !role.writes)?;
+            // A reviewer started again mid-review reads its candidate again:
+            // the checkout is made from its pinned commit and removed once
+            // the snapshot is copied.
+            let identity = match crate::reviews::pending(&state, id) {
+                Some(review) => crate::review_checkouts::with_checkout(
+                    &repo.worktree,
+                    &crate::review_checkouts::path(self.task, &review.id),
+                    &review.candidate.commit,
+                    |source| crate::runner::prepare(self.task, id, source, !role.writes),
+                )?,
+                None => crate::runner::prepare(self.task, id, &repo.worktree, !role.writes)?,
+            };
             let mut args = vec![
                 "--devagentics-worker".into(),
                 crate::executable::own()?.to_string_lossy().into_owned(),

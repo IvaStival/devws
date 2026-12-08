@@ -370,6 +370,7 @@ waiting for you takes it as your answer.
 | `devagentics slice verdict <task> <milestone> yes\|change\|no [--note "…"]` | Your verdict on a slice's check card |
 | `devagentics task report <task> [--json]` | What delegating each step cost: attempts, orders, agents, wall time and the workers' tokens (from their turns), with how many steps were accepted on the first try; the leader reads it as `application_workflow` `delegation_report` |
 | `devagentics task pause\|resume\|cancel <task>` | Stop new deliveries and agents; start again the agents whose panels went; stop every agent |
+| `devagentics task archive <task> [--delete-lanes] [--force]` | Put a finished, stopped task away in `~/.devagentics/archive/`: its history is saved first, and its id is free again. `--delete-lanes` also removes lanes whose work is merged and clean |
 | `devagentics task list` | The tasks |
 | `devagentics leader switch <task> [--reason "<why>"]` | Move the leader to its other program once its turn is over |
 | `devagentics leader use <task> <account> [--reason "<why>"]` | Move the leader to that account once its turn is over (the devws menu's Change leader) |

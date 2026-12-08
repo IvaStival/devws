@@ -407,7 +407,7 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "switch_leader",
-            "Move yourself, the leader, to another program or account. Without account: to your other program (your role's or its fallback's: Claude, Codex or Antigravity), when the user asks you to change model or program. With account: to that devws account (another of the same program too, like claude_work), when the user asks for it; it leads from then on. devAgentics restarts your panel there once this turn is over; the new leader catches up from task_status and the log. Refused for an account that cannot lead this task, is turned off for the leader, or has run out: the answer lists the accounts that can. After calling it, tell the user in one line and end your turn.",
+            "Move yourself, the leader, to another program or account. Without account: to your other program (your role's or its fallback's: Claude or Codex; Antigravity only in a legacy task), when the user asks you to change model or program. With account: to that devws account (another of the same program too, like claude_work), when the user asks for it; it leads from then on. devAgentics restarts your panel there once this turn is over; the new leader catches up from task_status and the log. Refused for an account that cannot lead this task, is turned off for the leader, or has run out: the answer lists the accounts that can. After calling it, tell the user in one line and end your turn.",
             json!({
                 "account": text("A devws account to lead on (claude_work); without it, your other program"),
                 "reason": text("Why, for the log and the new leader (the user asked for Claude)"),

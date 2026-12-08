@@ -132,6 +132,7 @@ pub fn queue_resumption(task: &Task, devws: &dyn Devws, invoking: Option<&str>) 
                         .get(&order.id)
                         .map(Vec::as_slice)
                         .unwrap_or(&[]),
+                    tx.state.workflow,
                 );
                 tx.state.say_about(id, text, Some(order.id.clone()));
                 if let Some(current) = tx
