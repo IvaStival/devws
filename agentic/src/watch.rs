@@ -716,6 +716,11 @@ impl<'a> Dispatcher<'a> {
     }
 
     /// Runs until `max_ticks` (None: for good), printing the log as it grows.
+    /// Running for good, it is the task's dispatcher: it also moves the
+    /// leader to another account when asked or when its account ran out,
+    /// writes how it is doing for the board (`dispatcher.status`), restarts
+    /// as the new build after a reinstall, and ends when asked to stop
+    /// (`dispatcher.stop`) or when its task is gone.
     pub fn run(
         &mut self,
         output: &mut dyn Write,
@@ -725,12 +730,36 @@ impl<'a> Dispatcher<'a> {
         let _lock = lock(self.task)?;
         crate::preview::expire(self.task)?;
         crate::runner::prune_at_start(self.task)?;
+        let for_good = max_ticks.is_none();
+        let command = crate::executable::own()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|_| "devagentics".to_string());
+        let mut leader_seen: Option<Instant> = None;
         let lines = self.task.log_lines()?;
         let mut printed = lines.len().saturating_sub(BACKLOG);
         let mut ticks = 0;
         loop {
-            if let Err(error) = self.tick() {
-                writeln!(output, "watch: {error:#}")?;
+            if for_good && should_end(self.task) {
+                return Ok(());
+            }
+            let mut problem = self.tick().err().map(|error| format!("{error:#}"));
+            if let Some(problem) = &problem {
+                writeln!(output, "watch: {problem}")?;
+            }
+            if for_good {
+                let asked = crate::leader::switch_pending(self.task).unwrap_or(false);
+                if handover_due(asked, leader_seen, Instant::now()) {
+                    leader_seen = Some(Instant::now());
+                    if let Err(error) =
+                        crate::leader::hand_over(self.home, self.task, self.devws, &command)
+                    {
+                        let text = format!("leader handover: {error:#}");
+                        writeln!(output, "watch: {text}")?;
+                        problem.get_or_insert(text);
+                    }
+                }
+                write_status(self.task, problem.as_deref())?;
+                restart_if_reinstalled(self.task);
             }
             let lines = self.task.log_lines()?;
             for line in &lines[printed.min(lines.len())..] {
@@ -744,6 +773,166 @@ impl<'a> Dispatcher<'a> {
             }
             std::thread::sleep(interval);
         }
+    }
+}
+
+/// How often the leader's accounts are read for a move it did not ask for.
+const LEADER_EVERY: Duration = Duration::from_secs(60);
+
+/// A move that was asked for is made at once; otherwise the accounts are
+/// read only now and then.
+fn handover_due(asked: bool, last: Option<Instant>, now: Instant) -> bool {
+    asked || last.is_none_or(|at| now.duration_since(at) >= LEADER_EVERY)
+}
+
+const STATUS_FILE: &str = "dispatcher.status";
+const STOP_FILE: &str = "dispatcher.stop";
+/// A dispatcher that has not written its status for this long is stuck.
+const STATUS_STALE_SECS: u64 = 10;
+
+/// What a running dispatcher last said, for the board.
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Status {
+    pub pid: u32,
+    pub at: u64,
+    pub problem: Option<String>,
+}
+
+fn write_status(task: &Task, problem: Option<&str>) -> Result<()> {
+    let status = Status {
+        pid: std::process::id(),
+        at: crate::log::now(),
+        problem: problem.map(str::to_string),
+    };
+    crate::task::write_atomically(
+        &task.dir().join(STATUS_FILE),
+        serde_json::to_string(&status)?.as_bytes(),
+    )
+}
+
+fn read_status(task: &Task) -> Option<Status> {
+    serde_json::from_str(&std::fs::read_to_string(task.dir().join(STATUS_FILE)).ok()?).ok()
+}
+
+/// Asked to stop, or its task was archived or removed.
+fn should_end(task: &Task) -> bool {
+    let stop = task.dir().join(STOP_FILE);
+    if stop.exists() {
+        let _ = std::fs::remove_file(stop);
+        return true;
+    }
+    !task.dir().join("task.toml").is_file()
+}
+
+/// The dispatcher runs for days: after a reinstall it becomes the new build
+/// (same process; its lock is released on exec and taken again).
+fn restart_if_reinstalled(task: &Task) {
+    let Some(binary) = std::env::current_exe()
+        .ok()
+        .and_then(|running| crate::executable::replacement(&running))
+    else {
+        return;
+    };
+    use std::os::unix::process::CommandExt;
+    let id = task.dir().file_name().map(|name| name.to_os_string());
+    if let Some(id) = id {
+        let error = std::process::Command::new(&binary)
+            .arg("watch")
+            .arg(id)
+            .exec();
+        eprintln!("watch: could not start {}: {error}", binary.display());
+    }
+}
+
+/// Whether a dispatcher holds the task's lock now.
+pub fn is_running(task: &Task) -> Result<bool> {
+    let file = File::create(task.dir().join("watch.lock")).context("opening the watch lock")?;
+    Ok(file.try_lock_exclusive().is_err())
+}
+
+/// Starts the task's dispatcher on its own, outside this process, unless
+/// one runs: a board calls it, and the dispatcher outlives the board. True
+/// when it started one.
+pub fn ensure_running(task: &Task) -> Result<bool> {
+    if is_running(task)? {
+        return Ok(false);
+    }
+    use std::os::unix::process::CommandExt;
+    let id = task
+        .dir()
+        .file_name()
+        .context("the task folder has no name")?
+        .to_os_string();
+    let log = File::create(task.dir().join("watch.log"))?;
+    let mut process = std::process::Command::new(crate::executable::own()?);
+    process
+        .arg("watch")
+        .arg(id)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(log);
+    // Its own session: closing the board's pane does not close it.
+    unsafe {
+        process.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    process.spawn().context("starting the task's dispatcher")?;
+    Ok(true)
+}
+
+/// Asks the task's dispatcher to stop, and waits for it to let go of its
+/// lock (at most `wait`). It ends between passes, never inside one.
+pub fn stop(task: &Task, wait: Duration) -> Result<()> {
+    if !is_running(task)? {
+        return Ok(());
+    }
+    std::fs::write(task.dir().join(STOP_FILE), b"")?;
+    let until = Instant::now() + wait;
+    while Instant::now() < until {
+        if !is_running(task)? {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    bail!(
+        "the task's dispatcher did not stop within {} s",
+        wait.as_secs()
+    )
+}
+
+/// What the board says about the dispatcher: its last problem, or that it
+/// does not run or has stopped answering.
+pub fn problem_for_board(running: bool, status: Option<&Status>, now: u64) -> Option<String> {
+    if !running {
+        return Some(
+            "the dispatcher is not running: nothing is delivered (the board starts it again)"
+                .into(),
+        );
+    }
+    match status {
+        Some(status) if now.saturating_sub(status.at) > STATUS_STALE_SECS => Some(format!(
+            "the dispatcher (pid {}) has not answered for {} s",
+            status.pid,
+            now.saturating_sub(status.at)
+        )),
+        Some(status) => status.problem.clone(),
+        None => None,
+    }
+}
+
+/// The board's view of the dispatcher, starting it when none runs.
+pub fn supervise_for_board(task: &Task) -> Option<String> {
+    match ensure_running(task) {
+        Err(error) => Some(format!("starting the dispatcher: {error:#}")),
+        // Just started: it has not written its status yet.
+        Ok(true) => None,
+        Ok(false) => problem_for_board(
+            is_running(task).unwrap_or(false),
+            read_status(task).as_ref(),
+            crate::log::now(),
+        ),
     }
 }
 
@@ -2011,6 +2200,83 @@ mod tests {
         patient.tick().unwrap();
         patient.tick().unwrap();
         assert!(f.sent_to("%1").is_empty());
+    }
+
+    #[test]
+    fn a_dispatcher_for_good_reports_hands_over_and_stops_when_asked() {
+        let f = fixture();
+        std::thread::scope(|scope| {
+            let running = scope.spawn(|| {
+                let mut dispatcher = f.dispatcher();
+                dispatcher.run(&mut Vec::new(), Duration::from_millis(20), None)
+            });
+            let reported = (0..100).any(|_| {
+                std::thread::sleep(Duration::from_millis(20));
+                read_status(&f.task).is_some()
+            });
+            assert!(reported, "it writes its status for the board");
+            assert!(is_running(&f.task).unwrap());
+            assert!(
+                !ensure_running(&f.task).unwrap(),
+                "a board starts none while one runs"
+            );
+
+            stop(&f.task, Duration::from_secs(5)).unwrap();
+
+            running.join().unwrap().unwrap();
+        });
+        assert!(
+            !f.task.dir().join(STOP_FILE).exists(),
+            "the request is used up"
+        );
+    }
+
+    #[test]
+    fn a_dispatcher_ends_when_its_task_is_archived() {
+        let f = fixture();
+        std::fs::remove_file(f.task.dir().join("task.toml")).unwrap();
+
+        let ended = f
+            .dispatcher()
+            .run(&mut Vec::new(), Duration::from_millis(10), None);
+
+        assert!(ended.is_ok(), "{ended:?}");
+    }
+
+    #[test]
+    fn the_leader_is_handed_over_when_asked_or_every_minute() {
+        let now = Instant::now();
+        assert!(handover_due(false, None, now), "at the start");
+        assert!(!handover_due(false, Some(now), now));
+        assert!(
+            handover_due(true, Some(now), now),
+            "a move that was asked for"
+        );
+        assert!(handover_due(false, Some(now), now + LEADER_EVERY));
+    }
+
+    #[test]
+    fn the_board_says_when_the_dispatcher_is_down_or_stuck() {
+        let status = |at, problem: Option<&str>| Status {
+            pid: 42,
+            at,
+            problem: problem.map(str::to_string),
+        };
+        assert!(
+            problem_for_board(false, None, 100)
+                .unwrap()
+                .contains("not running")
+        );
+        assert_eq!(problem_for_board(true, Some(&status(95, None)), 100), None);
+        assert_eq!(
+            problem_for_board(true, Some(&status(99, Some("tick failed"))), 100).as_deref(),
+            Some("tick failed")
+        );
+        assert!(
+            problem_for_board(true, Some(&status(80, None)), 100)
+                .unwrap()
+                .contains("has not answered for 20 s")
+        );
     }
 
     #[test]

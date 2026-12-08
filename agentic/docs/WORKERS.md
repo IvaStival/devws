@@ -235,6 +235,7 @@ the ones `worker_operation` counts.
 | `references_status`, `references_add`, `references_submit` | an agent with an open order on a step with design references (the designer) | Reads the user's images and its rounds; adds an image or static HTML mockup from `/scratch` with a note; shows the round to the user | `references::worker_status`, `references::add`, `references::submit` |
 | `previews_publish` | everyone | Publishes up to 40 screenshots (a `/scratch` file or a repo path committed at its order) with captions and a summary | `previews::publish` |
 | `image_view` | everyone | Looks at a PNG, JPEG or WebP image of at most 5 MB: `/scratch`, a reference id, a preview id or a committed repo path | `worker_image` |
+| `check_log` | the reviewer of that review | The log of the order's checks, or of the merge check of the exact candidate it reviews (`of: candidate`), by profile and last lines | `check_logs::read_for_review` |
 | `review_diff` | the reviewer of that review | The candidate's changed files with line counts and its diff in pages of 48 KB (`DIFF_PAGE`): `offset` from `next_offset`, or `path` for one file or folder. The first page also carries the review, its plan and its check results | `diff_view`, `diff_page`, `review_range` |
 | `review_submit` | the reviewer of that review | Verdict, findings, summary and optional questions for the leader | `reviews::submit_with_questions` |
 | `graph` | everyone, when the code graph is on | Questions about the code: a reviewer's are about the candidate commit, others' about their lane's head | `graph::answer`, `graph_source` |
@@ -349,7 +350,7 @@ other than the task's first opens a workspace of its own (`Team::launch`).
 `Team::spawn_agent_on` enforces, under the control lock: an isolated runner
 that passed its preflight (`workflow::block_unverified_runner`); the task not
 paused; an approved plan before any role that writes; a free place
-(`max_agents`, 6 by default, counted separately for writers and read-only
+(`max_agents`, 3 by default, counted separately for writers and read-only
 agents); a lane for a writer when its repo has lanes, and no lane for a
 reader; a machine that isn't busy (`host_load::busy_now`). The agent is
 reserved in the state before its pane opens, so two spawns can't both pass.

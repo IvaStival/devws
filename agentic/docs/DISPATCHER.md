@@ -4,8 +4,10 @@ The dispatcher is the loop that keeps a team moving between the leader's
 turns. Once a second it delivers what waits, wakes the leader, notices lost
 and stalled agents, retries spent steps, reminds the leader of what it left,
 and closes idle agents. It owns no rules of its own: it reads the task state
-and calls the same code the tools use. It runs inside the board
-(`board_tui.rs`, `dispatch`) or alone (`devagentics watch <task>`). The code
+and calls the same code the tools use. It is its own process,
+`devagentics watch <task>`, which the board starts in the background when
+none runs (`watch::ensure_running`): closing or quitting the board no longer
+stops the team. The code
 is `Dispatcher` in `watch.rs`, with `background.rs` for long leader work and
 `recovery.rs` for pause and resume.
 
@@ -16,7 +18,7 @@ is `Dispatcher` in `watch.rs`, with `background.rs` for long leader work and
 ```mermaid
 flowchart TB
     accTitle: One pass of the dispatcher
-    accDescr: The board's thread takes the watch lock, then every second runs one pass under the control lock. For each agent it retries a refused startup, notices a gone panel or a stalled turn, and in a legacy task types the next message in. Then it withdraws finished references and forgets lost background runs. When the task is not paused it retries spent steps, reminds the leader of left steps, checks the budget and closes idle agents, then wakes the leader. Every minute, or when asked, the leader is handed over.
+    accDescr: The dispatcher process takes the watch lock, then every second runs one pass under the control lock. For each agent it retries a refused startup, notices a gone panel or a stalled turn, and in a legacy task types the next message in. Then it withdraws finished references and forgets lost background runs. When the task is not paused it retries spent steps, reminds the leader of left steps, checks the budget and closes idle agents, then wakes the leader. Every minute, or when asked, the leader is handed over.
 
     lock["watch.lock<br/>one dispatcher per task"]
     tick["Dispatcher::tick<br/>every second, under control.lock"]
@@ -62,8 +64,8 @@ flowchart TB
 
 | Host | What runs | Code |
 | --- | --- | --- |
-| The board | A thread: takes the watch lock (or does nothing when another dispatcher holds it), prunes finished workers' sources, expires previews, starts the devws page, then loops: `tick`, a leader handover when one is asked or a minute has passed (`LEADER_EVERY`), and waits `DISPATCH` (1 second). A pass's error shows on the board | `board_tui.rs` (`dispatch`) |
-| `devagentics watch <task>` | `Dispatcher::run`: the watch lock, expired previews, pruning, then `tick` every second, printing the log as it grows (the last 20 lines first). `--once` runs one pass. It does not hand the leader over | `main.rs`, `Dispatcher::run`, `watch::format_line` |
+| The board | Every 2 seconds, starts the dispatcher when no one holds the watch lock (its own session, errors to `watch.log`), and shows what it last wrote in `dispatcher.status`: its last error, or that it does not run or has not answered for 10 seconds | `board_tui::supervise`, `watch::supervise_for_board` |
+| `devagentics watch <task>` | `Dispatcher::run`: the watch lock, expired previews, pruning, then every second a `tick`, a leader handover when one is asked or a minute has passed (`LEADER_EVERY`), and its status for the board, printing the log as it grows (the last 20 lines first). It becomes the new build after a reinstall, and ends when its task folder loses `task.toml` or `dispatcher.stop` asks it to (`watch::stop`, used by `task archive`). `--once` runs one pass, without a handover | `main.rs`, `Dispatcher::run`, `watch::format_line` |
 
 `watch::lock` takes an exclusive lock on `watch.lock` in the task folder.
 The lock is held while the dispatcher runs and released when its process
@@ -271,7 +273,7 @@ These steps have been waiting for you for a while, and the user sees them as ope
 | --- | --- | --- |
 | Budget | When `task.toml` has a `[budget]`, at most every `BUDGET_EVERY`: at 80% of a limit the leader is told once per limit; at the limit the task pauses, the leader's pane is marked waiting, and an escalation says how to go on | `Dispatcher::keep_within_budget`, `watch::spend` |
 | Idle close | An agent with nothing open past its allowed time leaves a handoff note and is stopped. See [`WORKERS.md`](WORKERS.md#idle-close) | `Dispatcher::close_idle_agents`, `idle.rs` |
-| Leader handover | In the board's loop, not in `tick`: when one is asked (`leader::switch_pending`) or every `LEADER_EVERY`. The move waits for the leader's turn to end, and for its handoff note up to 10 minutes (`HANDOFF_WAIT`) | `board_tui.rs` (`dispatch`), `leader::hand_over` |
+| Leader handover | In `Dispatcher::run`'s loop, not in `tick`: when one is asked (`leader::switch_pending`) or every `LEADER_EVERY`. The move waits for the leader's turn to end, and for its handoff note up to 10 minutes (`HANDOFF_WAIT`) | `watch.rs` (`Dispatcher::run`, `handover_due`), `leader::hand_over` |
 
 An idle close, from a real task's log:
 
@@ -364,8 +366,10 @@ paused; one the user asked for is still made.
 
 | Constant | Value | Where | What it controls |
 | --- | --- | --- | --- |
-| `DISPATCH` | 1 second | `board_tui.rs` | Time between passes in the board |
-| `LEADER_EVERY` | 60 seconds | `board_tui.rs` | How often the leader's account is looked at for a handover |
+| Pass interval | 1 second | `main.rs` (`watch`) | Time between passes |
+| `LEADER_EVERY` | 60 seconds | `watch.rs` | How often the leader's account is looked at for a handover |
+| `SUPERVISE` | 2 seconds | `board_tui.rs` | How often the board checks that the dispatcher runs |
+| `STATUS_STALE_SECS` | 10 seconds | `watch.rs` | A dispatcher whose status is older is reported as not answering |
 | `STALL_GRACE` | 120 seconds | `watch.rs` | How long an agent may sit done with an open order before the leader hears |
 | `RETRY_AFTER_SECS` | 15 minutes | `watch.rs` | The wait before a spent step's one retry |
 | `BUDGET_EVERY` | 30 seconds | `watch.rs` | How often the budget is checked |

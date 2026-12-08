@@ -168,7 +168,8 @@ On an agent row, `o` goes to its workspace and `v` peeks it under the board;
 peek again to send it back. The first nine agents also have direct `1`–`9`
 shortcuts and `p` followed by a number to peek. Selected-row navigation works
 with any number of agents. `L` returns to the leader by pane identity, `l`
-toggles Activity, and `r` refreshes. `q` closes details/help, or quits the board.
+toggles Activity, and `r` refreshes. `q` closes details/help, or quits the board; the team goes on, as its
+dispatcher runs on its own.
 The board runs the dispatcher while open, so quitting the board stops its
 dispatcher.
 
@@ -252,11 +253,12 @@ which ones build on which. Nothing is ordered before you approve it.
 `devagentics task slices <task> off` works a task in milestones as before;
 `on` makes an existing task plan its remaining work as slices.
 
-OpenCode is offered to the floor only. The `opencode` row under ACCOUNTS is
-OpenCode's global switch and the one under FLOOR ACCOUNTS its floor switch.
-Both switches are the home-wide settings of the devws menu's OpenCode screen
-(`opencode.toml`), so they hold for every task. The senior OpenCode switch
-stays in that menu, off by default.
+On the board, OpenCode is offered to the floor: the `opencode` row under
+ACCOUNTS is OpenCode's global switch and the one under FLOOR ACCOUNTS its
+floor switch. Its senior and leader switches stay in the devws menu's OpenCode
+screen (or `devagentics opencode switch senior|leader on`), off by default.
+All of them are the home-wide settings of `opencode.toml`, so they hold for
+every task.
 
 The accounts are the ones devws runs (`devws agent accounts`): those
 registered in `DEVWS_AGENTS`, then each installed program (Claude Code, Codex,
@@ -295,7 +297,7 @@ question, the step's status and attempts) and is woken to read it; a leader
 waiting for you takes it as your answer.
 
 `devagentics board <task> --once` prints an overview without a dispatcher;
-`--view overview|agents|steps|activity|usage` selects another view, and
+`--view overview|agents|plan|steps|activity|usage` selects another view, and
 `--width`/`--height` set the printed dimensions.
 
 ## Rules devAgentics keeps
@@ -309,7 +311,7 @@ waiting for you takes it as your answer.
   order is refused with the other order named.
 - No agent that writes before you approve the plan; a new plan needs approval
   again.
-- At most `max_agents` writers running (3 in a new task; 6 when the key is missing), and as many read-only agents
+- At most `max_agents` writers running (3 by default), and as many read-only agents
   (planners, reviewers) apart, so an idle senior never keeps a writer from
   starting. No new agent starts while this machine is busy: a 1-minute load
   above 1.5 per CPU or under 10% memory free (`task.toml` `[host]`

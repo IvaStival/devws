@@ -6,10 +6,9 @@ use crate::board_usage::UsageReader;
 use crate::board_view::{self, Navigation, ScreenMap, View};
 use crate::devws::Devws;
 use crate::home::Home;
-use crate::leader;
 use crate::roles::{Group, Roles};
 use crate::task::Task;
-use crate::watch::{self, Dispatcher};
+use crate::watch;
 use anyhow::{Context, Result};
 use ratatui::crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
@@ -27,12 +26,10 @@ use std::time::{Duration, Instant};
 
 /// How often the board reads the team again.
 const REFRESH: Duration = Duration::from_secs(2);
-/// How often the dispatcher looks at the team.
-const DISPATCH: Duration = Duration::from_secs(1);
+/// How often the board checks that the dispatcher runs, and what it said.
+const SUPERVISE: Duration = Duration::from_secs(2);
 /// How old a reading of an agent's usage may be.
 const USAGE_EVERY: Duration = Duration::from_secs(30);
-/// How often the leader's account is looked at for a handover (leader.rs).
-const LEADER_EVERY: Duration = Duration::from_secs(60);
 const KEY_WAIT: Duration = Duration::from_millis(250);
 /// Rows one turn of the mouse wheel scrolls.
 const WHEEL: u16 = 3;
@@ -81,55 +78,17 @@ pub fn once(
     )))
 }
 
-/// Dispatches until told to stop, unless another dispatcher already does;
-/// hands the leader over when asked, and now and then when its account ran
-/// out.
-fn dispatch(
-    task: &Task,
-    devws: &dyn Devws,
-    home: &Home,
-    stop: &AtomicBool,
-    problem: &Mutex<Option<String>>,
-) {
-    let Ok(_lock) = watch::lock(task) else {
-        return;
-    };
-    if let Err(error) = crate::runner::prune_at_start(task)
-        && let Ok(mut slot) = problem.lock()
-    {
-        *slot = Some(format!("pruning: {error:#}"));
-    }
-    if let Err(error) = crate::preview::expire(task)
-        && let Ok(mut slot) = problem.lock()
-    {
-        *slot = Some(format!("preview: {error:#}"));
-    }
-    // The devws page runs on its own; a board starts it when it does not.
-    if let Err(error) = crate::web::start_in_background(home)
-        && let Ok(mut slot) = problem.lock()
-    {
-        *slot = Some(format!("{error:#}"));
-    }
-    let mut dispatcher = Dispatcher::new(task, devws, home, watch::STALL_GRACE);
-    let command = crate::executable::own()
-        .map(|path| path.display().to_string())
-        .unwrap_or_else(|_| "devagentics".to_string());
-    let mut leader_seen: Option<Instant> = None;
+/// Keeps the task's dispatcher running while the board is open, and shows
+/// what it last said. The dispatcher is its own process (`devagentics watch`):
+/// it goes on when the board closes, so quitting the board no longer stops
+/// the team.
+fn supervise(task: &Task, stop: &AtomicBool, problem: &Mutex<Option<String>>) {
     while !stop.load(Ordering::Relaxed) {
-        let mut outcome = dispatcher.tick().err().map(|error| format!("{error:#}"));
-        // A move that was asked for is made as soon as the leader's turn is
-        // over; the accounts are read only now and then.
-        let asked = leader::switch_pending(task).unwrap_or(false);
-        if asked || leader_seen.is_none_or(|at| at.elapsed() >= LEADER_EVERY) {
-            leader_seen = Some(Instant::now());
-            if let Err(error) = leader::hand_over(home, task, devws, &command) {
-                outcome.get_or_insert(format!("leader handover: {error:#}"));
-            }
-        }
+        let said = watch::supervise_for_board(task);
         if let Ok(mut slot) = problem.lock() {
-            *slot = outcome;
+            *slot = said;
         }
-        let until = Instant::now() + DISPATCH;
+        let until = Instant::now() + SUPERVISE;
         while Instant::now() < until && !stop.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -180,7 +139,7 @@ pub fn run(task: &Task, devws: &dyn Devws, home: &Home, view: View) -> Result<()
     let stop = AtomicBool::new(false);
     let problem = Mutex::new(None);
     std::thread::scope(|scope| {
-        scope.spawn(|| dispatch(task, devws, home, &stop, &problem));
+        scope.spawn(|| supervise(task, &stop, &problem));
         let result = show(task, devws, home, &problem, view);
         stop.store(true, Ordering::Relaxed);
         result

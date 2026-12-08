@@ -29,7 +29,7 @@ expect the dispatcher to read the new value on its next pass.
 | `id` | the branch as a slug (`feat/login` is `feat-login`), made unique (`-2`) | The task's id and folder name |
 | `branch` | the worktree's branch | The task branch, where accepted work merges |
 | `workspace` | the folder's devws session (`dev-<folder>`) | The devws session of the leader's workspace |
-| `max_agents` | `3` in a new task; `6` when the key is missing | Writers running at once, and as many read-only agents, counted apart |
+| `max_agents` | `3` | Writers running at once, and as many read-only agents, counted apart |
 | `max_attempts` | `5` | Orders (and reviews asking for changes) a step gets. When used, devAgentics waits and gives one more; `devagentics task attempts` raises it for one step |
 | `max_seats` | `2` | Writers one lane may have at once, each in a seat of its own |
 | `idle_close_minutes` | `30` | Minutes an agent may have nothing open before the dispatcher closes it; `0` keeps every agent until the leader stops it |

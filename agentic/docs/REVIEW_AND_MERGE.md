@@ -230,8 +230,10 @@ which must be on the task branch:
 When the candidate fails, the step becomes `failed` and the leader gets a
 message that starts with `INTEGRATION FAILED <step>`
 (`reviews::integration_failure`): the failing profiles, why the whole suite
-ran when it did, and the failing lines of each log, which neither the leader
-nor a reviewer can open. The failure kind is `integration_failed`, or
+ran when it did, and the failing lines of each log. The leader reads more of
+a log with `read_check_log` (`of: candidate`), and a reviewer with its
+`worker` action `check_log`, which reads the merge check of exactly the
+candidate under review (`check_logs::read_for_review`). The failure kind is `integration_failed`, or
 `check_environment` when only the environment or the runner failed.
 
 A real one, as it reached the leader's inbox (the log excerpts are

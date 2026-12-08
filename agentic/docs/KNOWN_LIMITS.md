@@ -84,6 +84,7 @@ flowchart TB
 | Limit | Consequence | Where |
 | --- | --- | --- |
 | Only top-level unknown state fields survive an older build (`newer_fields`). `Application`, `Contract`, `Decision`, `Milestone`, `Slice`, `CheckCard` and the runner's `Configuration` deny unknown fields | An older build still running cannot read a state where a newer one wrote a nested field it doesn't know | `state.rs`, `execution.rs`, `runner.rs` |
+| The dispatcher keeps its stall and idle clocks in memory (`Dispatcher::done_since`, `idle_since`) | After it restarts (a reinstall, a crash), a stalled agent gets its 2 minutes again and an idle one its full idle time | `watch.rs` |
 | `TaskConfig` keeps no unknown keys | An older build that rewrites `task.toml` drops the keys only a newer build knows | `task::Task::write_config` |
 | The budget's `max_tokens` counts what the panes report | It is an estimate: programs count tokens differently | `task.rs` (`Budget`) |
 
