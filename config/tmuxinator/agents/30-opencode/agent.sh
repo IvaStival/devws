@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# opencode in devws (agents.sh loads it; docs/architecture/agent-modules.md
+# opencode in devws (agents.sh loads it; agentic/docs/INTEGRATION.md
 # lists the hooks). An account is an XDG data folder: opencode keeps its
 # login and conversations in <folder>/opencode. Its devws plugin
 # (devws_plugin.js) stands in for hooks; usage.sh reads what it spent from

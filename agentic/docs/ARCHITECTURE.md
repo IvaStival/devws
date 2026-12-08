@@ -18,7 +18,7 @@ flowchart TB
     accDescr: You talk to the leader. The leader acts only through its tools, which change the task state. The dispatcher delivers orders to workers, who run code in the runner's containers and report back through their tool. The board and the devws page show the same state.
 
     you["You<br/>approve the plan, start and check slices"]
-    leader["Leader<br/>Claude Code or Codex, no shell"]
+    leader["Leader<br/>Claude Code with no shell (or Codex, read-only)"]
     tools["Leader tools<br/>devagentics mcp: every rule enforced here"]
     state["Task state<br/>~/.devagentics/tasks/&lt;id&gt;/"]
     dispatcher["Dispatcher<br/>every second, inside the board"]
@@ -54,7 +54,7 @@ Three layers, each with a role the others don't share:
 
 | Problem with a team of agents | What the design does |
 | --- | --- |
-| An agent with a shell can skip any rule | The leader has no shell, editor or web. Its only tools are devAgentics's, and each tool checks the rules |
+| An agent with a shell can skip any rule | A Claude leader has no shell, editor or web; a Codex leader only a read-only sandbox. Every change goes through devAgentics's tools, and each tool checks the rules |
 | A worker can read secrets or break the live project | Workers run in containers on a snapshot without `.env`, keys or data, with no network. The live project is never mounted |
 | Two agents edit the same files | Each area of the code is a lane with its own worktree; an order lists the files it may change |
 | A check that passed once is trusted forever | Evidence belongs to one order, one commit and one configuration; any change makes it stale |
@@ -89,7 +89,7 @@ agentic/
     milestones.rs, slices.rs  validation: milestones and the slices you check
     board*.rs               the board screen
     web*.rs, http.rs        the devws page
-    devws.rs                the only bridge to devws and tmux
+    devws.rs                the bridge to devws (the board and images also call tmux)
     providers/              one module per AI program
   roles/
     leader.md               the leader's rules, built into the program
@@ -115,9 +115,11 @@ agentic/
 ## The team
 
 Roles are Markdown files with front matter: program, model, effort, group,
-whether the role writes. The leader's is built in; the rest are installed
-from `agentic/roles/samples/` into `~/.devagentics/roles/`, and a repo can
-add its own in `.devws/roles/`, which wins.
+whether the role writes. The leader's is built in. `roles::provision_specialists`
+installs the specialists from `agentic/roles/samples/` into
+`~/.devagentics/roles/` (planner, code-reviewer, infra, expert and the floor
+roles but the executor); `designer.md` and `executor.md` are samples you copy
+yourself. A repo can add its own in `.devws/roles/`, which wins.
 
 | Group | Role | Writes code? | What it is for |
 | --- | --- | --- | --- |
@@ -130,9 +132,11 @@ add its own in `.devws/roles/`, which wins.
 | floor | `executor`, `backend-data`, `frontend-ui`, `api-integration`, `documentation` | yes | Implement one step at a time, in one lane |
 
 A senior that writes is refused unless it is the expert (`roles.rs`). Each
-role names its program (Claude, Codex, OpenCode or Antigravity). When that
+role names its program (Claude, Codex, OpenCode or Antigravity). In reviewed
+tasks Antigravity is refused (it has no reviewed adapter), and Codex works
+only when `task codex-reviewers` or `task codex-team` is on. When the
 account is off, used up or refused, the next account on for the role's
-group is tried.
+group is tried. See [`LEADER.md`](LEADER.md) and [`WORKERS.md`](WORKERS.md).
 
 Workers sit in two extra devws workspaces, `<session>-floor` and
 `<session>-seniors`, four panes each. The leader and the board share the
@@ -146,7 +150,7 @@ main workspace.
 | --- | --- | --- |
 | A rule is code, judgment is the model | Every rule is checked by the tool that would break it, never left to the prompt | `mcp.rs`, `workflow.rs`, `orders.rs` |
 | Nothing writes before you approve | Until the plan is approved, only roles that don't write may start | `Team::spawn_agent` in `team.rs` |
-| The leader acts only through its tools | No built-in tools, only devAgentics's, all pre-approved | `worker_tools::leader_arguments` |
+| The leader changes things only through its tools | A Claude leader has no built-in tools, only devAgentics's, all pre-approved; a Codex leader reads in a read-only sandbox | `worker_tools::leader_arguments`, `worker_tools::codex_leader_arguments` |
 | Work stays in its lane and files | `checkpoint` refuses files outside the order and changes to protected tests | `runner::checkpoint` |
 | Sealed execution | A snapshot without secrets or data, no network, the live project never mounted | `runner.rs` |
 | Evidence is exact | A result is bound to an order, a commit and a configuration | `check_profiles.rs` |

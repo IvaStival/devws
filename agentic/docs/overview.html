@@ -112,7 +112,7 @@ footer { color: var(--muted); font-size: 0.85rem; border-top: 1px solid var(--ru
   <header>
     <div class="eyebrow">devws · agentic/ · v1.0</div>
     <h1>devAgentics</h1>
-    <p class="lede">A reviewed team of AI agents inside a devws workspace. You talk to a leader that plans with you and has no shell. Workers write code in sealed containers, a reviewer reads every change, and you check the result in small slices.</p>
+    <p class="lede">A reviewed team of AI agents inside a devws workspace. You talk to a leader that plans with you and writes no code: on Claude it has no shell at all. Workers write code in sealed containers, a reviewer reads every change, and you check the result in small slices.</p>
     <div class="stamp"><span>one Rust program: <code>devagentics</code></span><span>state in <code>~/.devagentics/tasks/&lt;id&gt;/</code></span><span>Claude · Codex · OpenCode · Antigravity</span></div>
   </header>
 
@@ -133,7 +133,7 @@ footer { color: var(--muted); font-size: 0.85rem; border-top: 1px solid var(--ru
 
         <rect class="box" x="250" y="30" width="170" height="62" rx="8"/>
         <text class="label" x="335" y="57" text-anchor="middle">Leader</text>
-        <text class="sub" x="335" y="76" text-anchor="middle">Claude or Codex, no shell</text>
+        <text class="sub" x="335" y="76" text-anchor="middle">writes no code</text>
 
         <rect class="box core" x="500" y="30" width="180" height="62" rx="8"/>
         <text class="label" x="590" y="57" text-anchor="middle">Leader tools</text>
@@ -201,7 +201,7 @@ footer { color: var(--muted); font-size: 0.85rem; border-top: 1px solid var(--ru
       <li><div class="stage"><h3>Workspace</h3><p><code>devws agentic</code> creates the task, writes how to launch the leader, and opens it beside the board.</p><div class="code">start::start_task · write_leader_args</div></div></li>
       <li><div class="stage"><h3>The leader learns the project</h3><p>Woken by "Check your inbox and continue.", it reads the project overview, CLAUDE.md, README and the team's knowledge.</p><div class="code">Dispatcher::tick · leader_inbox</div></div></li>
       <li class="yours"><div class="stage"><h3>Baseline<span class="tag">you approve</span></h3><p>A read-only planner interviews you about the whole system and proposes goal, decisions, items and slices. Nothing writes before your yes.</p><div class="code">execution::store · Team::approve</div></div></li>
-      <li><div class="stage"><h3>Runner and checks</h3><p>An isolation preflight runs in a real container of each image; checks are named per repo and lane.</p><div class="code">runner::configure · runner::preflight · check_profiles</div></div></li>
+      <li><div class="stage"><h3>Runner and checks</h3><p>An isolation preflight runs in a real container of each image; checks are named per repo and lane.</p><div class="code">runner::configure · runner::image_check · check_profiles</div></div></li>
       <li><div class="stage"><h3>Lanes and agents</h3><p>Each area gets its own worktree. An agent starts only on an account under 95% of its usage, on a machine that isn't busy.</p><div class="code">lanes::add · Team::spawn_agent · host_load::busy_now</div></div></li>
       <li class="yours"><div class="stage"><h3>You start a slice<span class="tag">you</span></h3><p>Grill me (at most 7 questions), Add a note, or Go. At most 2 slices wait for your check at once.</p><div class="code">slices::start · slices::hold</div></div></li>
       <li><div class="stage"><h3>Order</h3><p>The lane catches up with the task branch; the order carries the allowed files, what to read, the area's knowledge and, after a failure, a diagnosis.</p><div class="code">orders::send_order · lanes::catch_up</div></div></li>
@@ -227,7 +227,7 @@ footer { color: var(--muted); font-size: 0.85rem; border-top: 1px solid var(--ru
         <thead><tr><th>Guarantee</th><th>How it holds</th><th>Where</th></tr></thead>
         <tbody>
           <tr><td>Nothing writes before you approve</td><td>Until the plan is approved, only roles that don't write may start.</td><td>team.rs</td></tr>
-          <tr><td>The leader can't bypass the rules</td><td>No shell, editor or web. Only devAgentics's tools, each checking the rules.</td><td>worker_tools::leader_arguments</td></tr>
+          <tr><td>The leader can't bypass the rules</td><td>On Claude, no shell, editor or web; on Codex, a read-only sandbox. Every change goes through devAgentics's tools, each checking the rules.</td><td>worker_tools::leader_arguments</td></tr>
           <tr><td>Work stays in its lane and files</td><td>Checkpoint refuses files outside the order and changes to protected tests.</td><td>runner::checkpoint</td></tr>
           <tr><td>No secrets, no network</td><td>Containers see a snapshot without <code>.env</code>, keys or data, and never the live project.</td><td>runner.rs</td></tr>
           <tr><td>Evidence is exact</td><td>A result belongs to one order, one commit and one configuration.</td><td>check_profiles.rs</td></tr>

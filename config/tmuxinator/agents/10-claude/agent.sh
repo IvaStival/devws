@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Claude Code in devws (agents.sh loads it; docs/architecture/agent-modules.md
+# Claude Code in devws (agents.sh loads it; agentic/docs/INTEGRATION.md
 # lists the hooks). An account is a CLAUDE_CONFIG_DIR. Its hooks and status
 # line come from settings.json here, passed on its command line.
 

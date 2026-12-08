@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Antigravity (agy) in devws (agents.sh loads it;
-# docs/architecture/agent-modules.md lists the hooks). It has one account, in
+# agentic/docs/INTEGRATION.md lists the hooks). It has one account, in
 # its own folder: no variable moves it. agy takes hooks and MCP servers only
 # from plugins in its config folder, so devws keeps one there (plugin.sh):
 # hook.sh reports its events, mcp.sh serves the leader's tools. menu.sh is
