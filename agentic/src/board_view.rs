@@ -503,15 +503,28 @@ fn plan_entries(board: &Board) -> Vec<Entry> {
         if !entries.is_empty() {
             entries.push(Entry::gap(&part.id));
         }
-        entries.push(Entry::section(
-            &format!("{}  {} · {}", part.id, part.title, part.version),
-            None,
-        ));
+        let heading = match &part.slice {
+            // A slice says what it is and where it stands; its mark leads, so
+            // a narrow pane keeps it when the end is cut.
+            Some(slice) => format!(
+                "{} {}  {} · {} · {}",
+                slice.status.mark(),
+                part.id,
+                part.title,
+                if slice.internal { "internal" } else { "slice" },
+                slice_status_words(&slice.status)
+            ),
+            None => format!("{}  {} · {}", part.id, part.title, part.version),
+        };
+        entries.push(Entry::section(&heading, None));
         entries
             .last_mut()
             .expect("just pushed")
             .label
             .push_str(&format!("  {done}/{total}"));
+        if let Some(slice) = &part.slice {
+            entries.extend(slice_rows(part, slice));
+        }
         if !part.unverified.is_empty() {
             let notes = part.unverified.join("; ");
             entries.push(Entry::text(
@@ -531,6 +544,130 @@ fn plan_entries(board: &Board) -> Vec<Entry> {
         }
     }
     entries
+}
+
+/// A slice's status in a few words; an internal slice's progress is the
+/// part's own count, so it is left out there.
+fn slice_status_words(status: &crate::slices::Status) -> String {
+    match status {
+        crate::slices::Status::Internal { .. } => "checked by the team".into(),
+        crate::slices::Status::InProgress { .. } => "in progress".into(),
+        other => other.label(),
+    }
+}
+
+/// Under a slice's heading: why it waits, and its check card.
+fn slice_rows(
+    part: &crate::board_plan::PlanPart,
+    slice: &crate::board_plan::SliceView,
+) -> Vec<Entry> {
+    let mut rows = Vec::new();
+    if let Some(why) = &slice.waits {
+        rows.push(Entry::text(
+            format!("slice-waits:{}", part.id),
+            format!("  waits: {why}"),
+            format!("{} · {}\n\nIt waits: {why}", part.id, part.title),
+            false,
+        ));
+    }
+    if !slice.internal {
+        let first = slice
+            .check
+            .steps
+            .first()
+            .or(slice.check.expect.first())
+            .cloned()
+            .unwrap_or_default();
+        rows.push(Entry::text(
+            format!("slice-card:{}", part.id),
+            format!("  Check card: {first}"),
+            slice_detail(part, slice),
+            false,
+        ));
+    }
+    rows
+}
+
+/// Everything about a slice: its status, its check card, what the leader
+/// went on, the user's answers, what was not verified and the verdicts.
+fn slice_detail(
+    part: &crate::board_plan::PlanPart,
+    slice: &crate::board_plan::SliceView,
+) -> String {
+    let mut detail = format!(
+        "{} · {}\n\n{}: {}",
+        part.id,
+        part.title,
+        if slice.internal {
+            "Internal slice"
+        } else {
+            "Slice"
+        },
+        slice.status.label()
+    );
+    if let Some(why) = &slice.waits {
+        detail.push_str(&format!("\nIt waits: {why}"));
+    }
+    let check = &slice.check;
+    if !check.open.is_empty() || !check.steps.is_empty() || !check.expect.is_empty() {
+        detail.push_str("\n\nCheck card");
+        if !check.open.is_empty() {
+            detail.push_str(&format!("\nOpen: {}", check.open.join(", ")));
+        }
+        for (number, step) in check.steps.iter().enumerate() {
+            detail.push_str(&format!("\n{}. {step}", number + 1));
+        }
+        if !check.expect.is_empty() {
+            detail.push_str("\nYou should see:");
+            for expected in &check.expect {
+                detail.push_str(&format!("\n- {expected}"));
+            }
+        }
+    }
+    if !slice.assumed.is_empty() {
+        detail.push_str("\n\nThe leader went on these recommendations:");
+        for assumed in &slice.assumed {
+            detail.push_str(&format!("\n- {assumed}"));
+        }
+    }
+    let answered: Vec<String> = slice
+        .questions
+        .iter()
+        .filter_map(|question| {
+            question.answer.as_ref().map(|answer| {
+                format!(
+                    "- {} → {answer} (recommended: {})",
+                    question.question, question.recommendation
+                )
+            })
+        })
+        .collect();
+    if !answered.is_empty() {
+        detail.push_str(&format!("\n\nYour answers:\n{}", answered.join("\n")));
+    }
+    if !part.unverified.is_empty() {
+        detail.push_str(&format!(
+            "\n\nNot verified:\n- {}",
+            part.unverified.join("\n- ")
+        ));
+    }
+    if !slice.verdicts.is_empty() {
+        detail.push_str("\n\nYour verdicts:");
+        for verdict in &slice.verdicts {
+            let said = match verdict.verdict {
+                crate::slices::Verdict::Yes => "Yes",
+                crate::slices::Verdict::Change => "Change",
+                crate::slices::Verdict::No => "No",
+            };
+            let note = verdict
+                .note
+                .as_ref()
+                .map(|note| format!(": {note}"))
+                .unwrap_or_default();
+            detail.push_str(&format!("\n- round {}: {said}{note}", verdict.round));
+        }
+    }
+    detail
 }
 
 fn plan_item_entry(
@@ -1561,6 +1698,7 @@ fn overview(board: &Board, problem: Option<&str>) -> Vec<Entry> {
             true,
         ));
     }
+    entries.extend(slice_map_entries(board));
     entries.extend(building_entries(board));
     if !board.previews.is_empty() {
         entries.push(Entry::section("PREVIEWS", Some(board.previews.len())));
@@ -1860,6 +1998,70 @@ pub fn entries(
             let text = line.to_string();
             entries.push(Entry::text(id, text.clone(), text, false));
         }
+    }
+    entries
+}
+
+/// The PROGRESS line's words: items done, helpers, the slices checked when
+/// the plan has slices, and the phase.
+fn progress_summary(board: &Board) -> String {
+    let Progress {
+        done,
+        total,
+        helpers,
+    } = board.progress;
+    let percent = (done * 100).checked_div(total).unwrap_or(0);
+    let helpers = if helpers > 0 {
+        format!(" · +{helpers} helper steps")
+    } else {
+        String::new()
+    };
+    let slices = slice_count(board)
+        .map(|(checked, all)| format!(" · slices {checked}/{all} checked"))
+        .unwrap_or_default();
+    format!(
+        " {done}/{total} · {percent}%{helpers}{slices} · {}",
+        board.phase
+    )
+}
+
+/// The slices checked, and all of them; None when the plan has no slices.
+fn slice_count(board: &Board) -> Option<(usize, usize)> {
+    let statuses: Vec<&crate::slices::Status> = board
+        .plan
+        .iter()
+        .filter_map(|part| part.slice.as_ref().map(|slice| &slice.status))
+        .collect();
+    if statuses.is_empty() {
+        return None;
+    }
+    let checked = statuses.iter().filter(|status| status.is_checked()).count();
+    Some((checked, statuses.len()))
+}
+
+/// The SLICES card: the slice map, one row per slice in plan order.
+fn slice_map_entries(board: &Board) -> Vec<Entry> {
+    let Some((checked, all)) = slice_count(board) else {
+        return Vec::new();
+    };
+    let mut entries = vec![Entry::section(
+        &format!("SLICES · {checked} of {all} checked"),
+        None,
+    )];
+    for part in &board.plan {
+        let Some(slice) = &part.slice else { continue };
+        entries.push(Entry::text(
+            format!("slice-map:{}", part.id),
+            format!(
+                "{} {}  {} · {}",
+                slice.status.mark(),
+                part.id,
+                part.title,
+                slice.status.label()
+            ),
+            slice_detail(part, slice),
+            false,
+        ));
     }
     entries
 }
@@ -2571,18 +2773,8 @@ fn header(
     };
     rows.push(Line::from(tabs));
 
-    let Progress {
-        done,
-        total,
-        helpers,
-    } = board.progress;
-    let percent = (done * 100).checked_div(total).unwrap_or(0);
-    let helpers = if helpers > 0 {
-        format!(" · +{helpers} helper steps")
-    } else {
-        String::new()
-    };
-    let summary = format!(" {done}/{total} · {percent}%{helpers} · {}", board.phase);
+    let Progress { done, total, .. } = board.progress;
+    let summary = progress_summary(board);
     let cells = width
         .saturating_sub(11 + summary.chars().count())
         .clamp(4, 40);
