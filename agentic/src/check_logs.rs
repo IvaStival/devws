@@ -73,6 +73,59 @@ pub fn read(
     ))
 }
 
+/// What a reviewer reads of the checks behind its review: the order's own
+/// run, or the merge check of exactly the candidate it reviews (by its git
+/// tree), not the lane's newer one.
+pub fn read_for_review(
+    state: &crate::state::State,
+    review: &crate::reviews::Review,
+    candidate: bool,
+    profile: Option<&str>,
+    lines: usize,
+) -> Result<String> {
+    let (title, phases) = if candidate {
+        let evidence = state
+            .candidate_evidence
+            .get(&review.candidate.tree)
+            .context(
+                "this review's merge candidate has no check run (the repo has no candidate checks)",
+            )?;
+        (
+            format!(
+                "Merge candidate of review {} ({} onto {}):",
+                review.id,
+                short(&evidence.source),
+                short(&evidence.target)
+            ),
+            evidence.phases.clone(),
+        )
+    } else {
+        let evidence = state
+            .check_evidence
+            .get(&review.order)
+            .with_context(|| format!("order {} has no check run", review.order))?;
+        (
+            format!(
+                "Checks of order {} at {}:",
+                review.order,
+                short(&evidence.head)
+            ),
+            evidence.phases.clone(),
+        )
+    };
+    if let Some(wanted) = profile
+        && !phases.iter().any(|phase| phase.profile == wanted)
+    {
+        bail!("that run has no profile {wanted}");
+    }
+    Ok(describe(
+        &title,
+        &phases,
+        profile,
+        lines.clamp(1, MAX_LINES),
+    ))
+}
+
 fn describe(title: &str, phases: &[Phase], profile: Option<&str>, lines: usize) -> String {
     let mut text = title.to_string();
     for phase in phases {
@@ -183,5 +236,48 @@ mod tests {
         assert!(error.contains("no check run yet"), "{error}");
         let error = read(&task, "o1", true, None, 5).unwrap_err().to_string();
         assert!(error.contains("no order o1"), "{error}");
+    }
+
+    #[test]
+    fn a_reviewer_reads_the_merge_check_of_its_own_candidate() {
+        let dir = TempDir::new().unwrap();
+        let phases = vec![phase(
+            &dir,
+            "test",
+            Outcome::TestFailure,
+            "FAIL lanes break each other\n",
+        )];
+        let mut state = crate::state::State::default();
+        state.candidate_evidence.insert(
+            "tree-1".into(),
+            crate::integration::CandidateEvidence {
+                tree: "tree-1".into(),
+                source: "aaaa".into(),
+                target: "bbbb".into(),
+                phases,
+                ..Default::default()
+            },
+        );
+        let review = |tree: &str| crate::reviews::Review {
+            id: "r7".into(),
+            order: "o3".into(),
+            candidate: crate::integration::Candidate {
+                tree: tree.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let text = read_for_review(&state, &review("tree-1"), true, None, 60).unwrap();
+        assert!(text.contains("Merge candidate of review r7"), "{text}");
+        assert!(text.contains("FAIL lanes break each other"), "{text}");
+
+        let error = read_for_review(&state, &review("tree-2"), true, None, 60).unwrap_err();
+        assert!(error.to_string().contains("no check run"), "{error}");
+        let error = read_for_review(&state, &review("tree-1"), false, None, 60).unwrap_err();
+        assert!(
+            error.to_string().contains("order o3 has no check run"),
+            "{error}"
+        );
     }
 }
