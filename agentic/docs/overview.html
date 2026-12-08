@@ -1,0 +1,275 @@
+<title>devAgentics Overview</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column with wide diagram bands; a control-room ledger of the team. */
+:root {
+  --bg: #f3f5f2;
+  --surface: #ffffff;
+  --fg: #17201c;
+  --muted: #56625c;
+  --rule: #d5dcd7;
+  --accent: #0f6e63;
+  --accent-soft: #dcefeb;
+  --you: #a5661a;
+  --you-soft: #f6e9d6;
+  --stop: #b0413e;
+  --font-display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+  --font-body: "IBM Plex Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1413; --surface: #161d1b; --fg: #e3e8e5; --muted: #9aa8a1; --rule: #2a3431;
+    --accent: #52c3b3; --accent-soft: #173431; --you: #e2a952; --you-soft: #3a2c17; --stop: #e07a74;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1413; --surface: #161d1b; --fg: #e3e8e5; --muted: #9aa8a1; --rule: #2a3431;
+  --accent: #52c3b3; --accent-soft: #173431; --you: #e2a952; --you-soft: #3a2c17; --stop: #e07a74;
+  color-scheme: dark;
+}
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 16px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 64px;
+}
+main { max-width: 980px; margin: 0 auto; display: grid; gap: 56px; }
+.prose { max-width: 68ch; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2.2rem, 6vw, 3.6rem); font-weight: 800; letter-spacing: -0.02em; }
+h2 { font-size: clamp(1.5rem, 3.4vw, 2rem); font-weight: 700; }
+h3 { font-size: 1.05rem; font-weight: 700; }
+p { margin: 0; }
+section { display: grid; gap: 20px; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.15rem; color: var(--muted); max-width: 62ch; }
+code, .mono { font-family: var(--font-mono); font-size: 0.88em; }
+code { background: var(--accent-soft); padding: 0.05em 0.35em; border-radius: 4px; }
+a { color: var(--accent); text-underline-offset: 3px; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+header { display: grid; gap: 16px; }
+.stamp { display: flex; flex-wrap: wrap; gap: 8px 20px; font-family: var(--font-mono); font-size: 0.82rem; color: var(--muted); }
+.stamp span::before { content: "▪ "; color: var(--accent); }
+
+.diagram { overflow-x: auto; background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 16px; }
+.diagram svg { display: block; width: 100%; min-width: 640px; height: auto; }
+.diagram text { font-family: var(--font-body); fill: var(--fg); }
+.diagram .label { font-size: 13px; font-weight: 600; }
+.diagram .sub { font-size: 11px; fill: var(--muted); font-family: var(--font-mono); }
+.diagram .box { fill: var(--surface); stroke: var(--rule); stroke-width: 1.5; }
+.diagram .box.core { fill: var(--accent-soft); stroke: var(--accent); }
+.diagram .box.you { fill: var(--you-soft); stroke: var(--you); }
+.diagram .edge { stroke: var(--muted); stroke-width: 1.4; fill: none; }
+.diagram .edge.hot { stroke: var(--accent); }
+.diagram .edge.user { stroke: var(--you); stroke-dasharray: 5 4; }
+.diagram .edge-label { font-size: 10.5px; fill: var(--muted); font-family: var(--font-mono); }
+.diagram .arrow { fill: var(--muted); }
+.diagram .arrow.hot { fill: var(--accent); }
+.diagram .arrow.user { fill: var(--you); }
+
+.layers { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.layer { border-top: 3px solid var(--rule); padding-top: 12px; display: grid; gap: 6px; align-content: start; }
+.layer.you { border-color: var(--you); }
+.layer.lead { border-color: var(--accent); }
+.layer .who { font-family: var(--font-mono); font-size: 0.8rem; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; }
+
+.flow { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; counter-reset: stage; }
+.flow li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 16px; padding: 14px 0; border-top: 1px solid var(--rule); }
+.flow li::before { counter-increment: stage; content: counter(stage, decimal-leading-zero); font-family: var(--font-mono); font-size: 1rem; color: var(--accent); font-weight: 500; padding-top: 2px; }
+.flow li.yours::before { color: var(--you); }
+.flow .stage { display: grid; gap: 4px; min-width: 0; }
+.flow .code { font-family: var(--font-mono); font-size: 0.8rem; color: var(--muted); overflow-wrap: anywhere; }
+.tag { display: inline-block; font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.05em; text-transform: uppercase; padding: 1px 7px; border-radius: 999px; background: var(--you-soft); color: var(--you); margin-left: 8px; vertical-align: 2px; }
+.branches { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.branch { background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; padding: 12px 14px; display: grid; gap: 4px; }
+.branch b { font-family: var(--font-display); }
+.branch.no b { color: var(--stop); }
+.branch.yes b { color: var(--accent); }
+.branch.change b { color: var(--you); }
+
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; min-width: 560px; font-size: 0.94rem; }
+th, td { text-align: left; vertical-align: top; padding: 10px 12px 10px 0; border-top: 1px solid var(--rule); }
+th { font-family: var(--font-mono); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 500; border-top: none; }
+td:first-child { font-weight: 600; width: 30%; }
+td:last-child { font-family: var(--font-mono); font-size: 0.8rem; color: var(--muted); width: 28%; }
+
+pre.tree { margin: 0; background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; padding: 16px 18px; overflow-x: auto; font-family: var(--font-mono); font-size: 0.82rem; line-height: 1.7; color: var(--fg); }
+pre.tree .c { color: var(--muted); }
+
+.pages { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 24px; }
+.pages a { display: grid; gap: 2px; text-decoration: none; padding: 10px 0; border-top: 1px solid var(--rule); color: var(--fg); }
+.pages a span:first-child { font-family: var(--font-mono); font-size: 0.85rem; color: var(--accent); }
+.pages a span:last-child { font-size: 0.88rem; color: var(--muted); }
+.pages a:hover span:first-child { text-decoration: underline; }
+footer { color: var(--muted); font-size: 0.85rem; border-top: 1px solid var(--rule); padding-top: 16px; }
+</style>
+
+<main>
+  <header>
+    <div class="eyebrow">devws · agentic/ · v1.0</div>
+    <h1>devAgentics</h1>
+    <p class="lede">A reviewed team of AI agents inside a devws workspace. You talk to a leader that plans with you and has no shell. Workers write code in sealed containers, a reviewer reads every change, and you check the result in small slices.</p>
+    <div class="stamp"><span>one Rust program: <code>devagentics</code></span><span>state in <code>~/.devagentics/tasks/&lt;id&gt;/</code></span><span>Claude · Codex · OpenCode · Antigravity</span></div>
+  </header>
+
+  <section aria-labelledby="pieces">
+    <div class="eyebrow">The pieces</div>
+    <h2 id="pieces">Everything goes through the task state</h2>
+    <p class="prose">The leader changes nothing directly: it calls tools, and each tool checks the rules before it writes the task state. The dispatcher, running inside the board every second, turns that state into deliveries. Workers act through one tool of their own, and their code runs only in the runner's containers.</p>
+    <div class="diagram" role="img" aria-label="Diagram: you talk to the leader; the leader calls its tools, which write the task state; the dispatcher reads it and delivers orders to workers and wake-ups to the leader; workers call the worker tool, which runs code in the runner and writes the task state; the board and the devws page read the state and take your decisions.">
+      <svg viewBox="0 0 900 430" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow" d="M0,0 L10,5 L0,10 z"/></marker>
+          <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow hot" d="M0,0 L10,5 L0,10 z"/></marker>
+          <marker id="au" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="arrow user" d="M0,0 L10,5 L0,10 z"/></marker>
+        </defs>
+        <rect class="box you" x="20" y="30" width="150" height="62" rx="8"/>
+        <text class="label" x="95" y="57" text-anchor="middle">You</text>
+        <text class="sub" x="95" y="76" text-anchor="middle">approve · start · check</text>
+
+        <rect class="box" x="250" y="30" width="170" height="62" rx="8"/>
+        <text class="label" x="335" y="57" text-anchor="middle">Leader</text>
+        <text class="sub" x="335" y="76" text-anchor="middle">Claude or Codex, no shell</text>
+
+        <rect class="box core" x="500" y="30" width="180" height="62" rx="8"/>
+        <text class="label" x="590" y="57" text-anchor="middle">Leader tools</text>
+        <text class="sub" x="590" y="76" text-anchor="middle">devagentics mcp</text>
+
+        <rect class="box core" x="500" y="175" width="180" height="70" rx="8"/>
+        <text class="label" x="590" y="204" text-anchor="middle">Task state</text>
+        <text class="sub" x="590" y="223" text-anchor="middle">state.json · log.jsonl</text>
+
+        <rect class="box" x="250" y="180" width="170" height="62" rx="8"/>
+        <text class="label" x="335" y="207" text-anchor="middle">Dispatcher</text>
+        <text class="sub" x="335" y="226" text-anchor="middle">every 1 s, in the board</text>
+
+        <rect class="box" x="250" y="330" width="170" height="62" rx="8"/>
+        <text class="label" x="335" y="357" text-anchor="middle">Workers</text>
+        <text class="sub" x="335" y="376" text-anchor="middle">one turn per message</text>
+
+        <rect class="box core" x="500" y="330" width="180" height="62" rx="8"/>
+        <text class="label" x="590" y="357" text-anchor="middle">worker tool</text>
+        <text class="sub" x="590" y="376" text-anchor="middle">execute · checkpoint · check</text>
+
+        <rect class="box" x="740" y="330" width="140" height="62" rx="8"/>
+        <text class="label" x="810" y="357" text-anchor="middle">Runner</text>
+        <text class="sub" x="810" y="376" text-anchor="middle">Docker, no network</text>
+
+        <rect class="box" x="740" y="178" width="140" height="66" rx="8"/>
+        <text class="label" x="810" y="205" text-anchor="middle">Board, page</text>
+        <text class="sub" x="810" y="224" text-anchor="middle">what needs you</text>
+
+        <path class="edge user" d="M170,61 H246" marker-end="url(#au)"/>
+        <path class="edge" d="M420,61 H496" marker-end="url(#a)"/>
+        <text class="edge-label" x="458" y="52" text-anchor="middle">calls</text>
+        <path class="edge hot" d="M590,92 V171" marker-end="url(#ah)"/>
+        <text class="edge-label" x="598" y="136">checks rules, writes</text>
+        <path class="edge" d="M500,211 H424" marker-end="url(#a)"/>
+        <path class="edge" d="M335,180 V96" marker-end="url(#a)"/>
+        <text class="edge-label" x="343" y="140">"Check your inbox"</text>
+        <path class="edge" d="M335,242 V326" marker-end="url(#a)"/>
+        <text class="edge-label" x="343" y="290">orders, answers</text>
+        <path class="edge" d="M420,361 H496" marker-end="url(#a)"/>
+        <path class="edge hot" d="M680,361 H736" marker-end="url(#ah)"/>
+        <path class="edge hot" d="M590,330 V249" marker-end="url(#ah)"/>
+        <text class="edge-label" x="598" y="294">report, evidence</text>
+        <path class="edge" d="M680,211 H736" marker-end="url(#a)"/>
+        <path class="edge user" d="M810,178 V130 Q810,10 95,10 V26" marker-end="url(#au)"/>
+        <text class="edge-label" x="470" y="22" text-anchor="middle">start slices, verdicts, approvals</text>
+      </svg>
+    </div>
+  </section>
+
+  <section aria-labelledby="layers">
+    <div class="eyebrow">Three layers</div>
+    <h2 id="layers">Each layer has a job the others don't share</h2>
+    <div class="layers">
+      <div class="layer you"><div class="who">Decision</div><h3>You</h3><p>Approve the baseline and the changes that are yours, start slices, give verdicts, approve images, answer what only you can.</p></div>
+      <div class="layer lead"><div class="who">Coordination</div><h3>The leader</h3><p>Plans, reads the code, starts agents, gives orders, diagnoses failures, accepts work and opens pull requests. It writes no code.</p></div>
+      <div class="layer"><div class="who">Execution</div><h3>The workers</h3><p>Planners, reviewers and infra seniors; the floor writes, one step at a time, each in its lane and container. The expert takes what the floor failed.</p></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="flow">
+    <div class="eyebrow">A task's flow</div>
+    <h2 id="flow">From the workspace to draft pull requests</h2>
+    <ol class="flow">
+      <li><div class="stage"><h3>Workspace</h3><p><code>devws agentic</code> creates the task, writes how to launch the leader, and opens it beside the board.</p><div class="code">start::start_task · write_leader_args</div></div></li>
+      <li><div class="stage"><h3>The leader learns the project</h3><p>Woken by "Check your inbox and continue.", it reads the project overview, CLAUDE.md, README and the team's knowledge.</p><div class="code">Dispatcher::tick · leader_inbox</div></div></li>
+      <li class="yours"><div class="stage"><h3>Baseline<span class="tag">you approve</span></h3><p>A read-only planner interviews you about the whole system and proposes goal, decisions, items and slices. Nothing writes before your yes.</p><div class="code">execution::store · Team::approve</div></div></li>
+      <li><div class="stage"><h3>Runner and checks</h3><p>An isolation preflight runs in a real container of each image; checks are named per repo and lane.</p><div class="code">runner::configure · runner::preflight · check_profiles</div></div></li>
+      <li><div class="stage"><h3>Lanes and agents</h3><p>Each area gets its own worktree. An agent starts only on an account under 95% of its usage, on a machine that isn't busy.</p><div class="code">lanes::add · Team::spawn_agent · host_load::busy_now</div></div></li>
+      <li class="yours"><div class="stage"><h3>You start a slice<span class="tag">you</span></h3><p>Grill me (at most 7 questions), Add a note, or Go. At most 2 slices wait for your check at once.</p><div class="code">slices::start · slices::hold</div></div></li>
+      <li><div class="stage"><h3>Order</h3><p>The lane catches up with the task branch; the order carries the allowed files, what to read, the area's knowledge and, after a failure, a diagnosis.</p><div class="code">orders::send_order · lanes::catch_up</div></div></li>
+      <li><div class="stage"><h3>Work</h3><p>One turn per message: execute in a snapshot, checkpoint to the lane, check for evidence, report. The report is verified before the leader hears.</p><div class="code">runner::execute · runner::checkpoint · orders::report_as</div></div></li>
+      <li><div class="stage"><h3>Review</h3><p>The lane merged onto the task branch is checked on the whole suite, then a code-reviewer approves that exact revision.</p><div class="code">reviews::request · integration::candidate · reviews::submit</div></div></li>
+      <li><div class="stage"><h3>Accept</h3><p>The approved candidate merges, the merge is recorded, and the plan and decisions are committed to the repo.</p><div class="code">orders::accept_step · integration::merge · history::save</div></div></li>
+      <li class="yours"><div class="stage"><h3>Validation<span class="tag">you check</span></h3><p>The milestone is validated on the integrated code, with what it did not verify. The slice's check card goes to you: what to open, at most 5 steps, what you should see.</p><div class="code">milestones::validate · slices::verdict</div></div></li>
+      <li><div class="stage"><h3>Pull requests</h3><p>Every step accepted: one draft PR per repo, each linking the others, with a Not verified section.</p><div class="code">prs::open_prs</div></div></li>
+    </ol>
+    <div class="branches">
+      <div class="branch yes"><b>Yes</b><p>Work that builds on the slice may start.</p></div>
+      <div class="branch change"><b>Change</b><p>One small follow-up slice from your note. Nothing is reset.</p></div>
+      <div class="branch no"><b>No</b><p>The slice's merges are reverted and its steps reset; it waits for your new start.</p></div>
+    </div>
+    <p class="prose">When a step fails, the failure is recorded with its kind and the leader diagnoses it before ordering again; the same cause with the same approach is refused. After 3 failures on the floor an expert takes the step, and when every attempt is used, you and the leader pair on it.</p>
+  </section>
+
+  <section aria-labelledby="guarantees">
+    <div class="eyebrow">The guarantees</div>
+    <h2 id="guarantees">Rules live in code, not in the prompt</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Guarantee</th><th>How it holds</th><th>Where</th></tr></thead>
+        <tbody>
+          <tr><td>Nothing writes before you approve</td><td>Until the plan is approved, only roles that don't write may start.</td><td>team.rs</td></tr>
+          <tr><td>The leader can't bypass the rules</td><td>No shell, editor or web. Only devAgentics's tools, each checking the rules.</td><td>worker_tools::leader_arguments</td></tr>
+          <tr><td>Work stays in its lane and files</td><td>Checkpoint refuses files outside the order and changes to protected tests.</td><td>runner::checkpoint</td></tr>
+          <tr><td>No secrets, no network</td><td>Containers see a snapshot without <code>.env</code>, keys or data, and never the live project.</td><td>runner.rs</td></tr>
+          <tr><td>Evidence is exact</td><td>A result belongs to one order, one commit and one configuration.</td><td>check_profiles.rs</td></tr>
+          <tr><td>Nothing merges unreviewed</td><td>Candidate checks pass and a reviewer approves that exact revision.</td><td>reviews.rs, integration.rs</td></tr>
+          <tr><td>Failures are understood</td><td>A diagnosis before ordering again; the same cause and approach is refused.</td><td>failures.rs</td></tr>
+          <tr><td>Wrong small, wrong cheap</td><td>You check each slice; a No reverts only its merges.</td><td>slices.rs</td></tr>
+          <tr><td>The machine stays yours</td><td>New agents wait while it is busy; agent programs run under resource limits.</td><td>host_load.rs, agent_limits.sh</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="state">
+    <div class="eyebrow">Where state lives</div>
+    <h2 id="state">One folder per task, one locked transaction per change</h2>
+    <p class="prose">The leader's tools, the dispatcher and the workers all change <code>state.json</code> through one locked transaction, so they never overwrite each other. The board and the page only read it.</p>
+<pre class="tree">~/.devagentics/tasks/&lt;id&gt;/
+  task.toml            <span class="c">repos, lanes, check profiles, limits</span>
+  state.json           <span class="c">baseline, steps, orders, agents, evidence, slices</span>
+  log.jsonl            <span class="c">every event, one line each</span>
+  lanes/&lt;name&gt;/        <span class="c">a worktree per lane</span>
+  checks/              <span class="c">each check run's logs and evidence</span>
+  candidate-checks/    <span class="c">the merge checks</span>
+  workers/&lt;agent&gt;/     <span class="c">raw turns and execute results</span>
+
+&lt;repo&gt;/.devagentics/history/&lt;task&gt;/   <span class="c">plan and decisions, committed on the task branch</span></pre>
+  </section>
+
+  <section aria-labelledby="read">
+    <div class="eyebrow">Read further</div>
+    <h2 id="read">The documentation, one topic per page</h2>
+    <nav class="pages" aria-label="Documentation pages">
+      <a href="https://github.com/IvaStival/devws/blob/main/agentic/docs/ARCHITECTURE.md"><span>ARCHITECTURE.md</span><span>The whole design on one page</span></a>
+      <a href="https://github.com/IvaStival/devws/blob/main/agentic/docs/TASK_FLOW.md"><span>TASK_FLOW.md</span><span>A task, stage by stage</span></a>
+      <a href="https://github.com/IvaStival/devws/blob/main/agentic/docs/LEADER.md"><span>LEADER.md</span><span>The leader and its tools</span></a>
+      <a href="https://github.com/IvaStival/devws/blob/main/agentic/docs/WORKERS.md"><span>WORKERS.md</span><span>Workers, lanes and orders</span></a>
+      <a href="https://github.com/IvaStival/devws/blob/main/agentic/docs/RUNNER_AND_CHECKS.md"><span>RUNNER_AND_CHECKS.md</span><span>Containers and evidence</span></a>
+      <a href="https://github.com/IvaStival/devws/blob/main/agentic/docs/REVIEW_AND_MERGE.md"><span>REVIEW_AND_MERGE.md</span><span>Reviews, merges, failures</span></a>
+      <a href="https://github.com/IvaStival/devws/blob/main/agentic/docs/VALIDATION.md"><span>VALIDATION.md</span><span>Milestones and slices</span></a>
+      <a href="https://github.com/IvaStival/devws/blob/main/agentic/docs/GLOSSARY.md"><span>GLOSSARY.md</span><span>The terms</span></a>
+    </nav>
+  </section>
+
+  <footer>devAgentics v1.0 · this page summarizes <span class="mono">agentic/docs/</span>; when they disagree, the code is right.</footer>
+</main>
