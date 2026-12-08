@@ -406,6 +406,166 @@ pub fn overview(state: &State) -> serde_json::Value {
     serde_json::json!(rows)
 }
 
+/// Where a slice stands, for the board: one status, worked out from the
+/// plan and the slice's record, nothing stored.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+    /// Nothing the user sees: checks and reviewers validate it.
+    Internal { done: usize, total: usize },
+    /// The user said Yes this round.
+    Yes,
+    /// The user said Change; its follow-up slice, once planned.
+    Change { follow_up: Option<String> },
+    /// Its check card waits for the user's verdict.
+    WaitsForCheck,
+    /// Every item is accepted; the leader still validates it, then the card
+    /// goes to the user.
+    BeingChecked,
+    /// The user chose Grill me: this many questions open (0 while the leader
+    /// has not asked them yet).
+    Grilling { open: usize },
+    /// Its work is ordered: items done of all.
+    InProgress { done: usize, total: usize },
+    /// It is next: the user starts it.
+    WaitsForStart,
+    /// It waits for a slice it builds on, or for a free place.
+    Queued { why: String },
+    /// The user said No: reverted, it waits for a new start in this round.
+    StartsAgain { round: u32 },
+}
+
+impl Status {
+    /// A few words for a board row.
+    pub fn label(&self) -> String {
+        match self {
+            Status::Internal { done, total } => format!("internal · {done}/{total} done"),
+            Status::Yes => "Yes: checked".into(),
+            Status::Change {
+                follow_up: Some(follow_up),
+            } => format!("Change: follow-up {follow_up}"),
+            Status::Change { follow_up: None } => "Change: follow-up to plan".into(),
+            Status::WaitsForCheck => "waits for your check".into(),
+            Status::BeingChecked => "work done, being checked".into(),
+            Status::Grilling { open: 0 } => "grill me: questions coming".into(),
+            Status::Grilling { open } => format!("grill me: {open} questions open"),
+            Status::InProgress { done, total } => format!("in progress · {done}/{total} done"),
+            Status::WaitsForStart => "waits for you to start it".into(),
+            Status::Queued { .. } => "queued".into(),
+            Status::StartsAgain { round } => format!("No: starts again (round {round})"),
+        }
+    }
+
+    /// One character: needs you, under way, waiting or done.
+    pub fn mark(&self) -> &'static str {
+        match self {
+            Status::Yes | Status::Change { .. } => "✓",
+            Status::Internal { done, total } if done == total => "✓",
+            Status::WaitsForCheck | Status::WaitsForStart | Status::Grilling { .. } => "●",
+            Status::StartsAgain { .. } => "↺",
+            Status::Queued { .. } => "○",
+            Status::Internal { .. } | Status::BeingChecked | Status::InProgress { .. } => "◐",
+        }
+    }
+
+    /// The user checked it, or, internal, its work is done.
+    pub fn is_checked(&self) -> bool {
+        match self {
+            Status::Yes | Status::Change { .. } => true,
+            Status::Internal { done, total } => done == total,
+            _ => false,
+        }
+    }
+}
+
+/// Slice `id`'s status; None when `id` is not a slice.
+pub fn status(state: &State, id: &str) -> Option<Status> {
+    let app = &state.application;
+    let milestone = app.milestones.get(id)?;
+    let slice = milestone.slice.as_ref()?;
+    let total = milestone.required.len();
+    let done = milestone
+        .required
+        .iter()
+        .filter(|item| {
+            state.steps.iter().any(|step| {
+                &step.id == *item
+                    && matches!(
+                        step.status,
+                        crate::state::StepStatus::Accepted | crate::state::StepStatus::Closed
+                    )
+            })
+        })
+        .count();
+    if slice.internal {
+        return Some(Status::Internal { done, total });
+    }
+    let record = state.slices.get(id).cloned().unwrap_or_default();
+    if let Some(last) = record
+        .verdicts
+        .last()
+        .filter(|last| last.round == record.round)
+    {
+        match last.verdict {
+            Verdict::Yes => return Some(Status::Yes),
+            Verdict::Change => {
+                let follow_up = app
+                    .milestones
+                    .iter()
+                    .find(|(_, other)| {
+                        other
+                            .slice
+                            .as_ref()
+                            .and_then(|other| other.follows_change.as_deref())
+                            == Some(id)
+                    })
+                    .map(|(other, _)| other.clone());
+                return Some(Status::Change { follow_up });
+            }
+            Verdict::No => {}
+        }
+    }
+    if record.card_at.is_some() && !answered(&record) {
+        return Some(Status::WaitsForCheck);
+    }
+    if total > 0 && done == total {
+        return Some(Status::BeingChecked);
+    }
+    let said_no = record
+        .verdicts
+        .last()
+        .is_some_and(|last| last.verdict == Verdict::No);
+    if said_no && record.start.is_none() {
+        return Some(Status::StartsAgain {
+            round: record.round,
+        });
+    }
+    if let Some(start) = &record.start
+        && start.choice == Choice::Grill
+    {
+        let open = record
+            .questions
+            .iter()
+            .filter(|question| question.answer.is_none())
+            .count();
+        if record.questions.is_empty() || open > 0 {
+            return Some(Status::Grilling { open });
+        }
+    }
+    if record.first_order_at.is_some() {
+        return Some(Status::InProgress { done, total });
+    }
+    match milestone
+        .required
+        .iter()
+        .find_map(|item| hold(state, app, item))
+    {
+        Some(why) if why.contains("waits for the user to start it") => Some(Status::WaitsForStart),
+        Some(why) => Some(Status::Queued { why }),
+        None if record.start.is_none() => Some(Status::WaitsForStart),
+        None => Some(Status::InProgress { done, total }),
+    }
+}
+
 /// `devagentics slice start`'s choice from its flags.
 pub fn choice_of(grill: bool, note: Option<String>, go: bool) -> Result<(Choice, Option<String>)> {
     match (grill, note, go) {
@@ -1144,6 +1304,90 @@ mod tests {
                 vec!["new".to_string(), "old".to_string()]
             )],
             "newest first, only the slice's"
+        );
+    }
+
+    #[test]
+    fn each_slice_has_one_status_for_the_board() {
+        let mut state = state();
+        // Next with no start; built on a slice not checked; waits for a place.
+        assert_eq!(status(&state, "M01"), Some(Status::WaitsForStart));
+        assert!(
+            matches!(status(&state, "M02"), Some(Status::Queued { ref why }) if why.contains("M01")),
+            "{:?}",
+            status(&state, "M02")
+        );
+        assert_eq!(status(&state, "S01-B01"), None, "an item is not a slice");
+
+        // Grill me: questions coming, then open.
+        record_start(&mut state, "M01", Choice::Grill, None, 1).unwrap();
+        assert_eq!(status(&state, "M01"), Some(Status::Grilling { open: 0 }));
+        record_questions(
+            &mut state,
+            "M01",
+            vec![Question {
+                id: "q1".into(),
+                question: "Dark mode?".into(),
+                recommendation: "no".into(),
+                answer: None,
+            }],
+        )
+        .unwrap();
+        assert_eq!(status(&state, "M01"), Some(Status::Grilling { open: 1 }));
+        record_answer(&mut state, "M01", "q1", "no", 3).unwrap();
+
+        // Ordered; then every item accepted, waiting for validate_milestone.
+        stamp_first_order(&mut state, "S01-B01", 4);
+        assert_eq!(
+            status(&state, "M01"),
+            Some(Status::InProgress { done: 0, total: 1 })
+        );
+        accepted_step(&mut state, "S01-B01");
+        assert_eq!(status(&state, "M01"), Some(Status::BeingChecked));
+
+        // The card, then each verdict.
+        card_ready(&mut state, "M01", 5);
+        assert_eq!(status(&state, "M01"), Some(Status::WaitsForCheck));
+        record_verdict(&mut state, "M01", Verdict::Change, Some("bigger".into()), 6).unwrap();
+        assert_eq!(
+            status(&state, "M01"),
+            Some(Status::Change { follow_up: None })
+        );
+        let follow_up = state.application.milestones.get_mut("M03").unwrap();
+        follow_up.slice.as_mut().unwrap().follows_change = Some("M01".into());
+        assert_eq!(
+            status(&state, "M01"),
+            Some(Status::Change {
+                follow_up: Some("M03".into())
+            })
+        );
+        say(&mut state, "M01", Verdict::Yes);
+        assert_eq!(status(&state, "M01"), Some(Status::Yes));
+
+        // After a No: a new round that waits for a new start.
+        let record = state.slices.get_mut("M01").unwrap();
+        record.verdicts.last_mut().unwrap().verdict = Verdict::No;
+        record.round += 1;
+        record.start = None;
+        record.card_at = None;
+        state.steps.clear();
+        assert_eq!(
+            status(&state, "M01"),
+            Some(Status::StartsAgain { round: 1 })
+        );
+
+        // An internal slice only shows its progress.
+        let internal = state.application.milestones.get_mut("M04").unwrap();
+        internal.slice.as_mut().unwrap().internal = true;
+        assert_eq!(
+            status(&state, "M04"),
+            Some(Status::Internal { done: 0, total: 1 })
+        );
+        assert!(!status(&state, "M04").unwrap().is_checked());
+        accepted_step(&mut state, "S01-B04");
+        assert!(
+            status(&state, "M04").unwrap().is_checked(),
+            "a finished internal slice counts as checked"
         );
     }
 

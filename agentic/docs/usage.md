@@ -136,6 +136,10 @@ Use Tab / Shift-Tab to move between six views:
   what serves it now (its plan step, the agent on it) and its tests (`D4-AT`,
   written first). Enter shows what the item does, when it is done and what it
   needs first. An agent's "now" line also names the item a helper step is for.
+  A part that is a slice leads with its mark and status
+  (`● S3  Login form · slice · waits for your check  2/2`), says why it waits
+  when it does, and has a **Check card** row: Enter shows the card, what the
+  leader went on, your answers, what was not verified and your verdicts.
 - **Steps** shows unfinished work, each row marked (`✓` accepted, `⠋` ordered,
   `●` to review, `⚠` failed, blocked or sent back). `c` includes completed steps.
 - **Activity** shows events newest first; Enter reveals the complete event text.
@@ -223,6 +227,13 @@ which ones build on which. Nothing is ordered before you approve it.
   in five minutes: what to open, at most 5 steps, and what you should see.
   Work you would not see (refactors, test setup, images) is an *internal*
   slice that checks and reviewers validate without you.
+- **Where they stand.** The overview's **SLICES** card is the slice map:
+  `SLICES · 3 of 8 checked`, then one row per slice in plan order with its
+  mark (`●` needs you, `◐` under way, `○` queued, `✓` checked, `↺` No,
+  starting again) and status: waits for you to start it, grill me (questions
+  open), in progress (items done), work done and being checked, waits for
+  your check, Yes, Change (its follow-up), or internal. PROGRESS adds
+  `slices 3/8 checked`.
 - **Starting it is yours** (NEEDS YOU, the devws page's Slices section, or
   `devagentics slice start`): **Grill me** (the leader asks at most 7
   questions in its pane, each with its recommendation), **Add a note**, or
@@ -479,6 +490,59 @@ It never trusts another folder for you.
 `roles/samples/` in this repo has a planner (a senior) and an executor (the
 factory floor) to copy from; the
 leader sees the roles there are in `task_status` and uses only those.
+
+## Skills
+
+A **skill** is know-how for this project in a Markdown file: how to build and
+test the firmware, what "done" means for a test, what a reviewer looks for.
+devAgentics offers each order the skills that fit it, and the worker reads
+one in full only when it needs it. A skill is text only: it adds no tool, no
+script and no file to the containers.
+
+```markdown
++++
+description = "Build and test the ESP-IDF firmware: idf.py targets, the test runner"
+roles = ["executor", "code-reviewer"]   # optional: only these roles
+lanes = ["firmware"]                     # optional: only orders in these lanes
+paths = ["firmware/**"]                  # optional: orders whose files match
++++
+How to build the firmware…
+```
+
+- **Where they live.** The name is the file name (lowercase letters, digits,
+  hyphens), and the description is one line of at most 200 characters.
+  Skills come from three places, each replacing the one before for the same
+  name:
+  - built in;
+  - yours, in `~/.devagentics/skills/`;
+  - the repo's, in `.devws/skills/`.
+
+  A project can replace a built-in skill with its own.
+- **Built in:**
+  - `shared-standards` (every worker's turn carries it);
+  - `backend-standards` and `frontend-standards`;
+  - `acceptance-tests`: what "done" means for a test, and never weakening
+    one;
+  - `reviewing-a-candidate`: the reviewer's checklist;
+  - `runner-images`: an image with every tool its checks call.
+- **Orders.** When the leader sends an order, the skills whose rules all
+  match (the agent's role, its lane, the order's files) are listed at the
+  end, one line each. The worker reads one with `worker action=skill
+  name=<name>`, on Claude, Codex or OpenCode.
+- **Roles.** `skills = ["backend-standards"]` in a role's settings adds
+  those skills' text to its instructions when an agent starts. A misspelled
+  name refuses the start, naming the fix. New roles from
+  `roles/samples/` name their skills this way; role files you already have
+  keep what they hold.
+- **The leader.** A skill with `roles = ["leader"]` is the leader's own:
+  it lists them with `application_workflow action=guide topic=skills` and
+  reads one by its name.
+- **Seeing them.**
+  - `devagentics skill list [--repo <path>]` lists every skill and where it
+    comes from.
+  - `devagentics skill show <name>` prints one.
+  - A step's details on the board say `Skills: offered a, b · read a`, and
+    the Activity view shows both lines.
 
 ## Where things are
 

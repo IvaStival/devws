@@ -158,6 +158,7 @@ impl Team<'_> {
         if role.name == "leader" {
             bail!("the leader is you: it is already running");
         }
+        let role = &crate::skills::carry(role, self.home, &repo.worktree)?;
         if lane.is_some() && !role.writes {
             bail!(
                 "{} does not write the repo: lanes are for the factory floor",
@@ -358,7 +359,7 @@ impl Team<'_> {
                         ..previous.role.with_program(&role.program())
                     }
                 } else {
-                    role.clone()
+                    crate::skills::carry(role, self.home, &repo.worktree)?
                 };
             if resumed_role.writes != agent.writes || resumed_role.group != agent.group() {
                 bail!(

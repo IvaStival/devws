@@ -47,7 +47,7 @@ fn tools() -> Vec<Value> {
     let mut tools = vec![
         tool(
             "application_workflow",
-            &["Project application planning. Actions: status (an outline; input.section for one part in full, e.g. runner; section application or proposal with input.items [ids] for those full contracts; section reviews with input.items [review ids] for just those reviews), proposal_example (validated submission example), guide (input.topic: accounts, reviewed or legacy; a part of your role your prompt leaves out), propose (input.application: the whole next revision; input.reason required), amend (input.changes: only what changes in the next revision, by id, null removes; input.reason), answer, confirm, approve, milestones, preview_adoption, adopt, review_request (input: order, reviewer; answers at once: the merge check runs in the background and its outcome comes to your inbox; status running_in_background shows it), provision_roles, runner_configure (input.configuration; its lanes: {lane: {image, image_mounts}} give a lane its own image), image_build (input: name, dockerfile, context_files, repo; builds a runner image on the user's rootless Docker and returns its ID), image_check (input: image sha256 ID, image_mounts: the runner's isolation preflight on that image, changing nothing: each rule, passed or why not), recover_turn, validate_milestone, slices (each validated slice: its check card, the user's start choice, your questions and their answers, verdicts, and why it waits), slice_grill (input.milestone, input.questions [{id, question, recommendation}], at most 7: after the user chose Grill me, ask them in your pane, one decision each with your recommendation, and record them), slice_answer (input.milestone, input.question, input.answer: the user's own words), delegation_report (per step: attempts, orders, agents, wall time and the workers' own tokens; use it to see which kinds of step small agents finish on the first try and which cost retries, and order those differently), milestone_unverified (input.milestone, input.notes: what its checks did not verify, such as not run on the target platform or a mock's limits; shown with it on the board and in its pull request; [] clears it; record it before you call a milestone done), diagnose (input.item: the records behind that item's milestone verdict: its step, plan role, merge record, orders with each agent's role and whether it writes, reviews, and the verdict with every reason; read it before asking the user about a refusal), leader_inbox (your messages and a line per live agent; input.ack [ids] acknowledges the ones you handled in the same call), inbox_ack, runner_images, project_overview, preflight_retry, preview_start (input: image sha256 ID, command [args], sockets {file in /run/preview: port}, hours 1-8, env, workdir: starts the image, no network, for the user to open at http://127.0.0.1:<port>), preview_stop, preview_status. provision_roles changes managed storage outside the project and requires exact-call external authorization; so do preview_start and a runner_configure that changes docker_host. Other runner changes and image builds are yours to decide. When status proposal_approval.needs_user is true, record confirm/approve only after the user's explicit answer for that exact revision; when false (it changes only how steps are carried out, adds steps, adds work to a milestone or adds checks), approve it yourself and tell the user what changed. When true, the board shows the user proposal_approval.changes; explain them in plain words when you ask. Material proposals never inherit approval. Preview is read-only; runner enforcement may block adoption.", " ", crate::runner::IMAGE_RULES].concat(),            json!({"action":text("Workflow action"),"input":{"type":"object"}}),
+            &["Project application planning. Actions: status (an outline; input.section for one part in full, e.g. runner; section application or proposal with input.items [ids] for those full contracts; section reviews with input.items [review ids] for just those reviews), proposal_example (validated submission example), guide (input.topic: accounts, reviewed or legacy; a part of your role your prompt leaves out; skills lists the skills the user wrote for you, and their name reads one), propose (input.application: the whole next revision; input.reason required), amend (input.changes: only what changes in the next revision, by id, null removes; input.reason), answer, confirm, approve, milestones, preview_adoption, adopt, review_request (input: order, reviewer; answers at once: the merge check runs in the background and its outcome comes to your inbox; status running_in_background shows it), provision_roles, runner_configure (input.configuration; its lanes: {lane: {image, image_mounts}} give a lane its own image), image_build (input: name, dockerfile, context_files, repo; builds a runner image on the user's rootless Docker and returns its ID), image_check (input: image sha256 ID, image_mounts: the runner's isolation preflight on that image, changing nothing: each rule, passed or why not), recover_turn, validate_milestone, slices (each validated slice: its check card, the user's start choice, your questions and their answers, verdicts, and why it waits), slice_grill (input.milestone, input.questions [{id, question, recommendation}], at most 7: after the user chose Grill me, ask them in your pane, one decision each with your recommendation, and record them), slice_answer (input.milestone, input.question, input.answer: the user's own words), delegation_report (per step: attempts, orders, agents, wall time and the workers' own tokens; use it to see which kinds of step small agents finish on the first try and which cost retries, and order those differently), milestone_unverified (input.milestone, input.notes: what its checks did not verify, such as not run on the target platform or a mock's limits; shown with it on the board and in its pull request; [] clears it; record it before you call a milestone done), diagnose (input.item: the records behind that item's milestone verdict: its step, plan role, merge record, orders with each agent's role and whether it writes, reviews, and the verdict with every reason; read it before asking the user about a refusal), leader_inbox (your messages and a line per live agent; input.ack [ids] acknowledges the ones you handled in the same call), inbox_ack, runner_images, project_overview, preflight_retry, preview_start (input: image sha256 ID, command [args], sockets {file in /run/preview: port}, hours 1-8, env, workdir: starts the image, no network, for the user to open at http://127.0.0.1:<port>), preview_stop, preview_status. provision_roles changes managed storage outside the project and requires exact-call external authorization; so do preview_start and a runner_configure that changes docker_host. Other runner changes and image builds are yours to decide. When status proposal_approval.needs_user is true, record confirm/approve only after the user's explicit answer for that exact revision; when false (it changes only how steps are carried out, adds steps, adds work to a milestone or adds checks), approve it yourself and tell the user what changed. When true, the board shows the user proposal_approval.changes; explain them in plain words when you ask. Material proposals never inherit approval. Preview is read-only; runner enforcement may block adoption.", " ", crate::runner::IMAGE_RULES].concat(),            json!({"action":text("Workflow action"),"input":{"type":"object"}}),
             &["action"],
         ),
         tool(
@@ -471,6 +471,8 @@ fn effect(name: &str) -> Option<Effect> {
         | "git_diff"
         | "escalate"
         | "switch_leader"
+        | "pair"
+        | "reset_seat"
         | "authorize_action" => Some(Effect::System),
         _ => None,
     }
@@ -1077,6 +1079,30 @@ impl Server<'_> {
                 if !block.is_empty() {
                     text = format!("{text}\n\n{block}");
                 }
+                // And the skills that fit it, by name: the worker reads one in
+                // full when it needs it. Those its role carries and the shared
+                // standards are in its instructions already.
+                let role = state.agent(&agent).map(|found| found.role.clone());
+                let carried = state
+                    .worker_launches
+                    .get(&agent)
+                    .map(|launch| launch.role.skills.clone())
+                    .unwrap_or_default();
+                let skills = crate::skills::for_task(self.task)?;
+                let offered: Vec<&crate::skills::Skill> = skills
+                    .fitting(role.as_deref().unwrap_or_default(), lane.as_deref(), &paths)
+                    .into_iter()
+                    .filter(|skill| {
+                        skill.name != crate::skills::SHARED_STANDARDS
+                            && !carried.contains(&skill.name)
+                    })
+                    .collect();
+                let block = crate::skills::index_block(&offered);
+                if !block.is_empty() {
+                    text = format!("{text}\n\n{block}");
+                }
+                let offered: Vec<String> = offered.iter().map(|skill| skill.name.clone()).collect();
+                let offered_step = step.clone();
                 let id = orders::send_order(
                     self.task,
                     OrderRequest {
@@ -1103,6 +1129,17 @@ impl Server<'_> {
                         spec: optional_string(arguments, "spec"),
                     },
                 )?;
+                if !offered.is_empty() {
+                    self.task.transaction(|tx| {
+                        tx.log(
+                            crate::log::Kind::Skill,
+                            Some(&agent),
+                            Some(&offered_step),
+                            &format!("skills offered to {id}: {}", offered.join(", ")),
+                        );
+                        Ok(())
+                    })?;
+                }
                 Ok(format!(
                     "Order {id} is queued for {agent}; it is typed in when {agent} can take it. Its report will come to you."
                 ))
@@ -1938,6 +1975,16 @@ mod tests {
     }
 
     #[test]
+    fn every_leader_tool_has_an_effect() {
+        // A tool without one is logged as unknown_tool and its description
+        // says nothing about what it may change.
+        for tool in tools() {
+            let name = tool["name"].as_str().unwrap();
+            assert!(effect(name).is_some(), "{name} has no effect");
+        }
+    }
+
+    #[test]
     fn it_lists_the_leaders_tools_with_their_schemas() {
         let f = fixture();
         let response = f
@@ -2588,6 +2635,81 @@ mod tests {
             order.contains("What the team knows about this area")
                 && order.contains("Plans live in docs/plans"),
             "the area's knowledge goes with the order: {order}"
+        );
+    }
+
+    #[test]
+    fn an_order_lists_the_skills_that_fit_it_and_the_worker_reads_one() {
+        use crate::skills::tests::skill_text;
+        let f = fixture();
+        let worktree = f.task.config().unwrap().repos[0].worktree.clone();
+        std::fs::create_dir_all(worktree.join(".devws/skills")).unwrap();
+        std::fs::write(
+            worktree.join(".devws/skills/plan-docs.md"),
+            skill_text(
+                "Where plans go and how they are named",
+                "paths = [\"docs/**\"]\n",
+                "Plans live in docs/plans/<date>_<name>/.",
+            ),
+        )
+        .unwrap();
+        std::fs::create_dir_all(f.home.skills_dir()).unwrap();
+        std::fs::write(
+            f.home.skills_dir().join("firmware.md"),
+            skill_text(
+                "Build the firmware",
+                "paths = [\"firmware/**\"]\n",
+                "idf.py build",
+            ),
+        )
+        .unwrap();
+        f.call("spawn_agent", json!({ "role": "planner" }));
+        let (failed, text) = f.call("send_order", json!({ "agent": "planner-1", "step": "plan", "title": "Plan it", "text": "Write the plan", "check": "true", "read": ["docs/plans/overview.md"] }));
+        assert!(!failed, "{text}");
+        let order = &f.task.state().unwrap().orders[0].text;
+        assert!(
+            order.contains("- plan-docs: Where plans go and how they are named")
+                && order.contains("worker action=skill name=<name>"),
+            "{order}"
+        );
+        assert!(
+            !order.contains("firmware"),
+            "a skill that does not fit is left out: {order}"
+        );
+        assert!(
+            !order.contains("shared-standards"),
+            "the turn carries those: {order}"
+        );
+        let log = std::fs::read_to_string(f.task.dir().join("log.jsonl")).unwrap();
+        assert!(log.contains("skills offered to o1: plan-docs"), "{log}");
+
+        let read = crate::worker_tools::call_in(
+            &f.task,
+            &f.devws,
+            "planner-1",
+            "skill",
+            &json!({ "name": "plan-docs" }),
+        )
+        .unwrap();
+        assert_eq!(read["text"], "Plans live in docs/plans/<date>_<name>/.");
+        assert_eq!(read["source"], "the repo's");
+        let log = std::fs::read_to_string(f.task.dir().join("log.jsonl")).unwrap();
+        assert!(
+            log.contains("planner-1 read skill plan-docs for o1"),
+            "{log}"
+        );
+        let error = crate::worker_tools::call_in(
+            &f.task,
+            &f.devws,
+            "planner-1",
+            "skill",
+            &json!({ "name": "plan-doc" }),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("no skill plan-doc; skills: ") && error.contains("plan-docs"),
+            "{error}"
         );
     }
 

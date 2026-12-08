@@ -220,6 +220,7 @@ impl Task {
             state,
             entries: Vec::new(),
         };
+        crate::execution::move_inline_revisions(&self.dir, &mut tx.state)?;
 
         let value = change(&mut tx)?;
 
