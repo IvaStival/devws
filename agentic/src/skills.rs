@@ -210,6 +210,50 @@ impl Skills {
         self.by_name.values()
     }
 
+    /// `devagentics skill list`: one skill a line, its source, its rules
+    /// and what it is for.
+    pub fn listing(&self) -> String {
+        let mut text = String::new();
+        for skill in self.all() {
+            let mut rules = Vec::new();
+            for (name, values) in [
+                ("roles", &skill.roles),
+                ("lanes", &skill.lanes),
+                ("paths", &skill.paths),
+            ] {
+                if !values.is_empty() {
+                    rules.push(format!("{name} {}", values.join(",")));
+                }
+            }
+            let rules = if rules.is_empty() {
+                "every order".to_string()
+            } else {
+                rules.join(" · ")
+            };
+            text.push_str(&format!(
+                "{:<24} {:<10} {} ({rules})\n",
+                skill.name,
+                skill.source.label(),
+                skill.description
+            ));
+        }
+        text
+    }
+
+    /// `devagentics skill show`: a skill as its file would read.
+    pub fn show(&self, name: &str) -> Result<String> {
+        let Some(skill) = self.get(name) else {
+            bail!("no skill {name}; skills: {}", self.names().join(", "));
+        };
+        Ok(format!(
+            "{} ({}): {}\n\n{}\n",
+            skill.name,
+            skill.source.label(),
+            skill.description,
+            skill.body
+        ))
+    }
+
     pub fn names(&self) -> Vec<&str> {
         self.by_name.keys().map(String::as_str).collect()
     }
@@ -278,6 +322,37 @@ pub fn carry(role: &crate::roles::Role, home: &Home, repo: &Path) -> Result<crat
         instructions: format!("{}{text}", role.instructions),
         ..role.clone()
     })
+}
+
+/// A worker's `skill` action: the skill's text, and a log line saying who
+/// read it for which order. An unknown name answers with the names there are.
+pub fn read(task: &crate::task::Task, agent: &str, name: &str) -> Result<serde_json::Value> {
+    let skills = for_task(task)?;
+    let Some(skill) = skills.get(name) else {
+        bail!("no skill {name}; skills: {}", skills.names().join(", "));
+    };
+    let order = task
+        .state()?
+        .open_order_of(agent)
+        .map(|order| order.id.clone());
+    task.transaction(|tx| {
+        let what = order
+            .as_deref()
+            .map_or_else(String::new, |order| format!(" for {order}"));
+        tx.log(
+            crate::log::Kind::Skill,
+            Some(agent),
+            None,
+            &format!("{agent} read skill {name}{what}"),
+        );
+        Ok(())
+    })?;
+    Ok(serde_json::json!({
+        "name": skill.name,
+        "description": skill.description,
+        "source": skill.source.label(),
+        "text": skill.body,
+    }))
 }
 
 /// The skills that fit an order, one line each, and how to read one. Empty
@@ -504,6 +579,33 @@ pub(crate) mod tests {
         assert!(
             error.contains("role hammer names skill acceptance-test"),
             "{error}"
+        );
+    }
+
+    #[test]
+    fn the_cli_lists_every_skill_and_shows_one() {
+        let skills = with(&[("firmware", "lanes = [\"firmware\"]\n"), ("anyone", "")]);
+        let listing = skills.listing();
+        assert!(
+            listing.contains("anyone") && listing.contains("(every order)"),
+            "{listing}"
+        );
+        assert!(
+            listing.contains("the repo's") && listing.contains("(lanes firmware)"),
+            "{listing}"
+        );
+        assert!(
+            skills
+                .show("firmware")
+                .unwrap()
+                .contains("firmware (the repo's): firmware\n\nt")
+        );
+        assert!(
+            skills
+                .show("nope")
+                .unwrap_err()
+                .to_string()
+                .contains("skills: anyone, firmware")
         );
     }
 
