@@ -52,6 +52,7 @@ mod reviews;
 mod roles;
 mod runner;
 mod seen;
+mod skills;
 mod slices;
 mod specs;
 mod start;

@@ -1761,7 +1761,12 @@ mod tests {
         crate::roles::provision_specialists(&home).unwrap();
         let path = home.roles_dir().join("backend-data.md");
         let original = std::fs::read_to_string(&path).unwrap();
-        assert!(original.contains("SOLID") && original.contains("database"));
+        // It names its skills instead of holding their text.
+        assert!(
+            original.contains("skills = [\"backend-standards\", \"acceptance-tests\"]")
+                && !original.contains("SOLID"),
+            "{original}"
+        );
         let roles = crate::roles::Roles::load(&home, None).unwrap();
         let infra = roles.get("infra").expect("an infra senior is provisioned");
         assert!(!infra.writes, "infra changes no repo file");

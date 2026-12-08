@@ -1739,7 +1739,11 @@ pub fn panel(task: &Task, agent: &str, identity: &Path, model: Option<&str>) -> 
             .get(agent)
             .map(|launch| launch.role.instructions.clone())
             .unwrap_or_default();
-        let standards = include_str!("../roles/standards/shared.md");
+        let skills = crate::skills::for_task(task)?;
+        let standards = skills
+            .get(crate::skills::SHARED_STANDARDS)
+            .map(|skill| skill.body.as_str())
+            .unwrap_or_default();
         let adapter = program.provider().reviewed_worker();
         let tools = if adapter == Some(ReviewedAdapter::Codex) {
             "Your own shell runs on the host, outside the isolated runner, and can write only your working directory (your source snapshot), with no network. Read and change only files there, never other host files. Run checks and tests only through devagentics_worker worker tools (check, execute), and checkpoint before you report. Review, report and ask only through those tools."
@@ -2224,7 +2228,16 @@ mod tests {
 
     #[test]
     fn standards_already_in_the_role_are_not_sent_twice() {
-        let standards = include_str!("../roles/standards/shared.md");
+        let skills = crate::skills::Skills::load(
+            &crate::home::Home::at(tempfile::tempdir().unwrap().path().to_path_buf()),
+            None,
+        )
+        .unwrap();
+        let standards = skills
+            .get(crate::skills::SHARED_STANDARDS)
+            .unwrap()
+            .body
+            .as_str();
         let role = format!("writer template\n{standards}\ndomain");
         let prompt = worker_prompt(&turn(&role, standards), true);
         assert_eq!(prompt.matches(standards.trim()).count(), 1);
