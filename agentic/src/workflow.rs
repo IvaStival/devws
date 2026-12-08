@@ -514,6 +514,16 @@ pub fn call(task: &Task, action: &str, input: &Value) -> Result<Value> {
             }
             Ok(serde_json::to_value(outcome?)?)
         }
+        "route_accept" => {
+            // Only the router starts it (router.rs); the leader has accept_step.
+            ensure!(
+                input["background"] == true,
+                "route_accept is the router's: use accept_step"
+            );
+            let step = input["step"].as_str().context("step required")?;
+            let answer = crate::router::accept_in_background(task, step)?;
+            Ok(json!({ "accepted": step, "answer": answer }))
+        }
         "run_check" => {
             let order = input["order"].as_str().context("order required")?;
             let key = format!("check {order}");
@@ -701,10 +711,12 @@ fn roster(state: &crate::state::State) -> Vec<String> {
 pub(crate) fn leader_inbox(task: &Task) -> Result<Value> {
     let state = task.state()?;
     let team = roster(&state);
+    // The router settles a routed message within a second (router.rs): the
+    // leader would otherwise act on what code is already doing.
     let messages: Vec<_> = state
         .queue
         .into_iter()
-        .filter(|message| message.to == crate::state::LEADER)
+        .filter(|message| message.to == crate::state::LEADER && !message.route.is_routed())
         .collect();
     let ready_not_started: Vec<Value> = ready_work(task)?
         .into_iter()

@@ -93,7 +93,8 @@ after the lock, so a pass never acts on a state a tool is changing.
 | 10 | Reminds the leader of steps it left waiting | `Dispatcher::remind_left_reviews` | Not paused |
 | 11 | Checks the budget, at most every 30 seconds | `Dispatcher::keep_within_budget` | Not paused |
 | 12 | Closes idle agents | `Dispatcher::close_idle_agents` | Not paused |
-| 13 | Wakes the leader: a reviewed leader is nudged, a legacy one gets its messages typed in | `Dispatcher::nudge_the_leader`, `Dispatcher::tell_the_leader` | Not paused after this pass |
+| 13 | Settles routed leader messages: a passing report goes to review, a clean approval is accepted when allowed | `router::settle` | Reviewed, not paused after this pass |
+| 14 | Wakes the leader: a reviewed leader is nudged once its inbox settles, a legacy one gets its messages typed in | `Dispatcher::nudge_the_leader`, `Dispatcher::tell_the_leader` | Not paused after this pass |
 
 A reviewed worker is never typed into: its panel claims its next message
 itself (`worker_tools::panel`). The dispatcher's part for a reviewed worker
@@ -131,8 +132,53 @@ Only the `nudged` lines are the dispatcher's. The worker's panel writes the
 
 A reviewed leader reads its own inbox with `leader_inbox`, so nothing would
 start its next turn. `nudge_the_leader` sends a fixed line when a message
-newer than the last nudge waits for it and its pane is done, idle, or marked
-waiting only by an answered escalation. No message text is typed in.
+that wakes it is newer than the last nudge, the inbox has settled, and its
+pane is done, idle, or marked waiting only by an answered escalation. No
+message text is typed in.
+
+### The router: which messages wake it, and when
+
+Every leader message carries a route (`state::Route`), and the router
+(`router.rs`) decides what wakes the leader (`router::wakes`). Each wake
+rereads the leader's whole context, which makes the leader the team's
+most expensive agent.
+
+| Route | Written by | Wakes the leader |
+| --- | --- | --- |
+| `act` | every message not listed below; all of them in a task from an older build | once the inbox settles |
+| `urgent` | the user's messages from the board, slice starts and verdicts, the budget at 80%, a lost panel | at once |
+| `notice` | a passed merge check that handed over a review, account and Codex-team changes, an account that refused an agent, a slice whose work passed its checks, OpenCode probes, each move the router made | never: read with the next wake |
+| `review` | a writer's report whose checks passed (`orders::report_route`) | no: the router settles it first |
+| `accept` | an approval with no blocking finding, no second opinion advised and no question from the reviewer (`reviews::verdict_route`) | no: the router settles it first |
+
+The inbox settles when the newest waking message is `settle_seconds` old (30
+by default), or the oldest has waited `MAX_WAIT_SECONDS` (120), so a steady
+trickle can't hold the leader off.
+
+Before the nudge, `router::settle` turns each `review` and `accept` message
+into a `notice` or an `act`. It queues the message again under a new id, so
+a leader that already read past the old one is still woken.
+
+- **review:**
+  - the router calls `reviews::start` with `reviews::idle_reviewer`, as the
+    leader's `review_request` without a reviewer does;
+  - when the step is light, its order isn't the step's latest, or no
+    code-reviewer is free, the leader gets an `act` saying why;
+  - the router never spawns an agent.
+- **accept:**
+  - only with `auto_accept`, a background run (`workflow route_accept`) does
+    what the leader's `accept_step` does (`orders::accept_and_record`);
+  - otherwise the leader gets an `act`.
+
+`leader_inbox` hides `review` and `accept` messages for the second they wait,
+so the leader never acts on what code is already doing. Each move is a
+`route` log line, and `bench` counts the wakes and the moves.
+
+`[router] enabled = false` in `task.toml`, or `DEVAGENTICS_ROUTER=off`,
+gives the behaviour from before the router: every message wakes the leader
+at once and nothing is routed.
+
+### The nudge
 
 | Situation | Line typed | Code |
 | --- | --- | --- |
@@ -157,11 +203,12 @@ question to the user is still open: do not ask it again; their answer comes to
 you.
 ```
 
-Each nudge leaves one log line. While the leader's question is open, the
-text ends with "(its question to the user stays open)".
+Each nudge leaves one log line counting the unread messages by route. While
+the leader's question is open, the text ends with "(its question to the user
+stays open)".
 
 ```json
-{"at":1796258989,"kind":"delivered","agent":"leader","text":"nudged to read its inbox"}
+{"at":1796258989,"kind":"delivered","agent":"leader","text":"nudged to read its inbox: 2 act, 1 notices"}
 ```
 
 ---
@@ -375,6 +422,8 @@ paused; one the user asked for is still made.
 | `BUDGET_EVERY` | 30 seconds | `watch.rs` | How often the budget is checked |
 | `BACKLOG` | 20 lines | `watch.rs` | The log lines `devagentics watch` starts with |
 | `LEADER_NUDGE`, `LEADER_NUDGE_WAITING` | fixed text | `watch.rs` | What wakes a reviewed leader |
+| `DEFAULT_SETTLE_SECONDS` | 30 seconds | `router.rs` | Default `[router] settle_seconds`: how long the newest message waits for others |
+| `MAX_WAIT_SECONDS` | 120 seconds | `router.rs` | The longest a waking message waits for the inbox to settle |
 | `STALE_REVIEW_SECS` | 600 seconds | `board.rs` | When a step left waiting is reminded |
 | `HOLD_SECONDS` | 30 minutes | `accounts.rs` | How long a refusing account takes no new agents |
 | `REVIEWER_IDLE` | 15 minutes | `idle.rs` | The most a reviewer stays idle |

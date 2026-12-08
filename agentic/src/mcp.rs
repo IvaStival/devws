@@ -693,30 +693,7 @@ impl Server<'_> {
 
     /// A step accepted or sent back is kept in the team's memory, with why.
     fn record_decision(&self, step: &str, what: &str, why: &str) {
-        let title = self
-            .task
-            .state()
-            .ok()
-            .and_then(|state| {
-                state
-                    .steps
-                    .iter()
-                    .find(|each| each.id == step)
-                    .map(|each| each.title.clone())
-            })
-            .unwrap_or_default();
-        crate::notes::record(
-            self.task,
-            self.devws,
-            &crate::memory::Note {
-                area: None,
-                kind: crate::memory::NoteKind::Decision,
-                title: format!("{step} {what}: {title}"),
-                body: why.to_string(),
-                author: crate::state::LEADER.to_string(),
-                step: Some(step.to_string()),
-            },
-        );
+        crate::notes::record_decision(self.task, self.devws, step, what, why);
     }
 
     fn team(&self) -> Team<'_> {
@@ -1179,27 +1156,17 @@ impl Server<'_> {
                 if let Some(reason) = reason {
                     crate::reviews::accept_light(self.task, &step, reason)?;
                 }
-                orders::accept_step(self.task, &step).map_err(|error| {
-                    crate::failures::note_stale(self.task, Some(&step), None, error)
-                })?;
-                self.record_decision(
+                let answer = orders::accept_and_record(
+                    self.task,
+                    self.devws,
                     &step,
-                    "accepted",
                     reason.unwrap_or("The leader accepted it."),
-                );
-                let state = self.task.state()?;
-                for lesson in crate::failures::lessons(&state, &step) {
-                    crate::notes::record(self.task, self.devws, &lesson);
-                }
-                let mut answer = if reason.is_some() {
-                    "Accepted as light, on your reason.".to_string()
+                )?;
+                Ok(if reason.is_some() {
+                    answer.replacen("Accepted.", "Accepted as light, on your reason.", 1)
                 } else {
-                    "Accepted.".to_string()
-                };
-                for line in crate::failures::repeated(&state, &step) {
-                    answer.push_str(&format!("\n{line}"));
-                }
-                Ok(answer)
+                    answer
+                })
             }
             "reject_step" => {
                 let step = string(arguments, "step")?;

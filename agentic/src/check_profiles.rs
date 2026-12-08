@@ -1403,6 +1403,7 @@ mod tests {
                 lanes: vec![],
                 routing: Default::default(),
                 budget: Default::default(),
+                router: Default::default(),
             },
         )
         .unwrap();

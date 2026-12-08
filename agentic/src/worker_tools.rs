@@ -426,14 +426,11 @@ fn hold_and_restart(
         );
         tx.state.worker_turns.remove(agent);
         tx.state.restart_on_next_account.insert(agent.to_string());
-        tx.state.say(
-            crate::state::LEADER,
-            format!(
+        tx.state.notify(format!(
                 "{agent} was refused by {account} before it did anything ({}). devAgentics holds {account} back from new agents for {} minutes and restarts {agent} on its next account with the same work: nothing to do unless it says it could not.",
                 failure.reason,
                 crate::accounts::HOLD_SECONDS / 60
-            ),
-        );
+            ));
         tx.log(
             Kind::Lost,
             Some(agent),
@@ -1494,7 +1491,7 @@ fn finish_probe(
         let model = model.unwrap_or("default model");
         let notice = format!("OpenCode response probe {id} for {agent} ({model}) {outcome}");
         tx.log(Kind::Delivered, Some(agent), None, &notice);
-        tx.state.say(crate::state::LEADER, notice);
+        tx.state.notify(notice);
     }
 }
 

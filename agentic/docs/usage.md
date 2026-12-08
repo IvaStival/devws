@@ -662,6 +662,26 @@ At 80% of a limit the leader is told once. At the limit the task pauses,
 nothing is lost, and you are asked. To go on, raise the limit and run
 `devagentics task resume <task>`.
 
+### The leader router
+
+The leader is woken less, so it costs less. A notice (a review handed over,
+an account change) waits for its next wake. Other messages wait up to 30
+seconds for others to join them, and your messages wake it at once. A
+writer's report whose checks passed goes to an idle code-reviewer without the
+leader. In `task.toml`:
+
+```toml
+[router]               # optional; these are the defaults
+enabled = true         # false: every message wakes the leader at once, as before
+settle_seconds = 30
+auto_review = true
+auto_accept = false    # true: an approval with nothing left to answer is accepted without the leader
+```
+
+`DEVAGENTICS_ROUTER=off` turns it off on the machine. `devagentics bench report`
+counts the leader's wakes and the router's moves. More:
+[DISPATCHER.md](DISPATCHER.md#the-router-which-messages-wake-it-and-when).
+
 ## Reliable execution
 
 Orders, amendments, interrupt and resume: [WORKERS.md](WORKERS.md) and [DISPATCHER.md](DISPATCHER.md). Named checks and their evidence: [RUNNER_AND_CHECKS.md](RUNNER_AND_CHECKS.md).

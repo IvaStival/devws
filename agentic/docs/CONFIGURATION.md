@@ -33,6 +33,7 @@ expect the dispatcher to read the new value on its next pass.
 | `max_attempts` | `5` | Orders (and reviews asking for changes) a step gets. When used, devAgentics waits and gives one more; `devagentics task attempts` raises it for one step |
 | `max_seats` | `2` | Writers one lane may have at once, each in a seat of its own |
 | `idle_close_minutes` | `30` | Minutes an agent may have nothing open before the dispatcher closes it; `0` keeps every agent until the leader stops it |
+| `router` | see [router] | What code settles before the leader is woken |
 | `routing` | `on` | `on` routes items by risk (light items need no reviewer); `off` gives every item the standard process. Set with `devagentics task routing` |
 | `references_port` | none | Old: read so an old file still loads, never written. The devws page has one port for the machine (`DEVAGENTICS_WEB_PORT`) |
 
@@ -107,6 +108,19 @@ check off.
 | --- | --- | --- |
 | `load_per_cpu` | `1.5` | The 1-minute load average per CPU above which new agents wait |
 | `memory_free_percent` | `10.0` | The share of memory, in per cent, below which new agents wait |
+
+### [router]
+
+`router`: `Settings` in `router.rs`. The table is left out of the file while
+it holds the defaults. See [`DISPATCHER.md`](DISPATCHER.md#the-router-which-messages-wake-it-and-when).
+`DEVAGENTICS_ROUTER=off` turns it off on the machine.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | `false`: every message wakes the leader at once, and nothing is routed |
+| `settle_seconds` | `30` | How long the newest message waits for others before the leader is woken (never more than 120 seconds for the oldest) |
+| `auto_review` | `true` | A writer's report whose checks passed goes to an idle code-reviewer without the leader |
+| `auto_accept` | `false` | An approval with no blocking finding, no second opinion advised and no question from the reviewer is accepted without the leader |
 
 ### [budget]
 
@@ -341,6 +355,7 @@ you do not set them.
 | `DEVAGENTICS_GRAPHIFY` | `~/.local/share/devagentics/graphify/bin/graphify` | user | The Graphify program for the code graph (`graph::Graphify::from_env`) |
 | `DEVAGENTICS_CHECK_TIMEOUT` | `900` (15 minutes) | user | Seconds a check run may take when started by `devagentics check run`, a legacy `devagentics report` or pairing (`orders::check_timeout`) |
 | `DEVAGENTICS_HOST_CHECK` | on | user | `off` stops new agents from waiting on a busy machine (`host_load::busy_now`) |
+| `DEVAGENTICS_ROUTER` | on | user | `off` turns the leader router off on this machine: every message wakes the leader at once (`router::Settings::is_on`) |
 | `DEVAGENTICS_WEB_PORT` | `13100` | user | The devws page's port (`web::port`) |
 | `DEVAGENTICS_PROGRAM_<NAME>` | the program's name | tests | The binary whose `--version` is read for a program, e.g. `DEVAGENTICS_PROGRAM_CLAUDE` (`Devws::program_version`). The code builds the name from the prefix `DEVAGENTICS_PROGRAM_` (`DEVAGENTICS_PROGRAM`) and the program's name |
 | `DEVAGENTICS_RESULT` | `/artifacts/result.json` | internal | Set in the check container: where a check with `test_evidence` writes its JSON test counts. Reserved |

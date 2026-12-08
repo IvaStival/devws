@@ -259,9 +259,15 @@ leader restart <task>`. After a compaction its rules tell it to read the full
 A reviewed leader never polls. The dispatcher in the board
 (`Dispatcher::tick`) runs every second and calls `nudge_the_leader`:
 
-1. It finds the newest message for the leader in the queue. Nothing new since
-   the last nudge, or the turn that asked you a question still running: it
-   does nothing.
+1. The router (`router::settle`) first settles what code can: a writer's
+   report whose checks passed goes to an idle code-reviewer, and, with
+   `[router] auto_accept`, a clean approval is accepted. The leader reads the
+   outcome as a notice, or the report with why code could not act.
+1. It finds the newest message that wakes the leader (`router::wakes`): a
+   notice never does, the user's messages wake it at once, and the rest wait
+   until the inbox settles (30 seconds, at most 120). Nothing new since the
+   last nudge, or the turn that asked you a question still running: it does
+   nothing. See [`DISPATCHER.md`](DISPATCHER.md#the-router-which-messages-wake-it-and-when).
 1. When the leader's pane is idle, it types a fixed line, never the message
    itself: "Check your inbox and continue." While a question to you is open,
    the line says to go on with the work the question does not touch.
@@ -524,6 +530,8 @@ baseline needs you. `application_workflow` status shows the answer in
 | Anything outside the project (another repo, pull requests, role storage, a preview, another Docker daemon) | you | `authorize_action`, one exact call at a time |
 | Accounts on or off, models, OpenCode switches, Codex team | you | The board, `devagentics opencode`, `devagentics task codex-team` |
 | Orders, agents, reviews, accepting, resetting a seat | leader | Its own tools |
+| Sending a report whose checks passed to an idle reviewer | code, for the leader | The router (`router.rs`), with `[router] auto_review` (on by default); the leader when no reviewer is free |
+| Accepting an approval with nothing left to answer | leader, or code with `[router] auto_accept` | `accept_step`, or the router's `route_accept` (off by default) |
 
 ### The rule in action
 

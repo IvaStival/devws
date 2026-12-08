@@ -406,14 +406,22 @@ pub fn start(
 
 /// The end of a background review request: the leader hears what came of it.
 pub fn finish_background(task: &Task, order_id: &str, outcome: &Result<Review>) -> Result<()> {
-    let message = match outcome {
-        Ok(review) => format!(
-            "Merge check for {order_id} passed; review {} handed to {}. Wait for its verdict.",
-            review.id, review.reviewer
+    // A review handed over needs nothing until its verdict comes: it waits
+    // for the leader's next wake.
+    let (message, route) = match outcome {
+        Ok(review) => (
+            format!(
+                "Merge check for {order_id} passed; review {} handed to {}. Wait for its verdict.",
+                review.id, review.reviewer
+            ),
+            crate::state::Route::Notice,
         ),
-        Err(error) => format!("The review request for {order_id} did not go through: {error:#}"),
+        Err(error) => (
+            format!("The review request for {order_id} did not go through: {error:#}"),
+            crate::state::Route::Act,
+        ),
     };
-    crate::background::finish(task, &format!("review {order_id}"), message)
+    crate::background::finish_routed(task, &format!("review {order_id}"), message, route)
 }
 
 pub fn request(task: &Task, order_id: &str, reviewer: &str) -> Result<Review> {
@@ -674,7 +682,7 @@ fn no_open_review(state: &crate::state::State, order_id: &str, step: &str) -> Re
 
 /// The step's item is light now: a rise in rigor since (a failure, a new
 /// sensitive path) takes the shortcut away.
-fn light(task: &Task, state: &crate::state::State, step: &str) -> Result<()> {
+pub(crate) fn light(task: &Task, state: &crate::state::State, step: &str) -> Result<()> {
     let routing = state
         .application
         .routing(step, crate::failures::work_failures(state, step))?
@@ -1119,9 +1127,19 @@ pub fn submit_with_questions(
             questions.join("\n- ")
         ));
     }
-    if verdict == Verdict::Approved
-        && let Some(why) = second_opinion(&state, &step)?
-    {
+    let second = if verdict == Verdict::Approved {
+        second_opinion(&state, &step)?
+    } else {
+        None
+    };
+    let route = verdict_route(
+        &step,
+        &verdict,
+        second.is_some(),
+        !questions.is_empty(),
+        &findings,
+    );
+    if let Some(why) = second {
         message.push_str(&format!(
             " Before accepting: {why}, so ask a second code-reviewer for a fresh review \
              (review_request), on another program when one is available."
@@ -1129,7 +1147,7 @@ pub fn submit_with_questions(
     }
     let reviewer = agent.id.clone();
     task.transaction(|tx| {
-        tx.state.say(crate::state::LEADER, message);
+        tx.state.say_routed(message, route);
         let review = tx
             .state
             .reviews
@@ -1164,6 +1182,27 @@ pub fn submit_with_questions(
         );
         Ok(())
     })
+}
+
+/// An approval with nothing left to answer has one next move, which the
+/// router may make (router.rs, task.toml [router] auto_accept); anything
+/// else is the leader's.
+fn verdict_route(
+    step: &str,
+    verdict: &Verdict,
+    second_opinion: bool,
+    questions: bool,
+    findings: &[Finding],
+) -> crate::state::Route {
+    if *verdict == Verdict::Approved
+        && !second_opinion
+        && !questions
+        && findings.iter().all(|finding| !finding.blocking)
+    {
+        crate::state::Route::Accept { step: step.into() }
+    } else {
+        crate::state::Route::Act
+    }
 }
 
 /// What the leader reads when a review comes back: the verdict, the findings'
@@ -1256,6 +1295,44 @@ pub fn require_approval(task: &Task, step: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_an_approval_with_nothing_left_to_answer_may_be_accepted_by_code() {
+        use crate::state::Route;
+        let accept = Route::Accept { step: "s1".into() };
+        let resolved = Finding {
+            blocking: false,
+            ..Finding::default()
+        };
+        let blocking = Finding {
+            blocking: true,
+            resolution: Some("fixed in place".into()),
+            ..Finding::default()
+        };
+        assert_eq!(
+            verdict_route("s1", &Verdict::Approved, false, false, &[resolved]),
+            accept
+        );
+        assert_eq!(
+            verdict_route("s1", &Verdict::Approved, true, false, &[]),
+            Route::Act,
+            "a second opinion is advised"
+        );
+        assert_eq!(
+            verdict_route("s1", &Verdict::Approved, false, true, &[]),
+            Route::Act,
+            "the reviewer asks something"
+        );
+        assert_eq!(
+            verdict_route("s1", &Verdict::Approved, false, false, &[blocking]),
+            Route::Act,
+            "a blocking finding the reviewer resolved is still the leader's to read"
+        );
+        assert_eq!(
+            verdict_route("s1", &Verdict::ChangesRequested, false, false, &[]),
+            Route::Act
+        );
+    }
+
     #[test]
     fn a_second_review_reuses_an_idle_reviewer() {
         let agent = |id: &str, role: &str, live: bool| -> crate::state::Agent {

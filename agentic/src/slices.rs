@@ -346,7 +346,7 @@ pub fn start(task: &Task, id: &str, choice: Choice, note: Option<String>) -> Res
                 "The user started slice {id} on your recommendations (Go): record them with slice_grill as answered assumptions if you have any, so they show on the check card; start it."
             ),
         };
-        tx.state.say(LEADER, told);
+        tx.state.say_routed(told, crate::state::Route::Urgent);
         tx.log(Kind::Answer, None, None, &format!("the user started slice {id}: {choice:?}"));
         Ok(())
     })
@@ -550,14 +550,11 @@ fn no(task: &Task, id: &str, note: Option<String>) -> Result<()> {
     )?;
     task.transaction(|tx| {
         record_no(&mut tx.state, id, note.clone(), reverted.clone(), crate::log::now())?;
-        tx.state.say(
-            LEADER,
-            format!(
+        tx.state.say_routed(format!(
                 "The user said No to slice {id}{}. Its {} merge(s) are reverted on the task branch, its steps reset (no attempt used). Wait for the user's new start choice (Grill me, Add a note or Go) before you order it again: it was wrong, so look at the requirements again.",
                 note.as_deref().map(|note| format!(": {note}")).unwrap_or_default(),
                 reverted.len()
-            ),
-        );
+            ), crate::state::Route::Urgent);
         tx.log(
             Kind::Review,
             None,
@@ -756,7 +753,7 @@ pub fn verdict(task: &Task, id: &str, verdict: Verdict, note: Option<String>) ->
                 note.as_deref().unwrap_or_default()
             ),
         };
-        tx.state.say(LEADER, told);
+        tx.state.say_routed(told, crate::state::Route::Urgent);
         tx.log(
             Kind::Review,
             None,

@@ -579,7 +579,7 @@ pub fn tell(task: &Task, about: &About, text: &str) -> Result<()> {
             About::Step(id) => Some(id.clone()),
             _ => None,
         };
-        tx.state.say(crate::state::LEADER, message);
+        tx.state.say_routed(message, crate::state::Route::Urgent);
         tx.state.leader_wait = crate::state::LeaderWait::No;
         let about = subject
             .map(|subject| format!(" about {subject}"))

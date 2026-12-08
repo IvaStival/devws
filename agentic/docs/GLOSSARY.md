@@ -44,6 +44,8 @@
 | **Preview** | A running copy of front-end work you can open, or a set of screenshots | `P1`: 30 screenshots of the round-2 mockups |
 | **Dispatcher** | The once-a-second loop of `devagentics watch`, which the board keeps running: delivery, nudges, lost agents, retries, handovers | It types "Check your inbox and continue." into the idle leader pane |
 | **Inbox** | The messages waiting for the leader, read with `leader_inbox` | Message `531`: "Reviewer code-reviewer-30 submitted review r527…" |
+| **Router** | Code in front of the leader (`router.rs`): it decides which inbox messages wake the leader and when, and makes the two moves the leader's rules fix (a passing report to review, a clean approval accepted when `auto_accept` is on) | "devAgentics sent o12 to review by code-reviewer-3" |
+| **Notice** | An inbox message that needs no reply: it never wakes the leader, who reads it with its next wake | "Merge check for o12 passed; review r40 handed to code-reviewer-3." |
 | **Handover** | Moving the leader to another account or program, with a saved handoff | Claude to Codex when Claude's week reaches 95% |
 | **Knowledge** | Notes about an area of the code in ai-memory, given to every order in that area | `tasks/main-2/knowledge/apps/knowledge-<stamp>-firmwareimage-getters-after-r527-hash-is-optiona.md` |
 | **History** | The plan, execution plans and decisions committed to `.devagentics/history/<task>/` | `.devagentics/history/main-2/history.json` |

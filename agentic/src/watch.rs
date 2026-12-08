@@ -169,6 +169,9 @@ impl<'a> Dispatcher<'a> {
         }
         // The budget may have paused the task in this pass.
         if !self.task.state()?.paused {
+            if state.workflow == crate::execution::Workflow::Reviewed {
+                crate::router::settle(self.task, &crate::executable::own()?.display().to_string())?;
+            }
             match state.workflow {
                 crate::execution::Workflow::Legacy => self.tell_the_leader()?,
                 crate::execution::Workflow::Reviewed => self.nudge_the_leader()?,
@@ -299,12 +302,9 @@ impl<'a> Dispatcher<'a> {
                     return Ok(());
                 }
                 self.task.transaction(|tx| {
-                    tx.state.say(
-                        LEADER,
-                        format!(
+                    tx.state.say_routed(format!(
                             "BUDGET: 80% used ({used}). Finish what is open, start nothing that is not needed, and tell the user what is left."
-                        ),
-                    );
+                        ), crate::state::Route::Urgent);
                     tx.log(Kind::Budget, None, None, &format!("80% used: {used} {limit}"));
                     Ok(())
                 })
@@ -349,19 +349,19 @@ impl<'a> Dispatcher<'a> {
     /// team's reports must not wait on one question (they did for an hour).
     /// Its question stays open, and when that turn ends it is marked as
     /// needing the user again (keep_the_leader_waiting).
+    ///
+    /// The router (router.rs) decides which messages wake it and when: a
+    /// notice never does, and the rest wait for the inbox to settle.
     fn nudge_the_leader(&self) -> Result<()> {
         let state = self.task.state()?;
-        let Some(newest) = state
-            .queue
-            .iter()
-            .filter(|message| message.to == LEADER)
-            .map(|message| message.id)
-            .max()
+        let settings = self.task.config()?.router;
+        let Some(newest) =
+            crate::router::wakes(&state, &settings, settings.is_on(), crate::log::now())
         else {
             return Ok(());
         };
         // Still in the turn that asked: its own hooks end it.
-        if newest <= state.leader_nudged || state.leader_wait == LeaderWait::Asked {
+        if state.leader_wait == LeaderWait::Asked {
             return Ok(());
         }
         let waiting = state.leader_wait == LeaderWait::Shown;
@@ -387,14 +387,17 @@ impl<'a> Dispatcher<'a> {
                 if waiting {
                     tx.state.leader_wait = LeaderWait::Asked;
                 }
+                let counts = crate::router::unread_counts(&tx.state);
                 tx.log(
                     Kind::Delivered,
                     Some(LEADER),
                     None,
-                    if waiting {
-                        "nudged to read its inbox (its question to the user stays open)"
+                    &if waiting {
+                        format!(
+                            "nudged to read its inbox: {counts} (its question to the user stays open)"
+                        )
                     } else {
-                        "nudged to read its inbox"
+                        format!("nudged to read its inbox: {counts}")
                     },
                 );
                 Ok(())
@@ -650,12 +653,12 @@ impl<'a> Dispatcher<'a> {
                 .open_order_of(&agent.id)
                 .map(|order| format!(" It had order {} (step {}).", order.id, order.step))
                 .unwrap_or_default();
-            tx.state.say(
-                LEADER,
+            tx.state.say_routed(
                 format!(
                     "{}'s panel is gone.{error}{order} `devagentics task resume` starts it again.",
                     agent.id
                 ),
+                crate::state::Route::Urgent,
             );
             tx.log(
                 Kind::Lost,
@@ -1064,10 +1067,17 @@ mod tests {
             .unwrap()
         }
 
+        /// A message that has waited long enough to wake the leader: the
+        /// router's batching has its own tests (router.rs, and below).
         fn queue(&self, to: &str, text: &str) {
             self.task
                 .transaction(|tx| {
                     tx.state.say(to, text.to_string());
+                    let id = tx.state.queue.last().unwrap().id;
+                    tx.state.message_created.insert(
+                        id,
+                        crate::log::now().saturating_sub(crate::router::MAX_WAIT_SECONDS),
+                    );
                     Ok(())
                 })
                 .unwrap();
@@ -1683,6 +1693,47 @@ mod tests {
         f.queue(LEADER, "executor-1 reports step s1 done.");
         dispatcher.tick().unwrap();
         assert_eq!(f.sent_to("%1"), [LEADER_NUDGE, LEADER_NUDGE]);
+    }
+
+    #[test]
+    fn a_fresh_message_waits_for_the_inbox_to_settle_and_a_notice_never_wakes() {
+        let f = fixture();
+        f.task
+            .transaction(|tx| {
+                tx.state.workflow = crate::execution::Workflow::Reviewed;
+                tx.state.notify("Merge check for o1 passed.".into());
+                Ok(())
+            })
+            .unwrap();
+        f.devws.set_state("%1", PaneState::Done);
+        let mut dispatcher = f.dispatcher();
+        dispatcher.tick().unwrap();
+        assert!(f.sent_to("%1").is_empty(), "a notice woke the leader");
+
+        f.task
+            .transaction(|tx| {
+                tx.state
+                    .say(LEADER, "executor-1 reports step s1 done.".into());
+                Ok(())
+            })
+            .unwrap();
+        dispatcher.tick().unwrap();
+        assert!(f.sent_to("%1").is_empty(), "woken before the inbox settled");
+
+        f.task
+            .transaction(|tx| {
+                tx.state
+                    .say_routed("The user says: stop".into(), crate::state::Route::Urgent);
+                Ok(())
+            })
+            .unwrap();
+        dispatcher.tick().unwrap();
+        assert_eq!(f.sent_to("%1"), [LEADER_NUDGE]);
+        let log = std::fs::read_to_string(f.task.dir().join("log.jsonl")).unwrap();
+        assert!(
+            log.contains("nudged to read its inbox: 1 act, 1 urgent, 1 notices"),
+            "{log}"
+        );
     }
 
     #[test]
