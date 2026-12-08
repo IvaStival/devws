@@ -256,6 +256,21 @@ fn the_user_turns_risk_routing_off_for_a_control_run_and_on_again() {
     assert!(config().contains("routing = \"on\""), "{}", config());
 }
 
+#[test]
+fn an_archived_task_leaves_the_list_and_its_branch_can_start_again() {
+    let world = World::new();
+    let start = ["task", "start", world.repo.path().to_str().unwrap()];
+    world.ok(None, &start, "");
+
+    let printed = world.ok(None, &["task", "archive", "feat-x"], "");
+
+    assert!(printed.contains("archive/feat-x"), "{printed}");
+    assert!(world.path("home/archive/feat-x/task.toml").is_file());
+    assert!(!world.ok(None, &["task", "list"], "").contains("feat-x"));
+    let started = world.ok(None, &start, "");
+    assert!(started.starts_with("feat-x"), "the id is free: {started}");
+}
+
 fn git(dir: &Path, arguments: &[&str]) {
     let status = Command::new("git")
         .arg("-C")

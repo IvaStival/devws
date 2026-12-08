@@ -584,8 +584,13 @@ Transport; …
 leader can see which kinds of step small agents finish on the first try.
 For each step (`delegation::StepCost`): its status, attempts, orders, the
 agents that worked on it, and the wall time from its first log entry to its
-last. Worker usage is read from each panel's `turns.jsonl`; an agent that
-worked on more than one step counts only in the totals. The report adds
+last. Each managed worker turn appends what it used to the worker's usage
+ledger, `workers/<agent>/usage.jsonl`, with the order or the review it
+served (`usage_ledger.rs`), so a worker's usage is split across the steps it
+worked on, and a reviewer's counts for the step it reviewed. An agent with
+no ledger (a task from before it) is read from its panel's `turns.jsonl` and
+`turns.old.jsonl`, and counts in a step only when it worked on that step
+alone. The report adds
 steps accepted on the first try, mean attempts, and how long each slice
 waited for the user. The leader's own context per step is not recorded, so
 it is left out.

@@ -109,7 +109,7 @@ summary trimmed:
 | Candidate check | The candidate is built and checked without the control lock (it takes minutes) | `reviews::check_candidate_first` |
 | Attempts | Refused when the step used its attempts, unless the author is the pair agent | `orders::ensure_attempt_left` |
 | Bind | Under the control lock the candidate is derived again; it must match the checked one ("the branch moved during the candidate check") | `reviews::bind`, `CandidateEvidence::matches` |
-| Checkout | A detached worktree of the candidate commit in `review-candidates/`, exported read-only to the reviewer's runner snapshot | `reviews::request`, `runner::replace_source` |
+| Checkout | A detached worktree of the candidate commit in `review-candidates/`, copied read-only into the reviewer's runner snapshot, then removed. A ref, `refs/devagentics/candidates/<task>/<tree>`, keeps the candidate commit from `git gc` until its step is settled | `reviews::request`, `review_checkouts::with_checkout`, `review_checkouts::pin` |
 | Hand over | The reviewer is told to read `review_diff`, try to break each acceptance line, and block only on the change | `reviews::request` |
 | Result | The leader hears "Merge check for o343 passed; review r377 handed to code-reviewer-23. Wait for its verdict.", or "The review request for o343 did not go through: …" | `reviews::finish_background`, `background::finish` |
 | Submit | The verdict is checked, then recorded; a non-approval records a failure | `reviews::submit_with_questions` |

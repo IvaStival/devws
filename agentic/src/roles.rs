@@ -519,9 +519,64 @@ fn with_setting(text: &str, key: &str, value: &str) -> String {
     changed
 }
 
-/// Install portable opt-in specialist templates without overwriting user roles.
-/// Each names the skills it carries (skills.rs) instead of holding their
-/// text, so a repo's own standards replace the built-in ones.
+/// The last line of an installed sample: the hash of the text above it, so a
+/// later version can tell a copy nobody edited (replace it) from one the user
+/// changed (never touch it).
+const SAMPLE_STAMP: &str = "<!-- devagentics-sample: ";
+
+fn stamp_of(body: &str) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(body.as_bytes())
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn stamped(body: &str) -> String {
+    format!("{body}\n{SAMPLE_STAMP}{} -->\n", stamp_of(body))
+}
+
+/// The text of an installed sample nobody edited since it was installed:
+/// its stamp still matches it. None for an edited or unstamped file.
+fn unedited_body(installed: &str) -> Option<&str> {
+    let (body, last) = installed.trim_end_matches('\n').rsplit_once('\n')?;
+    let hash = last.strip_prefix(SAMPLE_STAMP)?.strip_suffix(" -->")?;
+    (stamp_of(body) == hash).then_some(body)
+}
+
+/// Shell commands only a legacy pane has: a reviewed worker has its `worker`
+/// tool instead, and a role that names them sends it looking for a shell.
+const LEGACY_COMMANDS: [&str; 5] = [
+    "devagentics plan show",
+    "devagentics plan write",
+    "devagentics ask",
+    "devagentics answer",
+    "devagentics report",
+];
+
+/// The roles whose prompt in a reviewed task still names legacy-only
+/// commands: their text outside a `legacy` part does.
+pub fn naming_legacy_commands(roles: &Roles) -> Vec<String> {
+    roles
+        .all()
+        .iter()
+        .filter(|role| role.name != "leader")
+        .filter(|role| {
+            let prompt = for_workflow(&role.instructions, crate::execution::Workflow::Reviewed);
+            LEGACY_COMMANDS
+                .iter()
+                .any(|command| prompt.contains(command))
+        })
+        .map(|role| role.name.clone())
+        .collect()
+}
+
+/// Installs the specialist samples, each naming the skills it carries
+/// (skills.rs) instead of holding their text, so a repo's own standards
+/// replace the built-in ones. A role the user does not have is written; one
+/// installed earlier and never edited is replaced by the new sample; one the
+/// user edited, or wrote, is never touched.
 pub fn provision_specialists(home: &Home) -> Result<()> {
     use std::io::Write;
     let folder = home.roles_dir();
@@ -579,13 +634,20 @@ pub fn provision_specialists(home: &Home) -> Result<()> {
         ),
     ] {
         let path = folder.join(format!("{name}.md"));
+        let body = with_skills(template, skills);
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&path)
         {
-            Ok(mut file) => file.write_all(with_skills(template, skills).as_bytes())?,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Ok(mut file) => file.write_all(stamped(&body).as_bytes())?,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let installed = fs::read_to_string(&path)
+                    .with_context(|| format!("reading role {}", path.display()))?;
+                if unedited_body(&installed).is_some_and(|old| old != body) {
+                    crate::task::write_atomically(&path, stamped(&body).as_bytes())?;
+                }
+            }
             Err(error) => {
                 return Err(error).with_context(|| format!("installing role {}", path.display()));
             }
@@ -1201,5 +1263,77 @@ mod tests {
         }
         let (_dir, home) = home_with(&[("Bad Name.md", "+++\nagent = \"claude\"\n+++\nBody\n")]);
         assert!(Roles::load(&home, None).is_err());
+    }
+
+    #[test]
+    fn a_reviewed_executor_prompt_names_only_the_worker_tool() {
+        let (_dir, home) = home_with(&[]);
+        let roles = Roles::load(&home, None).unwrap();
+        for name in ["executor", "planner"] {
+            let prompt = for_workflow(
+                &roles.get(name).unwrap().instructions,
+                crate::execution::Workflow::Reviewed,
+            );
+            assert!(prompt.contains("action="), "{name}: {prompt}");
+            for command in LEGACY_COMMANDS {
+                assert!(!prompt.contains(command), "{name} names {command}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_legacy_executor_prompt_names_the_shell_commands() {
+        let (_dir, home) = home_with(&[]);
+        let roles = Roles::load(&home, None).unwrap();
+        let prompt = for_workflow(
+            &roles.get("executor").unwrap().instructions,
+            crate::execution::Workflow::Legacy,
+        );
+        assert!(prompt.contains("devagentics report done"), "{prompt}");
+        assert!(!prompt.contains("action=checkpoint"), "{prompt}");
+    }
+
+    #[test]
+    fn a_role_naming_legacy_commands_in_a_reviewed_task_is_found() {
+        let (_dir, home) = home_with(&[(
+            "hammer.md",
+            "+++\nagent = \"claude\"\nwrites = true\n+++\nReport with `devagentics report done --order <id>`.\n",
+        )]);
+        let roles = Roles::load(&home, None).unwrap();
+        assert_eq!(naming_legacy_commands(&roles), vec!["hammer".to_string()]);
+    }
+
+    #[test]
+    fn an_unedited_installed_sample_is_refreshed() {
+        let (_dir, home) = home_with(&[]);
+        let path = home.roles_dir().join("infra.md");
+        fs::write(
+            &path,
+            stamped("+++\nagent = \"claude\"\n+++\nAn older infra sample.\n"),
+        )
+        .unwrap();
+
+        provision_specialists(&home).unwrap();
+
+        let installed = fs::read_to_string(&path).unwrap();
+        assert!(!installed.contains("An older infra sample"), "{installed}");
+        assert!(unedited_body(&installed).is_some(), "it is stamped again");
+    }
+
+    #[test]
+    fn an_edited_role_is_never_overwritten() {
+        let (_dir, home) = home_with(&[]);
+        let edited = home.roles_dir().join("infra.md");
+        let mine = stamped("+++\nagent = \"claude\"\n+++\nThe sample.\n")
+            .replace("The sample.", "My own infra rules.");
+        fs::write(&edited, &mine).unwrap();
+        let unstamped = home.roles_dir().join("planner.md");
+        let written = "+++\nagent = \"claude\"\n+++\nMy planner.\n";
+        fs::write(&unstamped, written).unwrap();
+
+        provision_specialists(&home).unwrap();
+
+        assert_eq!(fs::read_to_string(&edited).unwrap(), mine);
+        assert_eq!(fs::read_to_string(&unstamped).unwrap(), written);
     }
 }

@@ -462,6 +462,23 @@ pub fn start_task_with_workflow(
     };
 
     let roles = Roles::load(home, Some(&folder))?;
+    if task.state()?.workflow == crate::execution::Workflow::Reviewed {
+        let stale = crate::roles::naming_legacy_commands(&roles);
+        if !stale.is_empty() {
+            task.transaction(|tx| {
+                tx.log(
+                    Kind::Start,
+                    None,
+                    None,
+                    &format!(
+                        "roles {} name shell commands a reviewed worker does not have (devagentics report, plan show, ask…): put them in a <!-- part:legacy --> section and describe the worker tool's actions in a <!-- part:reviewed --> one, as agentic/roles/samples/executor.md does",
+                        stale.join(", ")
+                    ),
+                );
+                Ok(())
+            })?;
+        }
+    }
     let role = roles.get("leader").context("there is no leader role")?;
     let pick = match leader {
         Some(agent) => Some(agent.to_string()),

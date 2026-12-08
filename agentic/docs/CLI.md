@@ -27,7 +27,8 @@ Commands that name no task and say "this pane" find their task from
 | `devagentics task pause` | `<task> [--interrupt]` | Stops new deliveries and new agents; `--interrupt` also stops running turns |
 | `devagentics task resume` | `<task>` | Takes the pause off and starts again the agents whose panels went |
 | `devagentics task cancel` | `<task>` | Stops every agent; the worktrees stay |
-| `devagentics task prune` | `<task>` | Forgets the sources of finished checks and stopped agents, which slow every state read (`runner::prune`) |
+| `devagentics task prune` | `<task>` | Forgets the sources of finished checks and stopped agents, which slow every state read (`runner::prune`), and removes review checkouts and the refs of settled candidates (`review_checkouts::sweep`) |
+| `devagentics task archive` | `<task> [--delete-lanes] [--force]` | Puts a stopped task away: saves its history, frees its checkouts and snapshots, and moves its folder to `<home>/archive/`, so its id is free again. Lanes stay unless `--delete-lanes`, which removes only clean lanes whose commits the task branch holds (`--force`: every lane). Branches are never deleted (`archive::archive`) |
 | `devagentics task codex-reviewers` | `<task> on\|off` | Lets Codex run the read-only code reviewers |
 | `devagentics task codex-team` | `<task> on\|off` | Puts the whole reviewed team, leader included, on Codex (`accounts::set_codex_team`) |
 | `devagentics task slices` | `<task> on\|off` | Works the task in validated slices, or in milestones (`slices::set_enabled`) |

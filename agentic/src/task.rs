@@ -293,7 +293,7 @@ impl Task {
 
 /// The file is written beside its place and moved there, so a reader never
 /// sees half of it.
-fn write_atomically(path: &PathBuf, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_atomically(path: &PathBuf, bytes: &[u8]) -> Result<()> {
     let temporary = path.with_extension("tmp");
     fs::write(&temporary, bytes).with_context(|| format!("writing {}", temporary.display()))?;
     fs::rename(&temporary, path).with_context(|| format!("replacing {}", path.display()))

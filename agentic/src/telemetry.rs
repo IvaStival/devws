@@ -353,7 +353,7 @@ mod tests {
     }
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TokenUsage {
     pub uncached_input: Option<u64>,
     pub cache_read: Option<u64>,

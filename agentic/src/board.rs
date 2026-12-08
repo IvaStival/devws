@@ -565,11 +565,14 @@ impl Board {
             })
             .collect();
         let mut working = 0;
+        // An agent is reserved in the state before its pane opens: until then
+        // it has no pane to ask about, and devws refuses an empty pane id.
+        let starting = |agent: &crate::state::Agent| agent.pane.is_empty();
         // Every agent's pane in one devws call.
         let asked: Vec<String> = state
             .agents
             .iter()
-            .filter(|agent| agent.live && !agent.lost && !agent.paired)
+            .filter(|agent| agent.live && !agent.lost && !agent.paired && !starting(agent))
             .map(|agent| agent.pane.clone())
             .collect();
         let mut pane_states = devws.pane_states(&asked)?.into_iter();
@@ -579,6 +582,8 @@ impl Board {
             } else if agent.paired {
                 // No panel: the leader works through it with the user.
                 PaneState::Working
+            } else if starting(agent) {
+                PaneState::Waiting
             } else {
                 pane_states.next().context("a pane's state is missing")?
             };
@@ -1368,6 +1373,35 @@ pub(crate) mod tests {
         .unwrap();
         let board = Board::build(&task, &devws, &roles, TeamUsage::default()).unwrap();
         assert_eq!(board.roles[1].agents[0].program, "claude · sonnet · high");
+    }
+
+    #[test]
+    fn an_agent_reserved_before_its_pane_opens_does_not_stop_the_board() {
+        let dir = TempDir::new().unwrap();
+        let (home, devws, task, _repo) = started(&dir);
+        task.transaction(|tx| {
+            tx.state.agents.push(
+                serde_json::from_value(serde_json::json!({
+                    "id": "planner-1", "role": "planner", "agent": "claude",
+                    "repo": "x", "session": "", "pane": "", "writes": false,
+                    "live": true, "unavailable": false, "ready": false, "lost": false
+                }))
+                .unwrap(),
+            );
+            Ok(())
+        })
+        .unwrap();
+        let roles = Roles::load(&home, None).unwrap();
+
+        let board = Board::build(&task, &devws, &roles, TeamUsage::default()).unwrap();
+
+        let planner = board
+            .roles
+            .iter()
+            .flat_map(|role| &role.agents)
+            .find(|agent| agent.id == "planner-1")
+            .expect("the starting agent is listed");
+        assert_eq!(planner.state, PaneState::Waiting);
     }
 
     #[test]

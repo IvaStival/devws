@@ -609,7 +609,11 @@ it sit between `<!-- part:name -->` and `<!-- /part -->`:
 | `previews` | Never | When and how to have pages captured |
 
 `roles::for_workflow` keeps the text outside any part plus the task's
-workflow part. The leader reads any other part with `application_workflow`
+workflow part. Worker roles use the same parts: a reviewed worker's prompt
+leaves out the `legacy` part (the shell commands it does not have), a
+legacy pane's the `reviewed` one (the `worker` tool). When a reviewed task
+starts, its log names any role whose reviewed prompt still names a
+legacy-only command (`roles::naming_legacy_commands`). The leader reads any other part with `application_workflow`
 action `guide` and `input.topic` (`workflow::guide`, `roles::part`), or with
 `devagentics leader-read <task> guide <topic>`. The guide reads your own
 `leader.md` first, then falls back to the built-in one; an unknown topic

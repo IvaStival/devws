@@ -96,7 +96,8 @@ flowchart TB
 | `codex-auto-review` has no published price | Its usage stays unpriced (`+`); a run with it has no cost per integrated success | `config/tmuxinator/agent_prices.tsv`, `bench::CostCoverage` |
 | OpenAI contexts over 272K tokens cost more, and the price table does not tell them apart | Costs of such turns are counted at the standard rate: too low | `config/tmuxinator/agent_prices.tsv` |
 | A model not in the price table is unpriced | Cost becomes a priced subtotal, marked as incomplete | `agent_prices.tsv`, `bench::CostCoverage` |
-| Earlier leader sessions can be absent from the usage readings | Cost can miss part of the leader's use even when every agent has a reading | `bench::report` |
+| Without `devws usage team` history, earlier leader sessions and stopped workers are absent from the usage readings | Cost then covers only the live panes; with the history, every agent's all-time logs count | `bench::report`, `bench::apply_history` |
+| `task report` has no cost per step: the usage ledger holds tokens, and prices stay in devws | Per-step tokens are exact for tasks with a ledger; cost is in `bench report`, per agent and role | `delegation.rs`, `usage_ledger.rs` |
 | Escaped defects are a lower bound | A defect caught in another step's check is not traced back to its step | `bench.rs` (`escaped_defects`) |
 | Older tasks lack most timing intervals | Their recorded elapsed time is a lower bound | `bench::Report` (`unknown_historical_timing`) |
 | Codex's read-only sandbox can refuse the ledger write of a `leader-read` | CLI reads are undercounted unless transcripts are passed with `--leader-transcript` | `telemetry::cli`, `bench::leader_calls` |

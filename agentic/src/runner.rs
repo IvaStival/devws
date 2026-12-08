@@ -883,6 +883,7 @@ pub fn prune(task: &Task) -> Result<Vec<String>> {
 /// Prunes when a dispatcher starts, so a task from before pruning sheds what
 /// it collected; what it did, or why it could not, goes in the task's log.
 pub fn prune_at_start(task: &Task) -> Result<()> {
+    crate::review_checkouts::sweep_and_log(task)?;
     let text = match prune(task) {
         Ok(forgotten) if forgotten.is_empty() => return Ok(()),
         Ok(forgotten) => format!("forgot the sources of {} finished workers", forgotten.len()),
@@ -3755,17 +3756,26 @@ mod docker_tests {
             return;
         }
         let review = crate::reviews::request(&task, &order, &reviewer.id).unwrap();
-        let resumed_source = crate::reviews::checkout(&task, &review);
-        assert_eq!(
-            checks::head(&resumed_source).unwrap(),
-            review.candidate.commit
+        let checkout = crate::review_checkouts::path(&task, &review.id);
+        assert!(
+            !checkout.exists(),
+            "the reviewer's snapshot is copied; its checkout is gone"
         );
         assert!(
             crate::reviews::resumption(&task.state().unwrap(), &reviewer.id)
                 .unwrap()
                 .contains(&review.id)
         );
-        prepare(&task, &reviewer.id, &resumed_source, true).unwrap();
+        crate::review_checkouts::with_checkout(
+            repo.path(),
+            &checkout,
+            &review.candidate.commit,
+            |source| {
+                assert_eq!(checks::head(source).unwrap(), review.candidate.commit);
+                prepare(&task, &reviewer.id, source, true)
+            },
+        )
+        .unwrap();
         assert!(
             execute(
                 &task,

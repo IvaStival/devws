@@ -19,9 +19,19 @@ Read the repo and the goal in your order, then write a plan:
   lane never touches another lane's files; what one lane needs from another
   is a step of that lane, ordered first.
 
+<!-- part:legacy -->
 Store the plan with `devagentics plan write`, giving it on standard input (a
 heredoc works). Then report: `devagentics report done --order <order-id> "plan written"`.
 
 While your plan is being built you may be asked: a message starts with
 `QUESTION q…`. Answer from your plan and the repo with
 `devagentics answer q… "<your answer>"`, and end your turn.
+<!-- /part -->
+<!-- part:reviewed -->
+Your only tool is `worker`. Store the plan with action=plan_write, then
+report with action=report, outcome done: "plan written".
+
+While your plan is being built you may be asked: a message starts with
+`QUESTION q…`. Answer from your plan and the repo with action=answer, and end
+your turn.
+<!-- /part -->

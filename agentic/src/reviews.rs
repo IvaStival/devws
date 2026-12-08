@@ -107,11 +107,6 @@ pub fn check_results(state: &crate::state::State, review: &Review) -> serde_json
 pub fn resumption(state: &crate::state::State, reviewer: &str) -> Option<String> {
     pending(state, reviewer).map(|review| format!("Resume independent review {} for order {}. Call status with input.view=brief and review_diff, inspect the immutable candidate through execute, then review_submit. Do not modify code.", review.id, review.order))
 }
-pub fn checkout(task: &Task, review: &Review) -> std::path::PathBuf {
-    task.dir()
-        .join("review-candidates")
-        .join(format!("review-{}", review.id.trim_start_matches('r')))
-}
 fn evidence(task: &Task, order: &str) -> Result<String> {
     evidence_at(task, order, None)
 }
@@ -434,20 +429,17 @@ pub fn request(task: &Task, order_id: &str, reviewer: &str) -> Result<Review> {
             !state.worker_turns.contains_key(reviewer),
             "reviewer is busy with another immutable assignment"
         );
-        let directory = task.dir().join("review-candidates");
-        std::fs::create_dir_all(&directory)?;
-        let checkout = directory.join(format!("review-{}", state.next_id + 1));
-        crate::runner::safe_git(
+        let candidate = &bound.review.candidate;
+        crate::review_checkouts::pin(&repo.worktree, &task.config()?.id, candidate)?;
+        let checkout = crate::review_checkouts::path(task, &format!("r{}", state.next_id + 1));
+        // The reviewer reads a snapshot copied from the checkout, so the
+        // checkout goes as soon as the copy is made.
+        crate::review_checkouts::with_checkout(
             &repo.worktree,
-            &[
-                "worktree",
-                "add",
-                "--detach",
-                checkout.to_str().context("invalid review checkout path")?,
-                &bound.review.candidate.commit,
-            ],
+            &checkout,
+            &candidate.commit,
+            |source| crate::runner::replace_source(task, reviewer, source, true),
         )?;
-        crate::runner::replace_source(task, reviewer, &checkout, true)?;
     }
     task.transaction(|tx| {
         tx.state.next_id += 1;

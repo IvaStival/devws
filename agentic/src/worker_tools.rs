@@ -444,6 +444,32 @@ fn hold_and_restart(
     })
 }
 
+/// Keeps what a turn used in the worker's usage ledger, with the order or
+/// review it served, so its usage counts for that step.
+fn record_turn_usage(
+    task: &Task,
+    agent: &str,
+    message: &crate::state::Message,
+    program: crate::providers::Kind,
+    model: Option<&str>,
+    usage: &crate::telemetry::TokenUsage,
+) -> Result<()> {
+    let review = match message.order {
+        Some(_) => None,
+        None => crate::reviews::pending(&task.state()?, agent).map(|review| review.id.clone()),
+    };
+    let entry = crate::usage_ledger::Entry {
+        at: crate::log::now(),
+        order: message.order.clone(),
+        review,
+        program: program.name().to_string(),
+        model: model.map(str::to_string),
+        ..crate::usage_ledger::Entry::default()
+    }
+    .with_usage(usage);
+    crate::usage_ledger::append(task, agent, &entry)
+}
+
 /// What a turn added to the raw file, from `start`.
 fn turn_lines(raw: &Path, start: u64) -> String {
     use std::io::{Read, Seek};
@@ -1744,7 +1770,14 @@ pub fn panel(task: &Task, agent: &str, identity: &Path, model: Option<&str>) -> 
             .state()?
             .worker_launches
             .get(agent)
-            .map(|launch| launch.role.instructions.clone())
+            .map(|launch| {
+                // A managed worker runs only in a reviewed task: its role's
+                // legacy part (shell commands it does not have) is left out.
+                crate::roles::for_workflow(
+                    &launch.role.instructions,
+                    crate::execution::Workflow::Reviewed,
+                )
+            })
             .unwrap_or_default();
         let skills = crate::skills::for_task(task)?;
         let standards = skills
@@ -1911,21 +1944,23 @@ pub fn panel(task: &Task, agent: &str, identity: &Path, model: Option<&str>) -> 
         let failed = result
             .as_ref()
             .map_or(true, |(status, _)| !status.success());
-        if let Some((started, attempt)) = telemetry_started.zip(telemetry_attempt) {
-            let stream_usage = adapter.and_then(|provider| {
-                match crate::telemetry::worker_usage(
-                    &raw,
-                    raw_start,
-                    provider,
-                    resumed_codex_thread,
-                ) {
-                    Ok(usage) => usage,
-                    Err(error) => {
-                        eprintln!("devagentics benchmark provider usage: {error}");
-                        None
-                    }
+        let stream_usage = adapter.and_then(|provider| {
+            match crate::telemetry::worker_usage(&raw, raw_start, provider, resumed_codex_thread) {
+                Ok(usage) => usage,
+                Err(error) => {
+                    eprintln!("devagentics turn usage: {error}");
+                    None
                 }
-            });
+            }
+        });
+        if !message.response_probe
+            && let Some(usage) = &stream_usage
+            && let Err(error) = record_turn_usage(task, agent, &message, program, model, usage)
+        {
+            // Measuring never stops the work: the panel says what was lost.
+            eprintln!("devagentics usage ledger: {error:#}");
+        }
+        if let Some((started, attempt)) = telemetry_started.zip(telemetry_attempt) {
             crate::telemetry::record(
                 task,
                 &json!({

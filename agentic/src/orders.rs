@@ -543,7 +543,7 @@ pub fn send_order(task: &Task, mut request: OrderRequest) -> Result<String> {
         };
         tx.state.say_about(
             &agent.id,
-            order_message(&order, &request.title, &profiles.selected),
+            order_message(&order, &request.title, &profiles.selected, tx.state.workflow),
             Some(order.id.clone()),
         );
         tx.log(
@@ -670,6 +670,7 @@ pub fn amend(
                     .get(id)
                     .map(Vec::as_slice)
                     .unwrap_or(&[]),
+                tx.state.workflow,
             ),
             Some(id.into()),
         );
@@ -687,7 +688,15 @@ pub fn amend(
 }
 
 /// What the agent is told.
-pub(crate) fn order_message(order: &Order, title: &str, profiles: &[String]) -> String {
+/// The order as its agent reads it. A reviewed worker has only its `worker`
+/// tool, a legacy one only the shell commands: each is told its own.
+pub(crate) fn order_message(
+    order: &Order,
+    title: &str,
+    profiles: &[String],
+    workflow: crate::execution::Workflow,
+) -> String {
+    let reviewed = workflow == crate::execution::Workflow::Reviewed;
     let list = |globs: &[String], none: &str| {
         if globs.is_empty() {
             none.to_string()
@@ -696,10 +705,17 @@ pub(crate) fn order_message(order: &Order, title: &str, profiles: &[String]) -> 
         }
     };
     let plan = order.plan.as_ref().map_or_else(String::new, |plan| {
-        format!(
-            "Follow the plan of step {plan}: `devagentics plan show {plan}` (in an isolated team: worker action=plan_read). \
-             If something in it is unclear, ask: `devagentics ask \"<your question>\"` (worker action=ask), then end your turn and wait for the answer.\n\n"
-        )
+        if reviewed {
+            format!(
+                "Follow the plan of step {plan}: read it with worker action=plan_read. \
+                 If something in it is unclear, ask with worker action=ask, then end your turn and wait for the answer.\n\n"
+            )
+        } else {
+            format!(
+                "Follow the plan of step {plan}: `devagentics plan show {plan}`. \
+                 If something in it is unclear, ask: `devagentics ask \"<your question>\"`, then end your turn and wait for the answer.\n\n"
+            )
+        }
     });
     let scope = format!(
         "{}{}",
@@ -730,24 +746,36 @@ pub(crate) fn order_message(order: &Order, title: &str, profiles: &[String]) -> 
             list(&order.forbidden, "none")
         )
     };
+    let check = if profiles.is_empty() {
+        order.check.clone().unwrap_or_else(|| "none is set".into())
+    } else if reviewed {
+        format!("named profiles: {}", profiles.join(", "))
+    } else {
+        format!(
+            "named profiles: {} (devagentics check run --order {})",
+            profiles.join(", "),
+            order.id
+        )
+    };
+    let finish = if reviewed {
+        format!(
+            "Done means your work is checkpointed (worker action=checkpoint) and its checks pass (worker action=check): {check}\n\
+             When you are done: worker action=report with outcome done and what you did — or, if something stops you, \
+             outcome blocked and what stops you."
+        )
+    } else {
+        format!(
+            "Done means your work is committed (a clean tree) and the check passes: {check}\n\
+             When you are done: devagentics report done --order {id} \"<what you did>\" — or, if something stops you: \
+             devagentics report blocked --order {id} \"<what stops you>\".",
+            id = order.id
+        )
+    };
     format!(
-        "ORDER {id} · step {step}: {title}\n\n{plan}{text}\n\n\
-         {files}{scope}\
-         Done means your work is committed (a clean tree) and the check passes: {check}\n\
-         When you are done: devagentics report done --order {id} \"<what you did>\" — or, if something stops you: \
-         devagentics report blocked --order {id} \"<what stops you>\".",
+        "ORDER {id} · step {step}: {title}\n\n{plan}{text}\n\n{files}{scope}{finish}",
         id = order.id,
         step = order.step,
         text = order.text,
-        check = if profiles.is_empty() {
-            order.check.clone().unwrap_or_else(|| "none is set".into())
-        } else {
-            format!(
-                "named profiles: {} (devagentics check run --order {})",
-                profiles.join(", "),
-                order.id
-            )
-        },
     )
 }
 
@@ -2683,5 +2711,27 @@ pub(crate) mod tests {
                 .to_string()
                 .contains("waiting for your review")
         );
+    }
+
+    #[test]
+    fn a_reviewed_order_names_only_the_worker_tool() {
+        let order: Order = serde_json::from_value(serde_json::json!({
+            "id": "o7", "step": "s1", "agent": "executor-1", "text": "Write src/a.rs",
+            "allowed": ["src/a.rs"], "forbidden": [], "check": null, "base": "",
+            "status": "open", "delivered": false, "plan": "p0"
+        }))
+        .unwrap();
+        let profiles = vec!["test".to_string()];
+
+        let reviewed = order_message(&order, "A", &profiles, crate::execution::Workflow::Reviewed);
+        let legacy = order_message(&order, "A", &profiles, crate::execution::Workflow::Legacy);
+
+        assert!(reviewed.contains("action=plan_read") && reviewed.contains("action=report"));
+        assert!(!reviewed.contains("devagentics "), "{reviewed}");
+        assert!(
+            legacy.contains("devagentics plan show p0")
+                && legacy.contains("devagentics report done --order o7")
+        );
+        assert!(!legacy.contains("action="), "{legacy}");
     }
 }

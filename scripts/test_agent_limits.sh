@@ -69,7 +69,8 @@ wrapper() (
 
 reset() {
   rm -f "$CALLS" "$TEST_ROOT"/tmp/devws-systemd-run-*
-  unset TEST_UNAME TEST_SYSTEMD DEVWS_AGENT_LIMITS DEVWS_AGENT_MEMORY DEVWS_AGENTS_MEMORY \
+  # A test run from inside an agent pane inherits that pane's limits marker.
+  unset DEVWS_IN_LIMITS TEST_UNAME TEST_SYSTEMD DEVWS_AGENT_LIMITS DEVWS_AGENT_MEMORY DEVWS_AGENTS_MEMORY \
     DEVWS_AGENT_CPU DEVWS_AGENT_CPU_WEIGHT DEVWS_AGENT_NICE
 }
 
