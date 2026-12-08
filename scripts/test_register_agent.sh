@@ -261,6 +261,22 @@ test_check_passes_a_codex_account() {
   register remove cwork >/dev/null
 }
 
+# macOS has no `timeout`: the test turn must still be bounded there.
+test_the_test_turn_is_bounded_without_a_timeout_command() {
+  (
+    # shellcheck source=../config/tmuxinator/portable_timeout.sh
+    . "$ROOT/config/tmuxinator/portable_timeout.sh"
+    local status=0
+    portable_timeout_perl 1 sleep 5 || status=$?
+    [ "$status" -eq 124 ] || fail "a command past its time ended with $status, not 124"
+    status=0
+    portable_timeout_perl 5 sh -c 'exit 3' || status=$?
+    [ "$status" -eq 3 ] || fail "a command's own status was not kept: $status"
+    [ "$(portable_timeout_perl 5 printf ok)" = ok ] || fail "its output was lost"
+  )
+}
+
+test_the_test_turn_is_bounded_without_a_timeout_command
 test_add_registers_a_name_with_its_folder
 test_add_wires_the_account_to_ai_memory
 test_add_registers_an_opencode_account

@@ -59,6 +59,7 @@ set -a
 set +a
 # shellcheck source=agents.sh
 . "$scripts_dir/agents.sh"
+. "$scripts_dir/portable_timeout.sh"
 agents=" ${DEVWS_AGENTS:-claude codex} "
 
 listed() {
@@ -200,7 +201,7 @@ check() {
     config="$(mktemp)"
     jq -n --arg command "$scripts_dir/agents/probe_mcp.sh" \
       '{mcpServers: {devws_probe: {command: $command, args: []}}}' > "$config"
-    answer="$(timeout "$probe_seconds" bash -c '
+    answer="$(portable_timeout "$probe_seconds" bash -c '
       . "$1/agents.sh"
       agent_hook "$2" probe "$3" "$4"' _ "$scripts_dir" "$kind" "$name" "$config" 2>/dev/null)"
     status=$?
