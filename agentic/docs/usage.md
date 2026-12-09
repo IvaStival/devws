@@ -235,7 +235,7 @@ which ones build on which. Nothing is ordered before you approve it.
   open), in progress (items done), work done and being checked, waits for
   your check, Yes, Change (its follow-up), or internal. PROGRESS adds
   `slices 3/8 checked`.
-- **Starting it is yours** (NEEDS YOU, the devws page's Slices section, or
+- **Starting it is yours** (NEEDS YOU, its dialog under the devws page's Needs you, or
   `devagentics slice start`): **Grill me** (the leader asks at most 7
   questions in its pane, each with its recommendation), **Add a note**, or
   **Go** (the leader goes on its recommendations, listed on the check card

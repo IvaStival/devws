@@ -332,14 +332,15 @@ the team history at once instead of waiting for their intervals
 | --- | --- | --- |
 | `GET /` | Every team: running ones first, then the others; each card says what waits for you | `web::respond`, `teams_page` |
 | `GET /team.js`, `/review.js`, `/previews.js` | The page's scripts | `web_team::TEAM_SCRIPT`, `REVIEW_SCRIPT`, `web_previews::PREVIEWS_SCRIPT` |
-| `GET /team/<task>/` | A team: images to approve, slices, previews, the team (group, agent, program and model, state, step), your reference images, the history of your answers | `web_team::respond`, `team_page` |
-| `GET /team/<task>/state.json` | A short hash of what the page shows; the page reloads every 5 seconds when it changes and you are not typing | `web_team.rs` (`stamp`) |
+| `GET /team/<task>/` | A team: Needs you first (one row per thing waiting: slices, images to approve, the leader's question, a plan revision, permissions, agents waiting or gone; a row opens its dialog with the whole item, a field for your words and its answers), previews, the team (group, agent, program and model, state, step), your reference images as small thumbnails with a viewer (← → and the note), the history of your answers | `web_team::respond`, `team_page`, `web_needs::section`, `needs_you::items` |
+| `GET /team/<task>/state.json` | A short hash of what the page shows, Needs you included; the page reloads every 5 seconds when it changes, unless a dialog is open or you are typing | `web_team.rs` (`stamp`) |
 | `GET /team/<task>/review/<step>` | The carousel of a step's images, one at a time | `review_page` |
 | `POST /team/<task>/answer/<step>` | Your verdict and comment per image, and a note | `answer` |
 | `GET /team/<task>/history/<step>/<round>` | A round you answered | `history_page` |
 | `GET /team/<task>/file/<step>/<round>/<name>`, `/user/<name>` | A designer's image, or yours | `round_file`, `user_file` |
 | `POST /team/<task>/upload`, `/remove/<id>` | Give images to the team (drop, paste or choose), or remove one | `upload`, `references::remove_given` |
-| `POST /team/<task>/slice/<id>/start`, `/verdict` | Start a slice or give its verdict, as on the board | `web_slices::respond` |
+| `POST /team/<task>/slice/<id>/start`, `/verdict` | Start a slice or give its verdict, as on the board, from its dialog | `web_slices::respond` |
+| `POST /team/<task>/tell` | Your words to the leader about a Needs you item (`about`: its id; `choice`: approve or reject a revision, allow or deny a call), as the board's message box sends them | `web_needs::respond`, `needs_you::answer` |
 | `GET /team/<task>/previews/<set>`, `/preview-file/<set>/<name>`; `POST /previews/<set>/notes` | A set of previews, its images, your notes | `web_previews::respond` |
 
 On a machine with two running teams, the routes of one team look like this
@@ -406,10 +407,12 @@ after a state change so the board shows it at once. Add the key to `HELP`.
 ### How to add a section to the team page
 
 Write a `section(base, state)` function returning HTML through
-`web_team::section` (as `web_slices::section` does), escape every value with
+`web_team::section` (as `web_previews::section` does), escape every value with
 `http::escape`, and add its routes in a `respond` function that
 `web_team::respond` calls first. Add what changes it to the `stamp`, so
-open pages reload.
+open pages reload. Something the user must act on goes in `needs_you::items`
+instead: it gets a row and a dialog under Needs you, and the stamp already
+covers it.
 
 ### How to run the page on another port
 
@@ -434,7 +437,9 @@ link they hand out uses it.
 | [`../src/web.rs`](../src/web.rs) | The devws page's server, who may connect, the teams page |
 | [`../src/http.rs`](../src/http.rs) | Minimal HTTP and its security policy |
 | [`../src/web_team.rs`](../src/web_team.rs) | A team's page, references and uploads |
-| [`../src/web_slices.rs`](../src/web_slices.rs) | Slices on the page |
+| [`../src/needs_you.rs`](../src/needs_you.rs) | What waits for you, and your words about it to the leader |
+| [`../src/web_needs.rs`](../src/web_needs.rs) | Needs you on the page: its list and dialogs |
+| [`../src/web_slices.rs`](../src/web_slices.rs) | A slice's dialog and answers on the page |
 | [`../src/web_previews.rs`](../src/web_previews.rs) | Previews on the page |
 | [`../src/web_design.rs`](../src/web_design.rs) | The page's look |
 | [`../../config/tmuxinator/workspace_actions.sh`](../../config/tmuxinator/workspace_actions.sh) | The menu's requests to the board |

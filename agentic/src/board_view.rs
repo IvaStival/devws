@@ -3024,7 +3024,7 @@ pub fn screen_map(
                 .then(|| map.rows.iter().find(|(_, index)| *index == nav.index))
                 .flatten()
                 .map(|(y, _)| *y);
-            let message = match (&nav.compose, message_about(&entry.id)) {
+            let message = match (&nav.compose, crate::leader::About::from_id(&entry.id)) {
                 (Some(text), Some(_)) => Message::Writing(text),
                 (None, Some(_)) if nav.sent => Message::Sent,
                 (None, Some(_)) => Message::Offered,
@@ -3059,24 +3059,6 @@ pub enum Message<'a> {
         title: &'a str,
         text: &'a str,
     },
-}
-
-/// Whose details take a message for the leader, and what it is about: the
-/// leader's own, its question to you, a step's, and every row of NEEDS YOU. `None`: no message.
-pub fn message_about(id: &str) -> Option<crate::leader::About> {
-    use crate::leader::About;
-    if id == "leader" || id == "leader-asks" {
-        return Some(About::General);
-    }
-    let (kind, name) = id.split_once(':')?;
-    let name = name.to_string();
-    match kind {
-        "step" | "failed" => Some(About::Step(name)),
-        "permission" => Some(About::Permission(name)),
-        "question" => Some(About::Question(name)),
-        "attention" => Some(About::Agent(name)),
-        _ => None,
-    }
 }
 
 /// The rows a dialog's input box takes: its two borders and its line.

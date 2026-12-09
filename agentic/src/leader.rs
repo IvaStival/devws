@@ -505,6 +505,26 @@ pub enum About {
     Agent(String),
 }
 
+impl About {
+    /// Whose details take a message for the leader, from a row's id: the
+    /// leader's own, its question to you, a step's, and every row of NEEDS
+    /// YOU (the board's and the devws page's). `None`: no message.
+    pub fn from_id(id: &str) -> Option<About> {
+        if id == "leader" || id == "leader-asks" {
+            return Some(About::General);
+        }
+        let (kind, name) = id.split_once(':')?;
+        let name = name.to_string();
+        match kind {
+            "step" | "failed" => Some(About::Step(name)),
+            "permission" => Some(About::Permission(name)),
+            "question" => Some(About::Question(name)),
+            "attention" => Some(About::Agent(name)),
+            _ => None,
+        }
+    }
+}
+
 /// What the user writes to the leader from the board's details dialog, with
 /// where its subject stands, so the leader needs nothing else. It is the
 /// user's answer too: a leader waiting for them is woken.

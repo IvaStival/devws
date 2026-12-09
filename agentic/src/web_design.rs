@@ -4,8 +4,9 @@
 use crate::http::escape;
 
 /// The stylesheet. Tokens first, then the parts: the top
-/// bar, sections and cards, pills, the team table, the image grid, the drop
-/// zone, the history, and the review carousel.
+/// bar, sections and cards, pills, Needs you and its dialogs, the user's
+/// thumbnails and viewer, the team table, the image grid, the drop zone, the
+/// history, and the review carousel.
 pub const STYLE: &str = r#"
 /* Layout: a top bar, then one column of sections; the review is a full-height
    stage with its toolbar above and the answer panel below. */
@@ -72,16 +73,62 @@ a:hover { text-decoration: underline; }
 .pill.bad { background: var(--bad-soft); color: var(--bad); }
 .tag { display: inline-block; padding: 1px 7px; border-radius: 5px; background: var(--surface-2); color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 
-/* Images waiting for the user */
-.attention { padding: 20px; border-color: var(--warn-line); background: linear-gradient(var(--warn-soft), var(--warn-soft)) padding-box; }
-.attention + .attention { margin-top: 12px; }
-.attention-head { display: flex; align-items: flex-start; gap: 14px; }
-.attention-icon { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 9px; background: var(--warn); color: var(--surface); font-weight: 700; }
-.attention h3 { margin: 0; font-size: 16px; font-weight: 650; }
-.attention p { margin: 2px 0 0; color: var(--muted); }
-.attention .action { margin-left: auto; flex: none; }
+/* Rows of thumbnails: a preview set, images to approve */
 .thumbs { display: flex; gap: 10px; margin-top: 16px; overflow-x: auto; padding-bottom: 2px; }
 .thumbs img { height: 104px; border-radius: 8px; border: 1px solid var(--border); background: var(--stage); }
+
+/* Needs you: one row per thing waiting; a row opens its dialog */
+.needs { list-style: none; margin: 0; padding: 0; }
+.needs li + li { border-top: 1px solid var(--border); }
+.need { width: 100%; display: grid; grid-template-columns: 96px 1fr auto auto; align-items: center; gap: 12px; padding: 12px 16px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.need:hover { background: var(--surface-2); }
+.needs li:first-child .need { border-radius: 12px 12px 0 0; }
+.needs li:last-child .need { border-radius: 0 0 12px 12px; }
+.needs li:only-child .need { border-radius: 12px; }
+.need-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 550; }
+.need .meta { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.need .chevron { color: var(--faint); font-size: 18px; line-height: 1; }
+.kind { justify-self: start; display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; background: var(--surface-2); color: var(--muted); }
+.kind.slice { background: var(--accent-soft); color: var(--accent); }
+.kind.images { background: var(--good-soft); color: var(--good); }
+.kind.question, .kind.approval { background: var(--warn-soft); color: var(--warn); }
+.kind.permission { background: var(--bad-soft); color: var(--bad); }
+
+/* Dialogs: a sheet over the page, its title on top, scrolling inside */
+dialog.sheet { width: min(720px, calc(100vw - 32px)); max-height: calc(100vh - 64px); padding: 0; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: 0 24px 80px rgba(0,0,0,.6); }
+dialog.sheet[open] { display: flex; flex-direction: column; }
+dialog.sheet::backdrop { background: rgba(5,7,10,.72); }
+.sheet header { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+.sheet header h3 { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 650; }
+.sheet .close { flex: none; width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); font: 14px var(--sans); cursor: pointer; }
+.sheet .close:hover { color: var(--text); }
+.sheet-body { min-height: 0; overflow: auto; padding: 16px 18px 18px; scrollbar-color: var(--border) transparent; }
+.sheet-body h4 { margin: 18px 0 6px; font-size: 11.5px; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--faint); }
+.sheet-body h4:first-child { margin-top: 0; }
+.sheet-body ul { margin: 0; padding-left: 20px; }
+.sheet-body li { margin: 3px 0; }
+.sheet-body p { margin: 0 0 8px; }
+.sheet .lead { color: var(--muted); }
+.quote { margin: 0; padding: 10px 12px; border-radius: 8px; background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0 0 8px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; min-width: 0; }
+.sheet form label { display: block; margin: 18px 0 6px; font-weight: 600; }
+.sheet textarea { width: 100%; min-height: 104px; resize: vertical; }
+.actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.button.danger { background: var(--bad); color: var(--surface); }
+
+/* The user's images: small thumbnails, one viewer */
+.thumbs-small { display: flex; flex-wrap: wrap; gap: 8px; }
+.thumb { width: 96px; height: 96px; padding: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--stage); cursor: zoom-in; }
+.thumb:hover { border-color: var(--accent); }
+.thumb img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; }
+dialog.viewer { width: min(1100px, calc(100vw - 32px)); }
+.viewer-stage { min-height: 0; display: flex; align-items: center; gap: 12px; padding: 14px 18px; background: var(--stage); }
+.viewer-stage img { flex: 1; min-width: 0; max-height: calc(100vh - 230px); object-fit: contain; border-radius: 6px; }
+.viewer-foot { display: flex; align-items: flex-start; gap: 16px; padding: 12px 18px 16px; }
+.viewer-foot p { flex: 1; margin: 0; white-space: pre-wrap; }
+.viewer-foot form { flex: none; }
 
 /* The team */
 .table { width: 100%; border-collapse: separate; border-spacing: 0; }
@@ -192,7 +239,8 @@ form.slides { min-height: 0; display: flex; }
 @media (max-width: 760px) {
   .answer { grid-template-columns: 1fr; }
   .toolbar .where { display: none; }
-  .attention-head { flex-wrap: wrap; }
+  .need { grid-template-columns: auto 1fr auto; }
+  .need .meta { display: none; }
 }
 "#;
 
