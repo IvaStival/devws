@@ -14,6 +14,14 @@ pub struct Evidence {
     pub configuration: String,
     pub phases: Vec<crate::check_profiles::Phase>,
 }
+impl Evidence {
+    pub fn passed(&self) -> bool {
+        self.phases
+            .iter()
+            .all(|phase| phase.outcome == crate::check_profiles::Outcome::Passed)
+    }
+}
+
 pub fn code(task: &Task) -> Result<BTreeMap<String, String>> {
     let mut result = BTreeMap::new();
     for repo in task.config()?.repos {
@@ -308,9 +316,9 @@ fn placements(
     placed
 }
 
-pub fn validate(task: &Task, id: &str) -> Result<Evidence> {
-    let _operation = task.control_lock()?;
-    let state = task.state()?;
+/// Milestone `id`, when it can be validated now: what refuses it does so
+/// before any check starts.
+fn ready_to_validate<'a>(state: &'a State, id: &str) -> Result<&'a crate::execution::Milestone> {
     ensure!(
         state.application.approved(),
         "the plan is not approved at its current revision: approve it before validating a milestone"
@@ -319,22 +327,67 @@ pub fn validate(task: &Task, id: &str) -> Result<Evidence> {
         format!("unknown milestone {id}: application_workflow milestones lists them")
     })?;
     for item in &milestone.required {
-        validate_item(&state, item)?;
+        validate_item(state, item)?;
     }
-    let config = task.config()?;
-    let selected = profiles(&state.application, milestone, &config.check_profiles)?;
     for dependency in &milestone.dependencies {
         ensure!(
             state
                 .milestone_evidence
                 .get(dependency)
-                .is_some_and(|evidence| evidence
-                    .phases
-                    .iter()
-                    .all(|phase| phase.outcome == crate::check_profiles::Outcome::Passed)),
+                .is_some_and(Evidence::passed),
             "milestone {id} depends on {dependency}, which has not passed validation: validate {dependency} first"
         );
     }
+    Ok(milestone)
+}
+
+/// Starts milestone `id`'s validation in a process of its own (`command`):
+/// its checks take minutes, and the leader's tools answer one call at a time.
+pub fn validate_in_background(task: &Task, id: &str, command: &str) -> Result<serde_json::Value> {
+    ready_to_validate(&task.state()?, id)?;
+    crate::background::start(
+        task,
+        &background_key(id),
+        &format!("the checks of milestone {id}"),
+        "validate_milestone",
+        serde_json::json!({ "milestone": id }),
+        command,
+        None,
+    )?;
+    Ok(serde_json::json!({
+        "started": id,
+        "expected": crate::background::expected(&task.state()?, "checks"),
+        "next": "the milestone's checks run in the background: their result comes to your inbox. Do not ask again; go on with other work.",
+    }))
+}
+
+/// The end of a background validation: the leader hears how it went.
+pub fn finish_background(task: &Task, id: &str, outcome: &Result<Evidence>) -> Result<()> {
+    let message = match outcome {
+        Ok(evidence) => format!(
+            "Milestone {id} {} its checks: {}. application_workflow milestones has the details.",
+            if evidence.passed() {
+                "passed"
+            } else {
+                "failed"
+            },
+            crate::check_profiles::summary(&evidence.phases)
+        ),
+        Err(error) => format!("Milestone {id} could not be validated: {error:#}"),
+    };
+    crate::background::finish(task, &background_key(id), message)
+}
+
+fn background_key(id: &str) -> String {
+    format!("validate {id}")
+}
+
+pub fn validate(task: &Task, id: &str) -> Result<Evidence> {
+    let _operation = task.control_lock()?;
+    let state = task.state()?;
+    let milestone = ready_to_validate(&state, id)?;
+    let config = task.config()?;
+    let selected = profiles(&state.application, milestone, &config.check_profiles)?;
     let captured = code(task)?;
     let signature = configuration(task)?;
     let directory = task.dir().join("milestone-checks").join(format!(
@@ -421,11 +474,7 @@ pub fn validate(task: &Task, id: &str) -> Result<Evidence> {
             .milestone_evidence
             .insert(id.into(), evidence.clone());
         // Checked by the machines: now the user checks it.
-        let passed = evidence
-            .phases
-            .iter()
-            .all(|phase| phase.outcome == crate::check_profiles::Outcome::Passed);
-        if passed && crate::slices::card_ready(&mut tx.state, id, crate::log::now()) {
+        if evidence.passed() && crate::slices::card_ready(&mut tx.state, id, crate::log::now()) {
             tx.state.notify(format!("Slice {id}'s work passed its checks: its check card is with the user (Yes, Change or No). Go on with work it does not hold."));
         }
         Ok(())
@@ -437,6 +486,129 @@ pub fn validate(task: &Task, id: &str) -> Result<Evidence> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn leader_messages(task: &Task) -> Vec<String> {
+        task.state()
+            .unwrap()
+            .queue
+            .iter()
+            .filter(|message| message.to == crate::state::LEADER)
+            .map(|message| message.text.clone())
+            .collect()
+    }
+
+    fn phase(
+        profile: &str,
+        outcome: crate::check_profiles::Outcome,
+    ) -> crate::check_profiles::Phase {
+        crate::check_profiles::Phase {
+            profile: profile.into(),
+            outcome,
+            exit_code: Some(0),
+            seconds: 1,
+            diagnostic: String::new(),
+            log: "check.log".into(),
+        }
+    }
+
+    // A milestone's checks take minutes; run inside the leader's call they
+    // held its tools, one call at a time, so a preview waited behind them.
+    #[test]
+    fn a_milestone_validates_in_the_background_and_its_outcome_comes_to_the_leader() {
+        use crate::check_profiles::Outcome;
+        let directory = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, _repo) = crate::board::tests::started(&directory);
+
+        let refused = validate_in_background(&task, "M01", "true")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("not approved"),
+            "refused at once: {refused}"
+        );
+
+        task.transaction(|tx| {
+            let mut application = crate::execution::Application {
+                approved_revision: Some(1),
+                confirmed_revision: Some(1),
+                ..crate::execution::tests::baseline()
+            };
+            // Its items' acceptance is validate_item's, tested on its own.
+            application
+                .milestones
+                .get_mut("M01")
+                .unwrap()
+                .required
+                .clear();
+            tx.state.application = application;
+            Ok(())
+        })
+        .unwrap();
+        let unknown = validate_in_background(&task, "M09", "true")
+            .unwrap_err()
+            .to_string();
+        assert!(unknown.contains("unknown milestone M09"), "{unknown}");
+
+        let started = validate_in_background(&task, "M01", "true").unwrap();
+        assert_eq!(started["started"], "M01");
+        assert!(started["next"].as_str().unwrap().contains("inbox"));
+        assert!(
+            task.state()
+                .unwrap()
+                .background_runs
+                .contains_key("validate M01")
+        );
+        let again = validate_in_background(&task, "M01", "true")
+            .unwrap_err()
+            .to_string();
+        assert!(again.contains("already running"), "{again}");
+
+        let evidence = |phases| Evidence {
+            baseline: 1,
+            version: "0.1.0".into(),
+            milestone: crate::execution::tests::baseline().milestones["M01"].clone(),
+            contracts: BTreeMap::new(),
+            code: BTreeMap::new(),
+            configuration: String::new(),
+            phases,
+        };
+        finish_background(
+            &task,
+            "M01",
+            &Ok(evidence(vec![
+                phase("backend", Outcome::Passed),
+                phase("e2e", Outcome::TestFailure),
+            ])),
+        )
+        .unwrap();
+        assert!(task.state().unwrap().background_runs.is_empty());
+        let said = leader_messages(&task).join("\n");
+        assert!(
+            said.contains("Milestone M01 failed its checks: backend passed, e2e testfailure"),
+            "{said}"
+        );
+
+        validate_in_background(&task, "M01", "true").unwrap();
+        finish_background(
+            &task,
+            "M01",
+            &Ok(evidence(vec![phase("backend", Outcome::Passed)])),
+        )
+        .unwrap();
+        assert!(
+            leader_messages(&task)
+                .join("\n")
+                .contains("Milestone M01 passed its checks: backend passed")
+        );
+
+        validate_in_background(&task, "M01", "true").unwrap();
+        finish_background(&task, "M01", &Err(anyhow::anyhow!("the runner is gone"))).unwrap();
+        assert!(
+            leader_messages(&task)
+                .join("\n")
+                .contains("Milestone M01 could not be validated: the runner is gone")
+        );
+    }
 
     #[test]
     fn a_milestone_runs_its_items_profiles_and_their_interface_checks() {

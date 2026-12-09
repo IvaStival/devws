@@ -17,7 +17,7 @@ const BUILD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const BUILD_CPU_QUOTA: &str = "200000";
 const LOG_TAIL: usize = 64 * 1024;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BuildRequest {
     /// The image's name in its tag: `devws-runner/<repo>:<name>`.
@@ -52,13 +52,72 @@ pub struct TryRequest {
     pub command: String,
 }
 
-/// Builds `request` into a local image.
-pub fn build(task: &Task, request: &BuildRequest) -> Result<Built> {
+/// What refuses a build before it starts.
+fn check_request(request: &BuildRequest) -> Result<()> {
     validate_name(&request.name)?;
     ensure!(
         !request.dockerfile.trim().is_empty() && request.dockerfile.len() <= 64 * 1024,
         "a Dockerfile of at most 64 KB is required"
     );
+    Ok(())
+}
+
+/// The lines of a failed build's output the leader is told: its log keeps
+/// the rest.
+const FAILED_BUILD_LINES: usize = 20;
+
+/// Starts the build of `request` in a process of its own (`command`): it
+/// takes up to `BUILD_TIMEOUT`, and the leader's tools answer one call at a
+/// time. Images with other names build at the same time.
+pub fn build_in_background(
+    task: &Task,
+    request: &BuildRequest,
+    command: &str,
+) -> Result<serde_json::Value> {
+    check_request(request)?;
+    crate::background::start(
+        task,
+        &background_key(&request.name),
+        &format!("the build of image {}", request.name),
+        "image_build",
+        serde_json::to_value(request)?,
+        command,
+        None,
+    )?;
+    Ok(serde_json::json!({
+        "started": request.name,
+        "next": "the image builds in the background: its ID, or why it did not build, comes to your inbox. Do not ask again; go on with other work.",
+    }))
+}
+
+/// The end of a background build: the leader hears how it went.
+pub fn finish_background(task: &Task, name: &str, outcome: &Result<Built>) -> Result<()> {
+    let message = match outcome {
+        Ok(built) if built.success => format!(
+            "Image {name} built: {}. Put it in the runner with runner_configure; image_check runs its isolation preflight.",
+            built.image.as_deref().unwrap_or("no image ID")
+        ),
+        Ok(built) => {
+            let lines: Vec<&str> = built.output.lines().collect();
+            format!(
+                "Image {name} did not build{}. The end of its output:\n{}\nIts whole log: {}",
+                if built.timed_out { " in its time" } else { "" },
+                lines[lines.len().saturating_sub(FAILED_BUILD_LINES)..].join("\n"),
+                built.log.display()
+            )
+        }
+        Err(error) => format!("Image {name} could not be built: {error:#}"),
+    };
+    crate::background::finish(task, &background_key(name), message)
+}
+
+fn background_key(name: &str) -> String {
+    format!("image {name}")
+}
+
+/// Builds `request` into a local image.
+pub fn build(task: &Task, request: &BuildRequest) -> Result<Built> {
+    check_request(request)?;
     let config = task.config()?;
     let repo = match &request.repo {
         Some(name) => config.repos.iter().find(|repo| repo.name == *name),
@@ -309,6 +368,83 @@ mod tests {
         let _ = runner::docker(&endpoint)
             .args(["image", "rm", &built.tag])
             .output();
+    }
+
+    // A build takes up to 30 minutes; run inside the leader's call it held
+    // the leader's tools, which answer one call at a time.
+    #[test]
+    fn an_image_builds_in_the_background_and_its_outcome_comes_to_the_leader() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, _repo) = crate::board::tests::started(&dir);
+        let request = |name: &str| BuildRequest {
+            name: name.into(),
+            repo: None,
+            dockerfile: "FROM alpine:3.20\n".into(),
+            context_files: vec![],
+        };
+        let leader_messages = || -> String {
+            task.state()
+                .unwrap()
+                .queue
+                .iter()
+                .filter(|message| message.to == crate::state::LEADER)
+                .map(|message| message.text.clone())
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+
+        assert!(
+            build_in_background(&task, &request("Bad Name"), "true").is_err(),
+            "a bad request is refused at once"
+        );
+        let started = build_in_background(&task, &request("back"), "true").unwrap();
+        assert_eq!(started["started"], "back");
+        assert!(started["next"].as_str().unwrap().contains("inbox"));
+        assert!(
+            task.state()
+                .unwrap()
+                .background_runs
+                .contains_key("image back")
+        );
+        let again = build_in_background(&task, &request("back"), "true")
+            .unwrap_err()
+            .to_string();
+        assert!(again.contains("already running"), "{again}");
+        build_in_background(&task, &request("front"), "true")
+            .expect("another image builds at the same time");
+
+        let built = |success: bool| Built {
+            success,
+            image: success.then(|| "sha256:abc".to_string()),
+            tag: "devws-runner/app:back".into(),
+            timed_out: false,
+            log: "build.log".into(),
+            output: "step 3: npm ci failed".into(),
+        };
+        finish_background(&task, "back", &Ok(built(true))).unwrap();
+        assert!(
+            !task
+                .state()
+                .unwrap()
+                .background_runs
+                .contains_key("image back")
+        );
+        assert!(
+            leader_messages().contains("Image back built: sha256:abc"),
+            "{}",
+            leader_messages()
+        );
+        build_in_background(&task, &request("back"), "true").unwrap();
+        finish_background(&task, "back", &Ok(built(false))).unwrap();
+        assert!(
+            leader_messages().contains("Image back did not build")
+                && leader_messages().contains("npm ci failed"),
+            "{}",
+            leader_messages()
+        );
+        build_in_background(&task, &request("back"), "true").unwrap();
+        finish_background(&task, "back", &Err(anyhow::anyhow!("no Docker"))).unwrap();
+        assert!(leader_messages().contains("Image back could not be built: no Docker"));
     }
 
     #[test]

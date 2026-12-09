@@ -75,7 +75,10 @@ milestones, and an optional `slice`.
 ### Validation
 
 `milestones::validate` (the leader's `application_workflow
-validate_milestone`):
+validate_milestone`). The leader's call answers at once
+(`milestones::validate_in_background`): the validation runs in a process of
+its own (`background.rs`), because the leader's tools answer one call at a
+time, and `milestones::finish_background` tells the leader how it went.
 
 | Step | What it checks or does |
 | --- | --- |

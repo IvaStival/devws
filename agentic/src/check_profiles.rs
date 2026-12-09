@@ -174,6 +174,15 @@ pub struct Evidence {
     pub run: PathBuf,
     pub phases: Vec<Phase>,
 }
+/// The phases in one line for the leader: "backend passed, e2e testfailure".
+pub fn summary(phases: &[Phase]) -> String {
+    phases
+        .iter()
+        .map(|phase| format!("{} {:?}", phase.profile, phase.outcome).to_lowercase())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 impl Evidence {
     pub fn response(&self) -> serde_json::Value {
         serde_json::json!({ "order": self.order, "revision": self.revision, "base": self.base, "head": self.head, "passed": self.passed(), "run": self.run, "phases": self.phases })
