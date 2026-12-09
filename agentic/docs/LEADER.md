@@ -378,7 +378,7 @@ Every action `workflow::call` accepts:
 | `slices` | Each validated slice: check card, start choice, questions, verdicts, why it waits |
 | `slice_grill` | Records the leader's questions (at most 7) for a slice |
 | `slice_answer` | Records your answer to one of them, in your words |
-| `validate_milestone` | Validates a milestone on the integrated code |
+| `validate_milestone` | Validates a milestone on the integrated code, in the background; the outcome comes to the inbox |
 | `milestone_unverified` | What a milestone's checks did not verify |
 | `diagnose` | The records behind an item's milestone verdict |
 | `delegation_report` | Per step: attempts, orders, agents, wall time |
@@ -390,7 +390,7 @@ Every action `workflow::call` accepts:
 | `project_overview` | The project's shape, for learning it |
 | `runner_configure` | The isolated runner's configuration, lane images included |
 | `runner_images` | The local images |
-| `image_build` | Builds a runner image on rootless Docker |
+| `image_build` | Builds a runner image on rootless Docker, in the background; its ID comes to the inbox |
 | `image_check` | The runner's isolation preflight on an image, changing nothing |
 | `preflight_retry` | Allows an item's environment preflight again |
 | `provision_roles` | Installs the specialist roles into `~/.devagentics/roles/` (external) |

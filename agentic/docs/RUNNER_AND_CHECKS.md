@@ -519,7 +519,10 @@ lane defines in the repo's image.
 
 An `infra` senior builds the images a lane needs. Only that role may call
 `image_build`, `image_try` and `image_check` (`worker_tools.rs`); the leader
-has `image_build` and `image_check` through `application_workflow`.
+has `image_build` and `image_check` through `application_workflow`. The
+leader's `image_build` answers at once (`images::build_in_background`): the
+build runs in a process of its own and its outcome comes to the leader's inbox
+(`images::finish_background`).
 
 | Function | What it does |
 | --- | --- |

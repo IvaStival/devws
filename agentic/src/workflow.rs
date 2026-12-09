@@ -408,10 +408,24 @@ pub fn call(task: &Task, action: &str, input: &Value) -> Result<Value> {
                 json!({"configured":true,"adapter":if task.state()?.codex_team {"claude_mcp_only or opencode_mcp_only or codex_sandbox"} else {"claude_mcp_only or opencode_mcp_only"},"network":"none","live_project_mounts":false}),
             )
         }
-        "image_build" => Ok(serde_json::to_value(crate::images::build(
-            task,
-            &serde_json::from_value(input.clone())?,
-        )?)?),
+        "image_build" => {
+            let mut fields = input.clone();
+            let in_background = fields
+                .as_object_mut()
+                .and_then(|fields| fields.remove("background"))
+                == Some(json!(true));
+            let request: crate::images::BuildRequest = serde_json::from_value(fields)?;
+            if !in_background {
+                return crate::images::build_in_background(
+                    task,
+                    &request,
+                    &crate::executable::own()?.display().to_string(),
+                );
+            }
+            let outcome = crate::images::build(task, &request);
+            crate::images::finish_background(task, &request.name, &outcome)?;
+            Ok(serde_json::to_value(outcome?)?)
+        }
         "image_check" => crate::images::check(task, input),
         "recover_turn" => {
             let agent = input["agent"].as_str().context("agent required")?;
@@ -580,33 +594,33 @@ pub fn call(task: &Task, action: &str, input: &Value) -> Result<Value> {
             }
             let outcome = crate::check_profiles::run(task, order, None);
             let message = match &outcome {
-                Ok(evidence) => {
-                    let phases: Vec<String> = evidence
-                        .phases
-                        .iter()
-                        .map(|phase| {
-                            format!("{} {:?}", phase.profile, phase.outcome).to_lowercase()
-                        })
-                        .collect();
-                    format!(
-                        "The checks of {order} {}: {}. task_status view=order and read_check_log have the details.",
-                        if evidence.passed() {
-                            "passed"
-                        } else {
-                            "failed"
-                        },
-                        phases.join(", ")
-                    )
-                }
+                Ok(evidence) => format!(
+                    "The checks of {order} {}: {}. task_status view=order and read_check_log have the details.",
+                    if evidence.passed() {
+                        "passed"
+                    } else {
+                        "failed"
+                    },
+                    crate::check_profiles::summary(&evidence.phases)
+                ),
                 Err(error) => format!("The checks of {order} could not run: {error:#}"),
             };
             crate::background::finish(task, &key, message)?;
             Ok(outcome?.response())
         }
-        "validate_milestone" => Ok(serde_json::to_value(crate::milestones::validate(
-            task,
-            input["milestone"].as_str().context("milestone required")?,
-        )?)?),
+        "validate_milestone" => {
+            let milestone = input["milestone"].as_str().context("milestone required")?;
+            if input["background"] != true {
+                return crate::milestones::validate_in_background(
+                    task,
+                    milestone,
+                    &crate::executable::own()?.display().to_string(),
+                );
+            }
+            let outcome = crate::milestones::validate(task, milestone);
+            crate::milestones::finish_background(task, milestone, &outcome)?;
+            Ok(serde_json::to_value(outcome?)?)
+        }
         "milestones" => milestones(task),
         "slices" => Ok(crate::slices::overview(&task.state()?)),
         "slice_grill" => {
