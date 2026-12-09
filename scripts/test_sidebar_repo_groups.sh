@@ -79,9 +79,11 @@ keys() {
 
 # The record whose key is <key>: its key and display, lines joined by "|".
 record() {
-  # A record separator macOS's awk takes: it has none for NUL.
+  # A record separator macOS's awk takes: it has none for NUL. awk reads to
+  # the end instead of exiting at the match: an early exit closes the pipe,
+  # tr dies of SIGPIPE, and pipefail fails the whole record (seen on Linux).
   DEVWS_PICKER_ROWS="$TEST_ROOT/rows" "$SIDEBAR" --rows | tr '\0' '\036' |
-    awk -v RS='\036' -v key="$1" 'index($0, key "\t") == 1 { gsub(/\n/, "|"); print; exit }' |
+    awk -v RS='\036' -v key="$1" '!found && index($0, key "\t") == 1 { gsub(/\n/, "|"); print; found = 1 }' |
     sed 's/\x1b\[[0-9;]*m//g'
 }
 

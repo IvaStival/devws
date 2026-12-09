@@ -38,6 +38,16 @@ zsh -n "$ROOT/shell/devws.zsh"
 zsh -n "$ROOT/bin/devws"
 [[ -x "$ROOT/bin/devws" ]] || { printf 'Not executable: %s\n' "$ROOT/bin/devws" >&2; exit 1; }
 
+# gawk (Linux's awk) refuses a program whose -v variable has a reserved name,
+# such as `default`, while macOS's awk takes it: twice a script worked here
+# and failed on Linux.
+reserved_awk="$(grep -nE -- "-v (default|case|switch|func|function|length|index|split|substr|sub|gsub|match|sprintf|printf|print|getline|close|system|delete|in|next|nextfile|exit|return|BEGIN|END|BEGINFILE|ENDFILE)=" \
+  "${shell_scripts[@]}" "$ROOT/bin/devws" 2>/dev/null || true)"
+[ -z "$reserved_awk" ] || {
+  printf 'awk -v with a name gawk reserves (Linux refuses it):\n%s\n' "$reserved_awk" >&2
+  exit 1
+}
+
 # default-keys.conf wipes every binding made before it: one there is dead.
 dead_keys="$(awk '/^source-file .*default-keys\.conf/ { exit } /^[[:space:]]*(bind|bind-key|unbind) / { print FILENAME ":" NR ": " $0 }' \
   "$ROOT/config/tmux/tmux.conf")"
