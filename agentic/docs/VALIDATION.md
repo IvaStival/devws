@@ -413,7 +413,7 @@ leader's. Sharpening a check card is the leader's.
 | Surface | Start | Verdict | Code |
 | --- | --- | --- | --- |
 | Board NEEDS YOU | Enter, then `g` Grill me, `n` note, `o` Go | `y` Yes, `c` Change with a note, `n` twice for No | `board_view::slice_entry`, `board_tui::SlicePicker` |
-| devws page | The Slices section's buttons | Yes, Change, No (No asks to confirm) | `web_slices::section`, `web_slices::respond` |
+| devws page | Needs you, the slice's dialog: a note, then Grill me, Go or Add a note | Its dialog: what to change, then Yes, Change or No (No asks to confirm) | `web_slices::dialog_body`, `web_slices::respond` |
 | CLI | `devagentics slice start <task> <milestone> --grill \| --note "…" \| --go` | `devagentics slice verdict <task> <milestone> yes\|change\|no [--note "…"]` | `slices::choice_of`, `main.rs` |
 
 `devagentics slice list <task>` prints `slices::overview`. The leader's rules

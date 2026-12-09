@@ -1284,7 +1284,7 @@ impl Interaction {
             && self.nav.detail
             && entries
                 .get(self.nav.index)
-                .is_some_and(|entry| board_view::message_about(&entry.id).is_some())
+                .is_some_and(|entry| crate::leader::About::from_id(&entry.id).is_some())
     }
 
     fn dialog_content<'a>(&self, entries: &'a [board_view::Entry]) -> Option<&'a str> {
@@ -1308,7 +1308,7 @@ impl Interaction {
             && !self.help
             && entries
                 .get(self.nav.index)
-                .is_some_and(|entry| board_view::message_about(&entry.id).is_some())
+                .is_some_and(|entry| crate::leader::About::from_id(&entry.id).is_some())
     }
 
     /// Pasted text goes into the message, which it starts when none is open.
@@ -1563,7 +1563,7 @@ impl Interaction {
                     self.nav.compose = None;
                     let about = entries
                         .get(self.nav.index)
-                        .and_then(|entry| board_view::message_about(&entry.id))
+                        .and_then(|entry| crate::leader::About::from_id(&entry.id))
                         .unwrap_or(crate::leader::About::General);
                     return Action::TellLeader { about, text };
                 }

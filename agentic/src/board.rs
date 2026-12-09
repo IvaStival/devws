@@ -426,7 +426,7 @@ fn finished_specs(steps: &[Step], step_row: impl Fn(&Step) -> StepRow) -> Vec<Sp
 }
 
 /// One exact leader call, held until you approve or deny it.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PermissionRow {
     pub id: String,
     pub tool: String,
@@ -931,17 +931,7 @@ impl Board {
             let mark = if active { "active" } else { "standby" };
             Some(format!("{} · {mark}", program(&fallback)))
         });
-        let permissions = state
-            .permissions
-            .iter()
-            .filter(|request| request.status == PermissionStatus::Pending)
-            .map(|request| PermissionRow {
-                id: request.id.clone(),
-                tool: request.tool.clone(),
-                effect: request.effect,
-                arguments: request.arguments.to_string(),
-            })
-            .collect();
+        let permissions = pending_permissions(&state);
         let leader_pane = devws.pane_with_role(&config.workspace, "agent")?;
         let leader_state = match &leader_pane {
             Some(pane) => Some(devws.pane_state(pane)?),
@@ -1153,6 +1143,15 @@ fn skills_line<'a>(
 }
 
 fn leader_question(log_lines: &[String], wait: LeaderWait) -> Option<String> {
+    leader_question_entry(log_lines, wait).map(|entry| entry.text)
+}
+
+/// The leader's open question to the user, as it was logged (when, and its
+/// words); `None` when it waits for nothing.
+pub(crate) fn leader_question_entry(
+    log_lines: &[String],
+    wait: LeaderWait,
+) -> Option<crate::log::Entry> {
     if wait == LeaderWait::No {
         return None;
     }
@@ -1162,7 +1161,21 @@ fn leader_question(log_lines: &[String], wait: LeaderWait) -> Option<String> {
         .filter_map(|line| serde_json::from_str::<crate::log::Entry>(line).ok())
         .filter(|entry| entry.kind == Kind::Escalate && entry.agent.as_deref() == Some(LEADER))
         .find(|entry| !is_permission_request(&entry.text))
-        .map(|entry| entry.text)
+}
+
+/// The leader's calls waiting for your permission.
+pub(crate) fn pending_permissions(state: &crate::state::State) -> Vec<PermissionRow> {
+    state
+        .permissions
+        .iter()
+        .filter(|request| request.status == PermissionStatus::Pending)
+        .map(|request| PermissionRow {
+            id: request.id.clone(),
+            tool: request.tool.clone(),
+            effect: request.effect,
+            arguments: request.arguments.to_string(),
+        })
+        .collect()
 }
 
 /// `Permission p148 requested for …`, as `mcp.rs` logs a permission request.

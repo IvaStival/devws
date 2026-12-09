@@ -13,8 +13,9 @@ use anyhow::{Context, Result, ensure};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// The team page's script: images to give (each with its own note, from a
-/// drop, a paste or a choice) and the refresh while nothing is being typed.
+/// The team page's script: the dialogs of Needs you, the viewer of the
+/// user's images, images to give (each with its own note, from a drop, a
+/// paste or a choice) and the refresh while nothing is open or typed.
 pub const TEAM_SCRIPT: &str = r#"const zone = document.getElementById("drop");
 const input = document.getElementById("image");
 const chosen = document.getElementById("chosen");
@@ -52,9 +53,43 @@ if (zone) {
   document.addEventListener("paste", (event) => { if (event.clipboardData.files.length) { event.preventDefault(); take(event.clipboardData.files); } });
   input.addEventListener("change", render);
 }
+// Each row of Needs you opens its dialog; ✕, Esc or a click beside it closes it.
+for (const row of document.querySelectorAll("[data-dialog]")) {
+  row.addEventListener("click", () => document.getElementById(row.dataset.dialog).showModal());
+}
+for (const dialog of document.querySelectorAll("dialog")) {
+  dialog.addEventListener("click", (event) => { if (event.target === dialog) dialog.close(); });
+  for (const close of dialog.querySelectorAll("[data-close]")) close.addEventListener("click", () => dialog.close());
+}
+// The user's images: one in the viewer at a time, with its note; ← → go
+// round them all.
+const thumbs = [...document.querySelectorAll(".thumb")];
+const viewer = document.getElementById("viewer");
+let shown = 0;
+function view(index) {
+  shown = (index + thumbs.length) % thumbs.length;
+  const thumb = thumbs[shown].dataset;
+  const image = document.getElementById("viewer-image");
+  image.src = thumb.src;
+  image.alt = thumb.id;
+  document.getElementById("viewer-title").textContent = thumb.id + " · " + (shown + 1) + " of " + thumbs.length;
+  document.getElementById("viewer-note").textContent = thumb.note || "No note.";
+  document.getElementById("viewer-remove").action = thumb.remove;
+  if (!viewer.open) viewer.showModal();
+}
+thumbs.forEach((thumb, index) => thumb.addEventListener("click", () => view(index)));
+if (viewer) {
+  document.getElementById("viewer-prev").addEventListener("click", () => view(shown - 1));
+  document.getElementById("viewer-next").addEventListener("click", () => view(shown + 1));
+  viewer.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowLeft") view(shown - 1);
+    if (event.key === "ArrowRight") view(shown + 1);
+  });
+}
 const stamp = document.body.dataset.stamp;
 setInterval(async () => {
-  const busy = (input && input.files.length) || document.activeElement?.matches("input, textarea");
+  // Never while the user reads or writes: a dialog open, a field focused.
+  const busy = (input && input.files.length) || document.querySelector("dialog[open]") || document.activeElement?.matches("input, textarea");
   if (busy || !stamp) return;
   try {
     const answer = await fetch("state.json", { cache: "no-store" });
@@ -260,14 +295,20 @@ pub fn respond(
     if let Some(response) = crate::web_slices::respond(task, &base, rest, request) {
         return response;
     }
+    if let Some(response) = crate::web_needs::respond(task, &base, rest, request) {
+        return response;
+    }
     let result = match (request.method.as_str(), rest) {
         ("GET", [""]) => team_page(
             home,
             devws,
             task,
-            query(request, "sent").as_deref(),
-            query(request, "noted").as_deref(),
-            None,
+            Banners {
+                sent: query(request, "sent").as_deref(),
+                noted: query(request, "noted").as_deref(),
+                told: query(request, "told").as_deref(),
+                error: None,
+            },
         )
         .map(|page| Response::page(200, page)),
         ("GET", ["state.json"]) => stamp(home, devws, task)
@@ -304,8 +345,13 @@ pub fn respond(
         _ => return Response::not_found(),
     };
     result.unwrap_or_else(|error| {
-        let page = team_page(home, devws, task, None, None, Some(&format!("{error:#}")))
-            .unwrap_or_else(|_| escape(&format!("{error:#}")));
+        let why = format!("{error:#}");
+        let banners = Banners {
+            error: Some(&why),
+            ..Banners::default()
+        };
+        let page =
+            team_page(home, devws, task, banners).unwrap_or_else(|_| escape(&format!("{error:#}")));
         Response::page(400, page)
     })
 }
@@ -319,7 +365,14 @@ fn query(request: &Request, name: &str) -> Option<String> {
 /// states, what waits, the user's images and the answers.
 fn stamp(home: &Home, devws: &dyn Devws, task: &Task) -> Result<String> {
     let state = task.state()?;
-    let members: Vec<String> = members(home, task, devws)?
+    let team = members(home, task, devws)?;
+    // Everything under Needs you, so a new question, permission, revision
+    // or slice shows on an open page.
+    let needs: Vec<String> = crate::needs_you::items(task, &state, &team)?
+        .into_iter()
+        .map(|item| format!("{}:{}", item.id, item.title))
+        .collect();
+    let members: Vec<String> = team
         .into_iter()
         .map(|member| format!("{}:{}:{:?}", member.id, member.state, member.step))
         .collect();
@@ -339,8 +392,9 @@ fn stamp(home: &Home, devws: &dyn Devws, task: &Task) -> Result<String> {
         .map(|set| format!("{}:{}", set.id, set.notes.len()))
         .collect();
     use sha2::Digest;
-    let digest =
-        sha2::Sha256::digest(format!("{members:?}{rounds:?}{given:?}{previews:?}").as_bytes());
+    let digest = sha2::Sha256::digest(
+        format!("{needs:?}{members:?}{rounds:?}{given:?}{previews:?}").as_bytes(),
+    );
     Ok(digest
         .iter()
         .take(8)
@@ -505,7 +559,7 @@ fn when(seconds: Option<u64>) -> String {
         .unwrap_or_else(|| "earlier".to_string())
 }
 
-fn source(base: &str, set: &ReferenceSet, file: &str) -> String {
+pub(crate) fn source(base: &str, set: &ReferenceSet, file: &str) -> String {
     format!(
         "{base}file/{}/{}/{}",
         escape(&set.step),
@@ -523,33 +577,12 @@ pub fn agents(count: usize) -> String {
     }
 }
 
-fn made_by(set: &ReferenceSet) -> String {
+pub(crate) fn made_by(set: &ReferenceSet) -> String {
     if set.agent == crate::state::LEADER {
         "the team".to_string()
     } else {
         set.agent.clone()
     }
-}
-
-fn waiting_card(base: &str, set: &ReferenceSet) -> String {
-    let thumbs: String = set
-        .items
-        .iter()
-        .filter(|item| item.kind.is_image())
-        .map(|item| {
-            format!(
-                "<img src=\"{}\" alt=\"{}\">",
-                source(base, set, &item.file),
-                escape(&item.id)
-            )
-        })
-        .collect();
-    format!(
-        "<div class=\"card attention\"><div class=\"attention-head\"><span class=\"attention-icon\">!</span><div><h3>{count} to approve · {step}</h3><p>Made by {by}. Nothing is planned until you approve them.</p></div><a class=\"button action\" href=\"{base}review/{step}\">Review them, one by one →</a></div><div class=\"thumbs\">{thumbs}</div></div>",
-        count = references::images(set.items.len()),
-        step = escape(&set.step),
-        by = escape(&made_by(set)),
-    )
 }
 
 pub(crate) fn section(title: &str, count: Option<usize>, aside: &str, body: &str) -> String {
@@ -566,14 +599,18 @@ pub(crate) fn section(title: &str, count: Option<usize>, aside: &str, body: &str
     )
 }
 
-fn team_page(
-    home: &Home,
-    devws: &dyn Devws,
-    task: &Task,
-    sent: Option<&str>,
-    noted: Option<&str>,
-    error: Option<&str>,
-) -> Result<String> {
+/// What the page says on top after the user did something: the answer
+/// sent on a step's images, the notes on previews, the words to the leader
+/// about something waiting (its id, `needs_you::Item::id`), or why it failed.
+#[derive(Default)]
+struct Banners<'a> {
+    sent: Option<&'a str>,
+    noted: Option<&'a str>,
+    told: Option<&'a str>,
+    error: Option<&'a str>,
+}
+
+fn team_page(home: &Home, devws: &dyn Devws, task: &Task, banners: Banners) -> Result<String> {
     let id = task.config()?.id;
     let base = format!("/team/{id}/");
     let state = task.state()?;
@@ -584,30 +621,32 @@ fn team_page(
         agents(members.len()),
         escape(state.leader_agent.as_deref().unwrap_or("nothing yet")),
     );
-    if let Some(step) = sent {
+    if let Some(step) = banners.sent {
         body.push_str(&format!(
             "<div class=\"banner good\">Your answer on {} went to the leader.</div>",
             escape(step)
         ));
     }
-    if let Some(set) = noted {
+    if let Some(about) = banners.told {
+        body.push_str(&format!(
+            "<div class=\"banner good\">Your answer on {} went to the leader.</div>",
+            escape(&about.replace(':', " "))
+        ));
+    }
+    if let Some(set) = banners.noted {
         body.push_str(&format!(
             "<div class=\"banner good\">Your notes on {} went to the leader.</div>",
             escape(set)
         ));
     }
-    if let Some(error) = error {
+    if let Some(error) = banners.error {
         body.push_str(&format!(
             "<div class=\"banner bad\">{}</div>",
             escape(error)
         ));
     }
-    let waiting = references::waiting(&state);
-    if !waiting.is_empty() {
-        let cards: String = waiting.iter().map(|set| waiting_card(&base, set)).collect();
-        body.push_str(&section("Images to approve", None, "", &cards));
-    }
-    body.push_str(&crate::web_slices::section(&base, &state));
+    let needs = crate::needs_you::items(task, &state, &members)?;
+    body.push_str(&crate::web_needs::section(&base, &needs));
     body.push_str(&crate::web_previews::section(&base, &state));
     let mut rows = String::new();
     for member in &members {
@@ -631,23 +670,27 @@ fn team_page(
         "",
         &format!("<div class=\"card\"><table class=\"table\"><tr><th>Group</th><th>Agent</th><th>Program · model</th><th>State</th><th>Step</th></tr>{rows}</table></div>"),
     ));
-    let mut tiles = String::new();
-    for item in &state.user_references {
-        let image = format!("{base}user/{}", escape(&item.file));
-        let note = if item.note.is_empty() {
-            "<span class=\"muted\">no note</span>".to_string()
-        } else {
-            escape(&item.note)
-        };
-        tiles.push_str(&format!(
-            "<figure class=\"card tile\"><a class=\"shot\" href=\"{image}\" target=\"_blank\" rel=\"noreferrer\"><img src=\"{image}\" alt=\"{id}\"></a><figcaption><div class=\"row\"><span class=\"mono\">{id}</span><form method=\"post\" action=\"{base}remove/{id}\"><button type=\"submit\" class=\"link-button\">Remove</button></form></div><div>{note}</div></figcaption></figure>",
-            id = escape(&item.id),
-        ));
-    }
-    let grid = if tiles.is_empty() {
+    // Small thumbnails: a click shows one in the viewer, with its note, and
+    // ← → go through them all.
+    let thumbs: String = state
+        .user_references
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            format!(
+                "<button type=\"button\" class=\"thumb\" data-index=\"{index}\" data-id=\"{id}\" data-src=\"{image}\" data-note=\"{note}\" data-remove=\"{base}remove/{id}\" title=\"{id}\"><img src=\"{image}\" alt=\"{id}\" loading=\"lazy\"></button>",
+                id = escape(&item.id),
+                image = format_args!("{base}user/{}", escape(&item.file)),
+                note = escape(&item.note),
+            )
+        })
+        .collect();
+    let grid = if thumbs.is_empty() {
         String::new()
     } else {
-        format!("<div class=\"grid\">{tiles}</div>")
+        format!(
+            "<div class=\"thumbs-small\">{thumbs}</div><dialog id=\"viewer\" class=\"sheet viewer\" aria-labelledby=\"viewer-title\"><header><h3 id=\"viewer-title\"></h3><button type=\"button\" class=\"close\" data-close aria-label=\"Close\">✕</button></header><div class=\"viewer-stage\"><button type=\"button\" class=\"arrow\" id=\"viewer-prev\" aria-label=\"Previous image\">‹</button><img id=\"viewer-image\" alt=\"\"><button type=\"button\" class=\"arrow\" id=\"viewer-next\" aria-label=\"Next image\">›</button></div><div class=\"viewer-foot\"><p id=\"viewer-note\"></p><form id=\"viewer-remove\" method=\"post\"><button type=\"submit\" class=\"link-button\">Remove image</button></form></div></dialog>"
+        )
     };
     body.push_str(&section(
         "Your reference images",
@@ -1016,13 +1059,17 @@ mod tests {
     }
 
     #[test]
-    fn the_team_page_puts_the_images_to_approve_first_then_the_team() {
+    fn the_team_page_puts_what_needs_you_first_then_the_team() {
         let f = waiting_team();
         let page = f.text("/team/t/");
-        let approve = page.find("Images to approve").expect("in evidence");
+        let needs = page.find("<h2>Needs you</h2>").expect("in evidence");
         let team = page.find("<h2>Team</h2>").unwrap();
-        assert!(approve < team, "what waits for you comes first");
-        assert!(page.contains("2 images to approve · G9"), "{page}");
+        assert!(needs < team, "what waits for you comes first");
+        assert!(page.contains("2 images to approve for G9"), "{page}");
+        assert!(
+            page.contains("<dialog id=\"need-0\""),
+            "its row opens a dialog"
+        );
         assert!(page.contains("Nothing is planned until you approve them."));
         assert!(page.contains("href=\"/team/t/review/G9\""));
         assert!(page.contains("<strong>designer-1</strong> <span class=\"muted\">designer</span>"));
@@ -1135,7 +1182,7 @@ mod tests {
         let page = f.text("/team/t/?sent=G9");
         assert!(page.contains("Your answer on G9 went to the leader."));
         assert!(
-            !page.contains("Images to approve"),
+            !page.contains("images to approve for G9"),
             "nothing waits any more"
         );
         assert!(page.contains("href=\"/team/t/history/G9/1\""), "{page}");
@@ -1200,6 +1247,31 @@ mod tests {
         assert_eq!(f.get("/team/t/file/G9/1/r1-example.png").status, 200);
     }
 
+    // The open page reloads when its stamp changes: a new permission (or
+    // question, revision, slice) must change it, or it would not show.
+    #[test]
+    fn what_newly_needs_you_changes_the_pages_stamp() {
+        let f = waiting_team();
+        let before = stamp(&f.home, &f.devws, &f.task).unwrap();
+        f.task
+            .transaction(|tx| {
+                tx.state.permissions.push(crate::state::PermissionRequest {
+                    id: "p1".into(),
+                    tool: "application_workflow".into(),
+                    arguments: serde_json::json!({"action": "preview_start"}),
+                    effect: crate::state::Effect::External,
+                    status: crate::state::PermissionStatus::Pending,
+                });
+                Ok(())
+            })
+            .unwrap();
+        assert_ne!(stamp(&f.home, &f.devws, &f.task).unwrap(), before);
+        assert!(
+            f.text("/team/t/")
+                .contains("p1 · application_workflow · external call")
+        );
+    }
+
     #[test]
     fn images_are_given_each_with_its_own_note_or_none_when_one_is_wrong() {
         let f = waiting_team();
@@ -1226,7 +1298,19 @@ mod tests {
         assert_eq!(given[0].note, "the cards on the left");
         assert_eq!(given[1].note, "");
         let page = f.text("/team/t/");
-        assert!(page.contains("the cards on the left") && page.contains("no note"));
+        assert_eq!(
+            page.matches("class=\"thumb\"").count(),
+            2,
+            "small thumbnails, not big tiles"
+        );
+        assert!(page.contains("data-note=\"the cards on the left\""));
+        assert!(page.contains("data-src=\"/team/t/user/u1.png\""));
+        assert!(page.contains("data-remove=\"/team/t/remove/u2\""));
+        assert_eq!(
+            page.matches("<dialog id=\"viewer\"").count(),
+            1,
+            "one viewer for all"
+        );
 
         let removed = f.call(&post(
             "/team/t/remove/u1",

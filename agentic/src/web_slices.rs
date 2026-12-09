@@ -1,25 +1,9 @@
 //! The devws page's slices: the ones waiting for the user, to start (Grill
 //! me, Add a note, Go) or to check (Yes, Change, No), answered from the
-//! browser as on the board.
+//! browser as on the board, in their dialog under Needs you (`web_needs`).
 use crate::http::{Request, Response, escape, form_fields};
 use crate::slices::{self, Card, CardKind, Choice, Verdict};
-use crate::state::State;
 use crate::task::Task;
-
-/// The slices section of the team page; empty when none waits.
-pub fn section(base: &str, state: &State) -> String {
-    let cards = slices::cards(state);
-    if cards.is_empty() {
-        return String::new();
-    }
-    let body: String = cards.iter().map(|card| card_html(base, card)).collect();
-    crate::web_team::section(
-        "Slices",
-        Some(cards.len()),
-        "Small slices you check before what builds on them starts: wrong small, wrong cheap.",
-        &body,
-    )
-}
 
 fn list(title: &str, lines: &[String]) -> String {
     if lines.is_empty() {
@@ -32,7 +16,10 @@ fn list(title: &str, lines: &[String]) -> String {
     format!("<h4>{}</h4><ul>{items}</ul>", escape(title))
 }
 
-fn card_html(base: &str, card: &Card) -> String {
+/// A slice's dialog on the devws page (`web_needs`): how to check it, then
+/// how to start it (Grill me, Add a note, Go) or the verdict (Yes, Change,
+/// No), each with the user's words.
+pub(crate) fn dialog_body(base: &str, card: &Card) -> String {
     let id = escape(&card.id);
     let check = format!(
         "{}{}{}{}{}",
@@ -44,32 +31,26 @@ fn card_html(base: &str, card: &Card) -> String {
     );
     let action = match card.kind {
         CardKind::Start => format!(
-            "<p>How do you want to start it?</p><form method=\"post\" action=\"{base}slice/{id}/start\">\
-             <textarea name=\"note\" placeholder=\"Your note (for Add a note)\"></textarea>\
-             <button name=\"choice\" value=\"grill\">Grill me</button>\
-             <button name=\"choice\" value=\"note\">Add a note</button>\
-             <button name=\"choice\" value=\"go\">Go</button></form>"
+            "<form method=\"post\" action=\"{base}slice/{id}/start\">\
+             <label for=\"note-{id}\">How do you want to start it? Your note, for Add a note</label>\
+             <textarea id=\"note-{id}\" name=\"note\" placeholder=\"What the team should know before it starts\"></textarea>\
+             <div class=\"actions\"><button class=\"button ghost\" name=\"choice\" value=\"grill\">Grill me</button>\
+             <button class=\"button ghost\" name=\"choice\" value=\"go\">Go on its recommendations</button>\
+             <button class=\"button\" name=\"choice\" value=\"note\">Add a note</button></div></form>"
         ),
         CardKind::Questions(open) => format!(
-            "<p>You asked to be grilled: {open} of the leader's questions wait for your answer in its pane.</p>"
+            "<p class=\"lead\">You asked to be grilled: {open} of the leader's questions wait for your answer in its pane.</p>"
         ),
         CardKind::Check => format!(
-            "<p>Its work passed its checks. Is it right?</p><form method=\"post\" action=\"{base}slice/{id}/verdict\">\
-             <textarea name=\"note\" placeholder=\"What to change (for Change)\"></textarea>\
-             <button name=\"verdict\" value=\"yes\">Yes</button>\
-             <button name=\"verdict\" value=\"change\">Change</button>\
-             <button name=\"verdict\" value=\"no\" onclick=\"return confirm('Revert this slice and start it again?')\">No</button></form>"
+            "<form method=\"post\" action=\"{base}slice/{id}/verdict\">\
+             <label for=\"note-{id}\">Its work passed its checks. Is it right? What to change, for Change</label>\
+             <textarea id=\"note-{id}\" name=\"note\" placeholder=\"What is wrong, and what you expected\"></textarea>\
+             <div class=\"actions\"><button class=\"button danger\" name=\"verdict\" value=\"no\" onclick=\"return confirm('Revert this slice and start it again?')\">No: revert it</button>\
+             <button class=\"button ghost\" name=\"verdict\" value=\"change\">Change</button>\
+             <button class=\"button\" name=\"verdict\" value=\"yes\">Yes</button></div></form>"
         ),
     };
-    let what = match card.kind {
-        CardKind::Start => "is next",
-        CardKind::Questions(_) => "waits for your answers",
-        CardKind::Check => "waits for your check",
-    };
-    format!(
-        "<div class=\"card\"><h3>Slice {id} {what}: {}</h3>{check}{action}</div>",
-        escape(&card.title)
-    )
+    format!("{check}{action}")
 }
 
 /// The slices' routes: `POST slice/<id>/start` and `POST slice/<id>/verdict`.
@@ -96,7 +77,7 @@ pub fn respond(task: &Task, base: &str, rest: &[&str], request: &Request) -> Opt
         _ => return Some(Response::page(400, escape("unknown slice answer"))),
     };
     Some(match result {
-        Ok(()) => Response::back_to(format!("{base}?slice={id}")),
+        Ok(()) => Response::back_to(format!("{base}?told=slice:{id}")),
         Err(error) => Response::page(400, escape(&format!("{error:#}"))),
     })
 }
@@ -148,17 +129,13 @@ mod tests {
             assumed: vec![],
             unverified: vec![],
         };
-        let html = card_html("/team/t/", &card);
-        assert!(
-            html.contains("Slice M01 waits for your check: Device list"),
-            "{html}"
-        );
+        let html = dialog_body("/team/t/", &card);
         assert!(
             html.contains("<li>The &lt;mock&gt; board is listed</li>"),
             "escaped: {html}"
         );
         assert!(
-            html.contains("action=\"/team/t/slice/M01/verdict\""),
+            html.contains("action=\"/team/t/slice/M01/verdict\"") && html.contains("<textarea"),
             "{html}"
         );
         assert!(html.contains("value=\"change\""));

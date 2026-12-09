@@ -1253,7 +1253,7 @@ fn a_review_the_leader_left_is_in_its_backlog_not_under_needs_you() {
         .collect();
     assert!(!needs_you.contains(&"step:s0"), "{needs_you:?}");
     assert_eq!(
-        crate::board_view::message_about("step:s0"),
+        crate::leader::About::from_id("step:s0"),
         Some(crate::leader::About::Step("s0".into()))
     );
 
@@ -1285,7 +1285,7 @@ fn the_leader_question_to_you_comes_first_under_needs_you() {
         asks.detail
     );
     assert_eq!(
-        crate::board_view::message_about("leader-asks"),
+        crate::leader::About::from_id("leader-asks"),
         Some(crate::leader::About::General)
     );
 
@@ -1881,28 +1881,31 @@ fn a_dialog_that_takes_a_message_has_an_input_box() {
 fn every_needs_you_row_takes_a_message_about_itself() {
     use crate::leader::About;
     assert_eq!(
-        message_about("permission:p32"),
+        crate::leader::About::from_id("permission:p32"),
         Some(About::Permission("p32".into()))
     );
     assert_eq!(
-        message_about("question:q7"),
+        crate::leader::About::from_id("question:q7"),
         Some(About::Question("q7".into()))
     );
     assert_eq!(
-        message_about("attention:hammer-5"),
+        crate::leader::About::from_id("attention:hammer-5"),
         Some(About::Agent("hammer-5".into()))
     );
     assert_eq!(
-        message_about("step:B1-1-AT"),
+        crate::leader::About::from_id("step:B1-1-AT"),
         Some(About::Step("B1-1-AT".into()))
     );
     assert_eq!(
-        message_about("failed:B1-1-AT"),
+        crate::leader::About::from_id("failed:B1-1-AT"),
         Some(About::Step("B1-1-AT".into()))
     );
-    assert_eq!(message_about("leader"), Some(About::General));
-    assert_eq!(message_about("agent:hammer-5"), None);
-    assert_eq!(message_about("account:codex"), None);
+    assert_eq!(
+        crate::leader::About::from_id("leader"),
+        Some(About::General)
+    );
+    assert_eq!(crate::leader::About::from_id("agent:hammer-5"), None);
+    assert_eq!(crate::leader::About::from_id("account:codex"), None);
 }
 
 #[test]
