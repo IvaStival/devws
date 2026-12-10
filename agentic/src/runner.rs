@@ -851,11 +851,40 @@ pub fn forget(task: &Task, agent: &str) -> Result<()> {
     Ok(())
 }
 
-/// Forgets every worker source no agent can use again: finished checks
-/// (`candidate-*`, `preflight-*`) and stopped agents. An agent that is live,
-/// lost, unavailable or waiting to restart on another account keeps its own,
-/// since resuming it binds its order to that source. Returns the forgotten.
-pub fn prune(task: &Task) -> Result<Vec<String>> {
+/// What one prune removed.
+#[derive(Debug, Default, PartialEq)]
+pub struct Pruned {
+    /// The workers whose sources were forgotten.
+    pub forgotten: Vec<String>,
+    /// Graphs of old source trees (`graph::prune`).
+    pub graphs_removed: usize,
+    /// The opencode runtimes of workers that cannot run again.
+    pub opencode_removed: usize,
+    /// The bytes of those graphs and runtimes.
+    pub bytes: u64,
+}
+
+impl Pruned {
+    /// One line for the user and the log, e.g. "forgot the sources of 2
+    /// finished workers; removed 196 old code graphs and 19 opencode copies
+    /// (21.4 GB)".
+    pub fn summary(&self) -> String {
+        format!(
+            "forgot the sources of {} finished workers; removed {} old code graphs and {} opencode copies ({:.1} GB)",
+            self.forgotten.len(),
+            self.graphs_removed,
+            self.opencode_removed,
+            self.bytes as f64 / 1e9
+        )
+    }
+}
+
+/// Removes what no agent can use again: the sources of finished checks
+/// (`candidate-*`, `preflight-*`) and stopped agents, the opencode runtimes
+/// of stopped agents, and all but the newest code graphs. An agent that is
+/// live, lost, unavailable or waiting to restart on another account keeps
+/// its own, since resuming it binds its order to that source.
+pub fn prune(task: &Task) -> Result<Pruned> {
     let state = task.state()?;
     let can_run = |id: &str| {
         (id == crate::preview::WORKER && state.preview.is_some())
@@ -873,11 +902,38 @@ pub fn prune(task: &Task) -> Result<Vec<String>> {
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect();
+    // Every worker folder, also of workers forgotten before this cleanup
+    // existed: the state no longer lists those.
+    let mut runtimes = Vec::new();
+    let workers = task.dir().join("workers");
+    match fs::read_dir(&workers) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        entries => {
+            for entry in entries.with_context(|| format!("reading {}", workers.display()))? {
+                let entry = entry?;
+                let runtime = entry.path().join("control").join("opencode-isolated");
+                if !can_run(&entry.file_name().to_string_lossy()) && runtime.is_dir() {
+                    runtimes.push(runtime);
+                }
+            }
+        }
+    }
     drop(state);
     for agent in &forgotten {
         forget(task, agent)?;
     }
-    Ok(forgotten)
+    let mut bytes = 0;
+    for runtime in &runtimes {
+        bytes += size(runtime);
+        remove_tree(runtime)?;
+    }
+    let (graphs_removed, graph_bytes) = crate::graph::prune(task, crate::graph::GRAPHS_KEPT)?;
+    Ok(Pruned {
+        forgotten,
+        graphs_removed,
+        opencode_removed: runtimes.len(),
+        bytes: bytes + graph_bytes,
+    })
 }
 
 /// Prunes when a dispatcher starts, so a task from before pruning sheds what
@@ -885,14 +941,33 @@ pub fn prune(task: &Task) -> Result<Vec<String>> {
 pub fn prune_at_start(task: &Task) -> Result<()> {
     crate::review_checkouts::sweep_and_log(task)?;
     let text = match prune(task) {
-        Ok(forgotten) if forgotten.is_empty() => return Ok(()),
-        Ok(forgotten) => format!("forgot the sources of {} finished workers", forgotten.len()),
+        Ok(pruned) if pruned == Pruned::default() => return Ok(()),
+        Ok(pruned) => pruned.summary(),
         Err(error) => format!("pruning finished workers failed: {error:#}"),
     };
     task.transaction(|tx| {
         tx.log(crate::log::Kind::Stop, None, None, &text);
         Ok(())
     })
+}
+
+/// The bytes of the files under `path`, links not followed; what cannot be
+/// read counts nothing, since this only reports what a removal freed.
+pub(crate) fn size(path: &Path) -> u64 {
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if !metadata.is_dir() {
+        return metadata.len();
+    }
+    fs::read_dir(path)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok())
+                .map(|entry| size(&entry.path()))
+                .sum()
+        })
+        .unwrap_or(0)
 }
 
 /// Removes a worker's source snapshots (every generation) and its scratch
@@ -915,7 +990,7 @@ fn remove_snapshots(directory: &Path) -> Result<()> {
     Ok(())
 }
 
-fn remove_tree(path: &Path) -> Result<()> {
+pub(crate) fn remove_tree(path: &Path) -> Result<()> {
     fn writable(path: &Path) -> Result<()> {
         use std::os::unix::fs::PermissionsExt;
         let metadata = fs::symlink_metadata(path)?;
@@ -2717,8 +2792,35 @@ pub mod tests {
             prepare(&task, worker, repo.path(), false).unwrap();
         }
 
-        let forgotten = prune(&task).unwrap();
+        for worker in ["hammer-1", "hammer-4", "hammer-9"] {
+            let control = task.dir().join("workers").join(worker).join("control");
+            std::fs::create_dir_all(control.join("opencode-isolated/cache")).unwrap();
+            std::fs::write(control.join("opencode-isolated/cache/blob"), "1234").unwrap();
+            std::fs::write(control.join("turns.jsonl"), "{}").unwrap();
+        }
 
+        let pruned = prune(&task).unwrap();
+
+        assert_eq!(
+            (pruned.opencode_removed, pruned.bytes),
+            (2, 8),
+            "hammer-4 stopped, hammer-9 is no longer listed; hammer-1 is live"
+        );
+        let runtime = |worker: &str| {
+            task.dir()
+                .join("workers")
+                .join(worker)
+                .join("control/opencode-isolated")
+        };
+        assert!(runtime("hammer-1").is_dir());
+        assert!(!runtime("hammer-4").exists() && !runtime("hammer-9").exists());
+        assert!(
+            task.dir()
+                .join("workers/hammer-4/control/turns.jsonl")
+                .is_file(),
+            "its turns stay, for why it ended"
+        );
+        let forgotten = pruned.forgotten;
         assert_eq!(
             forgotten,
             [
@@ -2735,7 +2837,11 @@ pub mod tests {
             .into_keys()
             .collect();
         assert_eq!(kept, ["hammer-1", "hammer-2", "hammer-3", "hammer-5"]);
-        assert!(prune(&task).unwrap().is_empty(), "nothing left to prune");
+        assert_eq!(
+            prune(&task).unwrap(),
+            Pruned::default(),
+            "nothing left to prune"
+        );
     }
 
     #[test]

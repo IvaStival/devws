@@ -933,11 +933,13 @@ fn run() -> Result<()> {
             }
             TaskAction::Prune { task } => {
                 let task = open(&task)?;
-                let forgotten = runner::prune(&task)?;
+                let pruned = runner::prune(&task)?;
                 let swept = review_checkouts::sweep(&task)?;
+                let summary = pruned.summary();
                 println!(
-                    "Forgot the sources of {} finished workers; removed {} review checkouts and {} settled candidate refs.",
-                    forgotten.len(),
+                    "{}{}; removed {} review checkouts and {} settled candidate refs.",
+                    summary[..1].to_uppercase(),
+                    &summary[1..],
                     swept.checkouts_removed,
                     swept.refs_removed
                 );
