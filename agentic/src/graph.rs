@@ -167,6 +167,42 @@ pub fn graph(
     Ok(built)
 }
 
+/// How many graphs of each repo stay: the code is mostly at one of its last
+/// few versions, and an older one is rebuilt in seconds when asked for.
+pub const GRAPHS_KEPT: usize = 5;
+
+/// Removes all but the `keep` newest graphs of each repo, each about 100 MB.
+/// A graph still building is left alone: it is a staging folder, whose name
+/// carries an extension. Returns how many went and their bytes.
+pub fn prune(task: &Task, keep: usize) -> Result<(usize, u64)> {
+    let root = task.dir().join("graphs");
+    let repos = match std::fs::read_dir(&root) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((0, 0)),
+        repos => repos.with_context(|| format!("reading {}", root.display()))?,
+    };
+    let (mut removed, mut bytes) = (0, 0);
+    for repo in repos {
+        let mut built = Vec::new();
+        for entry in std::fs::read_dir(repo?.path())? {
+            let entry = entry?;
+            let is_built = entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.chars().all(|character| character.is_ascii_hexdigit()));
+            if is_built && entry.file_type()?.is_dir() {
+                built.push((entry.metadata()?.modified()?, entry.path()));
+            }
+        }
+        built.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+        for (_, folder) in built.into_iter().skip(keep) {
+            bytes += crate::runner::size(&folder);
+            crate::runner::remove_tree(&folder)?;
+            removed += 1;
+        }
+    }
+    Ok((removed, bytes))
+}
+
 /// Exports the tracked source of `commit` (only what the runner exposes,
 /// when the task has one) into `staging/source` and builds its graph there.
 fn build(
@@ -541,6 +577,51 @@ esac
         .unwrap_err()
         .to_string();
         assert!(error.contains("boom"), "{error}");
+    }
+
+    #[test]
+    fn pruning_keeps_each_repos_newest_graphs_and_any_still_building() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, _repo) = crate::board::tests::started(&directory);
+        let repo = task.dir().join("graphs").join("app");
+        let start = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for age in 0..7u64 {
+            let folder = repo.join(format!("{age:040x}"));
+            std::fs::create_dir_all(folder.join("source")).unwrap();
+            std::fs::write(folder.join("source/graph.json"), "x".repeat(10)).unwrap();
+            // The oldest has the lowest number.
+            std::fs::File::open(&folder)
+                .unwrap()
+                .set_modified(start + std::time::Duration::from_secs(age * 60))
+                .unwrap();
+        }
+        let building = repo.join(format!("{:040x}.building-1-2", 99));
+        std::fs::create_dir_all(&building).unwrap();
+        std::fs::create_dir_all(task.dir().join("graphs/other/0abc")).unwrap();
+
+        assert_eq!(prune(&task, 5).unwrap(), (2, 20));
+
+        let mut left: Vec<String> = std::fs::read_dir(&repo)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        let mut expected: Vec<String> = (2..7u64).map(|age| format!("{age:040x}")).collect();
+        expected.push(format!("{:040x}.building-1-2", 99));
+        expected.sort();
+        assert_eq!(left, expected, "the 5 newest and the one building stay");
+        assert!(
+            task.dir().join("graphs/other/0abc").is_dir(),
+            "each repo keeps its own"
+        );
+        assert_eq!(prune(&task, 5).unwrap(), (0, 0), "nothing more to remove");
+    }
+
+    #[test]
+    fn pruning_a_task_without_graphs_removes_nothing() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, _repo) = crate::board::tests::started(&directory);
+        assert_eq!(prune(&task, 5).unwrap(), (0, 0));
     }
 
     #[test]

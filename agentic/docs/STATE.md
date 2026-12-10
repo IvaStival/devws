@@ -907,7 +907,9 @@ This folder holds one worker's files.
 | `usage.jsonl` | One line per managed turn: `at`, the `order` or `review` it served, `program`, `model`, `input`, `cache`, `output` tokens. Read by `task report` | `usage_ledger.rs` |
 
 Snapshots and scratch folders are removed when a worker stops, and when a
-dispatcher starts (`runner::prune_at_start`).
+dispatcher starts (`runner::prune_at_start`). A worker that cannot run again
+also loses `control/opencode-isolated/`, its private OpenCode runtime (about
+180 MB); its turns and results stay.
 
 ```text
 workers/executor-1/
@@ -1112,7 +1114,10 @@ This folder holds the output of the leader's long jobs, one log per job
 ### graphs/<repo>/<tree>/
 
 This folder holds the code graph of a repo at one commit tree, when the
-graph is on. Written by `graph.rs`.
+graph is on. Written by `graph.rs`. Each is about 100 MB, so `task prune`
+and every dispatcher start keep only the 5 newest of each repo
+(`graph::prune`); an older tree's graph is rebuilt, in seconds, when asked
+for. A `<tree>.building-…` folder is one still being built.
 
 ### leader/
 

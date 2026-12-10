@@ -221,7 +221,7 @@ through a glob (`runner::named_dotenv_template`).
 | `runner::prepare` | A worker's first snapshot and its identity file (`identity-<nonce>`, mode 0600) |
 | `runner::bind_order` | A new snapshot generation for each order, the same identity, an empty `scratch/` |
 | `runner::replace_source` | A new source, keeping the identity the worker's panel checks |
-| `runner::forget`, `runner::prune` | Drop the snapshots of workers that can't run again (finished checks, stopped agents) |
+| `runner::forget`, `runner::prune` | Drop the snapshots and OpenCode runtimes of workers that can't run again (finished checks, stopped agents), and old code graphs |
 | `runner::snapshot_decision` | What the leader's `snapshot_path` tool answers: in or out, and the rule that decided |
 | `runner::leader_unreadable` | The leader never reads what a snapshot leaves out; with a runner, only source and Markdown |
 
