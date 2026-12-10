@@ -49,11 +49,13 @@ if (zone) {
   zone.addEventListener("dragover", (event) => { event.preventDefault(); zone.classList.add("over"); });
   zone.addEventListener("dragleave", () => zone.classList.remove("over"));
   zone.addEventListener("drop", (event) => { event.preventDefault(); zone.classList.remove("over"); take(event.dataTransfer.files); });
-  zone.addEventListener("click", (event) => { if (event.target === zone) input.click(); });
+  // A click on the strip's empty space picks files too; thumbnails open the
+  // viewer and the Add button picks by itself.
+  zone.addEventListener("click", (event) => { if (event.target === zone || event.target.matches(".empty")) input.click(); });
   document.addEventListener("paste", (event) => { if (event.clipboardData.files.length) { event.preventDefault(); take(event.clipboardData.files); } });
   input.addEventListener("change", render);
 }
-// Each row of Needs you opens its dialog; ✕, Esc or a click beside it closes it.
+// Each Needs you item opens its dialog; ✕, Esc or a click beside it closes it.
 for (const row of document.querySelectorAll("[data-dialog]")) {
   row.addEventListener("click", () => document.getElementById(row.dataset.dialog).showModal());
 }
@@ -72,8 +74,9 @@ function view(index) {
   const image = document.getElementById("viewer-image");
   image.src = thumb.src;
   image.alt = thumb.id;
-  document.getElementById("viewer-title").textContent = thumb.id + " · " + (shown + 1) + " of " + thumbs.length;
-  document.getElementById("viewer-note").textContent = thumb.note || "No note.";
+  document.getElementById("viewer-id").textContent = thumb.id;
+  document.getElementById("viewer-count").textContent = (shown + 1) + " of " + thumbs.length;
+  document.getElementById("viewer-note").textContent = thumb.note || "No note";
   document.getElementById("viewer-remove").action = thumb.remove;
   if (!viewer.open) viewer.showModal();
 }
@@ -589,6 +592,8 @@ pub(crate) fn made_by(set: &ReferenceSet) -> String {
     }
 }
 
+/// A section: its title and count followed by a rule, then `aside` as a
+/// note under it, then `body`.
 pub(crate) fn section(title: &str, count: Option<usize>, aside: &str, body: &str) -> String {
     let count = count
         .map(|count| format!("<span class=\"count\">{count}</span>"))
@@ -596,10 +601,30 @@ pub(crate) fn section(title: &str, count: Option<usize>, aside: &str, body: &str
     let aside = if aside.is_empty() {
         String::new()
     } else {
-        format!("<p>{aside}</p>")
+        format!("<p class=\"section-note\">{aside}</p>")
     };
     format!(
-        "<section class=\"section\"><div class=\"section-head\"><h2>{title}</h2>{count}{aside}</div>{body}</section>"
+        "<section class=\"section\"><div class=\"section-head\"><h2>{title}</h2>{count}</div>{aside}{body}</section>"
+    )
+}
+
+/// A faint circuit line drawn beside the page's title; decoration only.
+const CIRCUIT: &str = "<svg class=\"circuit\" viewBox=\"0 0 260 96\" aria-hidden=\"true\" focusable=\"false\"><polyline points=\"0,4 56,4 80,26 150,26 170,48 214,48 214,92\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.2\"/><rect x=\"147\" y=\"23\" width=\"6\" height=\"6\" fill=\"currentColor\"/><rect x=\"211\" y=\"70\" width=\"6\" height=\"6\" fill=\"currentColor\"/></svg>";
+
+/// The team's head: its id, whether its dispatcher runs, how many agents,
+/// and on what the leader runs.
+fn page_head(task: &Task, id: &str, agents_count: usize, leader: Option<&str>) -> String {
+    // An unreadable lock reads as stopped: the page never claims a team runs.
+    let status = if crate::watch::is_running(task).unwrap_or(false) {
+        "<span class=\"pill good\">Running</span>"
+    } else {
+        "<span class=\"pill\">Stopped</span>"
+    };
+    format!(
+        "<div class=\"page-head\">{CIRCUIT}<h1>{}</h1><div class=\"status-row\">{status}<span class=\"sep\"></span><span>{}</span><span class=\"sep\"></span><span>Leader · {}</span></div><p class=\"subtitle\">What the team is doing, and what waits for you.</p></div>",
+        escape(id),
+        agents(agents_count),
+        escape(leader.unwrap_or("nothing yet")),
     )
 }
 
@@ -620,10 +645,8 @@ fn team_page(home: &Home, devws: &dyn Devws, task: &Task, banners: Banners) -> R
     let state = task.state()?;
     let members = members(home, task, devws)?;
     let mut body = format!(
-        "<main class=\"page\"><div class=\"page-head\"><h1>{}</h1><p>{} · leader on {}</p></div>",
-        escape(&id),
-        agents(members.len()),
-        escape(state.leader_agent.as_deref().unwrap_or("nothing yet")),
+        "<main class=\"page\">{}",
+        page_head(task, &id, members.len(), state.leader_agent.as_deref())
     );
     if let Some(step) = banners.sent {
         body.push_str(&format!(
@@ -675,104 +698,9 @@ fn team_page(home: &Home, devws: &dyn Devws, task: &Task, banners: Banners) -> R
         .collect();
     body.push_str(&crate::web_needs::section(&base, &needs, &files));
     body.push_str(&crate::web_previews::section(&base, &state));
-    let mut rows = String::new();
-    for member in &members {
-        let program = match &member.model {
-            Some(model) => format!("{} · {model}", member.program),
-            None => member.program.clone(),
-        };
-        rows.push_str(&format!(
-            "<tr><td><span class=\"tag\">{group}</span></td><td class=\"who\"><strong>{id}</strong> <span class=\"muted\">{role}</span></td><td class=\"mono muted\">{program}</td><td>{state}</td><td class=\"mono\">{step}</td></tr>",
-            group = member.group.label(),
-            id = escape(&member.id),
-            role = escape(&member.role),
-            program = escape(&program),
-            state = crate::web_design::state_pill(&member.state),
-            step = escape(member.step.as_deref().unwrap_or("—")),
-        ));
-    }
-    body.push_str(&section(
-        "Team",
-        Some(members.len()),
-        "",
-        &format!("<div class=\"card\"><table class=\"table\"><tr><th>Group</th><th>Agent</th><th>Program · model</th><th>State</th><th>Step</th></tr>{rows}</table></div>"),
-    ));
-    // Small thumbnails: a click shows one in the viewer, with its note, and
-    // ← → go through them all.
-    let thumbs: String = state
-        .user_references
-        .iter()
-        .enumerate()
-        .map(|(index, item)| {
-            format!(
-                "<button type=\"button\" class=\"thumb\" data-index=\"{index}\" data-id=\"{id}\" data-src=\"{image}\" data-note=\"{note}\" data-remove=\"{base}remove/{id}\" title=\"{id}\"><img src=\"{image}\" alt=\"{id}\" loading=\"lazy\"></button>",
-                id = escape(&item.id),
-                image = format_args!("{base}user/{}", escape(&item.file)),
-                note = escape(&item.note),
-            )
-        })
-        .collect();
-    let grid = if thumbs.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "<div class=\"thumbs-small\">{thumbs}</div><dialog id=\"viewer\" class=\"sheet viewer\" aria-labelledby=\"viewer-title\"><header><h3 id=\"viewer-title\"></h3><button type=\"button\" class=\"close\" data-close aria-label=\"Close\">✕</button></header><div class=\"viewer-stage\"><button type=\"button\" class=\"arrow\" id=\"viewer-prev\" aria-label=\"Previous image\">‹</button><img id=\"viewer-image\" alt=\"\"><button type=\"button\" class=\"arrow\" id=\"viewer-next\" aria-label=\"Next image\">›</button></div><div class=\"viewer-foot\"><p id=\"viewer-note\"></p><form id=\"viewer-remove\" method=\"post\"><button type=\"submit\" class=\"link-button\">Remove image</button></form></div></dialog>"
-        )
-    };
-    body.push_str(&section(
-        "Your reference images",
-        Some(state.user_references.len()),
-        "Examples of what you like. The leader and every designer see them, with your note.",
-        &format!("{grid}<form method=\"post\" action=\"{base}upload\" enctype=\"multipart/form-data\"><div id=\"drop\" class=\"drop\"><strong>Drop images here, or paste a screenshot</strong>Ctrl+V anywhere on the page, or <label class=\"pick\">choose files<input id=\"image\" type=\"file\" name=\"image\" multiple accept=\"image/png,image/jpeg,image/webp,image/svg+xml\" hidden></label></div><div id=\"chosen\" class=\"chosen\"></div><div class=\"upload-actions\"><button id=\"give\" class=\"button\" type=\"submit\" disabled>Give these images to the team</button></div></form>"),
-    ));
-    let answered: Vec<&ReferenceSet> = state
-        .references
-        .iter()
-        .filter(|set| {
-            matches!(
-                set.status,
-                SetStatus::Approved | SetStatus::Rejected | SetStatus::Withdrawn
-            )
-        })
-        .rev()
-        .collect();
-    let mut history = String::new();
-    for set in &answered {
-        let approved: Vec<&str> = set
-            .items
-            .iter()
-            .filter(|item| item.verdict == Some(Verdict::Approved))
-            .map(|item| item.id.as_str())
-            .collect();
-        let (result, tone, verdict) = if let Some(why) = &set.withdrawn {
-            (format!("withdrawn: {why}"), "", "withdrawn")
-        } else if approved.is_empty() {
-            ("all rejected".to_string(), "bad", "rejected")
-        } else {
-            (
-                format!("approved {}", approved.join(", ")),
-                "good",
-                "approved",
-            )
-        };
-        history.push_str(&format!(
-            "<li><a href=\"{base}history/{step}/{round}\">{step}</a><span class=\"meta\">{when} · round {round} · {result}</span><span class=\"pill {tone}\">{verdict}</span></li>",
-            step = escape(&set.step),
-            round = set.round,
-            when = when(set.answered_at),
-            result = escape(&result),
-
-        ));
-    }
-    if history.is_empty() {
-        history = "<li class=\"empty\">Nothing answered yet.</li>".to_string();
-    }
-    body.push_str(&section(
-        "History",
-        Some(answered.len()),
-        "",
-        &format!("<div class=\"card\"><ul class=\"history\">{history}</ul></div>"),
-    ));
+    body.push_str(&roster(&members));
+    body.push_str(&reference_strip(&base, &state.user_references));
+    body.push_str(&history(&base, &state));
     body.push_str("</main>");
     let page = crate::web_design::page(
         &format!("{id} · devws"),
@@ -785,6 +713,126 @@ fn team_page(home: &Home, devws: &dyn Devws, task: &Task, banners: Banners) -> R
         &format!("<body data-stamp=\"{}\">", stamp(home, devws, task)?),
         1,
     ))
+}
+
+/// The agent roster: each agent, its group, what it runs on, its state and
+/// its step.
+fn roster(members: &[Member]) -> String {
+    let rows: String = members
+        .iter()
+        .map(|member| {
+            let program = match &member.model {
+                Some(model) => format!("{} · {model}", member.program),
+                None => member.program.clone(),
+            };
+            format!(
+                "<tr><td class=\"who\"><strong>{id}</strong> <span class=\"muted\">{role}</span></td><td>{group}</td><td>{program}</td><td>{state}</td><td>{step}</td></tr>",
+                id = escape(&member.id),
+                role = escape(&member.role),
+                group = member.group.label(),
+                program = escape(&program),
+                state = crate::web_design::state_pill(&member.state),
+                step = escape(member.step.as_deref().unwrap_or("—")),
+            )
+        })
+        .collect();
+    section(
+        "Agent roster",
+        Some(members.len()),
+        "",
+        &format!(
+            "<div class=\"card roster\"><table class=\"table\"><tr><th>Agent</th><th>Group</th><th>Model</th><th>State</th><th>Step</th></tr>{rows}</table></div>"
+        ),
+    )
+}
+
+/// The user's reference images: one strip of thumbnails (a click shows one
+/// in the viewer, with its note, and ← → go through them all), and the
+/// button that adds more. Dropping on the strip and pasting anywhere add too.
+fn reference_strip(base: &str, references: &[crate::references::Reference]) -> String {
+    let thumbs: String = references
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            format!(
+                "<button type=\"button\" class=\"thumb\" data-index=\"{index}\" data-id=\"{id}\" data-src=\"{image}\" data-note=\"{note}\" data-remove=\"{base}remove/{id}\" title=\"{id}\"><img src=\"{image}\" alt=\"{id}\" loading=\"lazy\"></button>",
+                id = escape(&item.id),
+                image = format_args!("{base}user/{}", escape(&item.file)),
+                note = escape(&item.note),
+            )
+        })
+        .collect();
+    let (shown, viewer) = if thumbs.is_empty() {
+        (
+            "<p class=\"empty\">No images yet: add, drop or paste one</p>".to_string(),
+            String::new(),
+        )
+    } else {
+        (
+            format!("<div class=\"thumbs-small\">{thumbs}</div>"),
+            "<dialog id=\"viewer\" class=\"sheet viewer\" aria-labelledby=\"viewer-heading\"><header><h3 id=\"viewer-heading\">Reference image</h3><span class=\"sep\"></span><span class=\"viewer-where\"><b id=\"viewer-id\"></b> · <span id=\"viewer-count\"></span></span><button type=\"button\" class=\"close\" data-close aria-label=\"Close\">✕</button></header><div class=\"viewer-stage\"><button type=\"button\" class=\"arrow\" id=\"viewer-prev\" aria-label=\"Previous image\">‹</button><img id=\"viewer-image\" alt=\"\"><button type=\"button\" class=\"arrow\" id=\"viewer-next\" aria-label=\"Next image\">›</button></div><div class=\"viewer-foot\"><p id=\"viewer-note\"></p><form id=\"viewer-remove\" method=\"post\"><button type=\"submit\" class=\"button danger\">Remove image</button></form></div></dialog>".to_string(),
+        )
+    };
+    section(
+        "Reference images",
+        Some(references.len()),
+        "Examples of what you like. The leader and every designer see them, with your note.",
+        &format!(
+            "<form method=\"post\" action=\"{base}upload\" enctype=\"multipart/form-data\"><div id=\"drop\" class=\"card strip\">{shown}<span class=\"sep\"></span><label class=\"button\">Add reference images<input id=\"image\" type=\"file\" name=\"image\" multiple accept=\"image/png,image/jpeg,image/webp,image/svg+xml\" hidden></label></div><div id=\"chosen\" class=\"chosen\"></div><div class=\"upload-actions\"><button id=\"give\" class=\"button primary\" type=\"submit\" disabled>Give these images to the team</button></div></form>{viewer}"
+        ),
+    )
+}
+
+/// The rounds of images the user answered, newest first: each a row that
+/// opens the round.
+fn history(base: &str, state: &crate::state::State) -> String {
+    let answered: Vec<&ReferenceSet> = state
+        .references
+        .iter()
+        .filter(|set| {
+            matches!(
+                set.status,
+                SetStatus::Approved | SetStatus::Rejected | SetStatus::Withdrawn
+            )
+        })
+        .rev()
+        .collect();
+    let mut rows = String::new();
+    for set in &answered {
+        let approved: Vec<&str> = set
+            .items
+            .iter()
+            .filter(|item| item.verdict == Some(Verdict::Approved))
+            .map(|item| item.id.as_str())
+            .collect();
+        let (verdict, tone, detail) = if let Some(why) = &set.withdrawn {
+            ("Withdrawn", "muted", why.clone())
+        } else if approved.is_empty() {
+            ("Rejected", "bad", "all rejected".to_string())
+        } else {
+            (
+                "Approved",
+                "good",
+                format!("approved {}", approved.join(", ")),
+            )
+        };
+        rows.push_str(&format!(
+            "<li><a class=\"history-row\" href=\"{base}history/{step}/{round}\"><strong>{step}</strong><span class=\"sep\"></span><span>Round {round} · <b class=\"{tone}\">{verdict}</b></span><span class=\"meta\">{when} · {detail}</span><span class=\"chevron\" aria-hidden=\"true\">›</span></a></li>",
+            step = escape(&set.step),
+            round = set.round,
+            when = when(set.answered_at),
+            detail = escape(&detail),
+        ));
+    }
+    if rows.is_empty() {
+        rows = "<li class=\"card empty\">Nothing answered yet.</li>".to_string();
+    }
+    section(
+        "History",
+        Some(answered.len()),
+        "",
+        &format!("<ul class=\"history\">{rows}</ul>"),
+    )
 }
 
 /// The carousel of a step's waiting images; None when nothing waits there.
@@ -853,7 +901,7 @@ fn review_page(
         .map(|error| format!("<div class=\"banner bad\">{}</div>", escape(error)))
         .unwrap_or_default();
     slides.push_str(&format!(
-        "<section class=\"slide summary\" hidden><div class=\"card\"><h2>Your answer</h2><p class=\"muted\">Check each image's answer, add a note on all of them if you want, then send.</p>{error_line}<ol id=\"summary\"></ol><label for=\"round-note\">A note on the whole round (optional)</label><textarea id=\"round-note\" name=\"comment\" placeholder=\"What all of them should keep or change\">{comment}</textarea><div class=\"send\"><button class=\"button\" type=\"submit\">Send to the leader</button><span class=\"muted\">Approve at least one and the designer plans from it; reject all and it makes new ones from your comments.</span></div></div></section>",
+        "<section class=\"slide summary\" hidden><div class=\"card\"><h2>Your answer</h2><p class=\"muted\">Check each image's answer, add a note on all of them if you want, then send.</p>{error_line}<ol id=\"summary\"></ol><label for=\"round-note\">A note on the whole round (optional)</label><textarea id=\"round-note\" name=\"comment\" placeholder=\"What all of them should keep or change\">{comment}</textarea><div class=\"send\"><button class=\"button primary\" type=\"submit\">Send to the leader</button><span class=\"muted\">Approve at least one and the designer plans from it; reject all and it makes new ones from your comments.</span></div></div></section>",
         comment = escape(typed.get("comment").map(String::as_str).unwrap_or("")),
     ));
     let body = format!(
@@ -1086,13 +1134,17 @@ mod tests {
     }
 
     #[test]
-    fn the_team_page_puts_what_needs_you_first_then_the_team() {
+    fn the_team_page_puts_what_needs_you_first_then_the_roster() {
         let f = waiting_team();
         let page = f.text("/team/t/");
         let needs = page.find("<h2>Needs you</h2>").expect("in evidence");
-        let team = page.find("<h2>Team</h2>").unwrap();
-        assert!(needs < team, "what waits for you comes first");
+        let roster = page.find("<h2>Agent roster</h2>").unwrap();
+        assert!(needs < roster, "what waits for you comes first");
         assert!(page.contains("2 images to approve for G9"), "{page}");
+        assert!(page.contains("Images to approve</span>") && page.contains("Review images →"));
+        assert!(page.contains(
+            "<tr><th>Agent</th><th>Group</th><th>Model</th><th>State</th><th>Step</th></tr>"
+        ));
         assert!(
             page.contains("<dialog id=\"need-0\""),
             "its row opens a dialog"
@@ -1106,6 +1158,52 @@ mod tests {
         );
         assert!(page.contains("<strong>leader</strong>"));
         assert!(page.contains("dense &lt;b&gt;table&lt;/b&gt;") || !page.contains("<b>table</b>"));
+    }
+
+    #[test]
+    fn the_head_says_whether_the_teams_dispatcher_runs() {
+        use fs2::FileExt;
+        let f = waiting_team();
+        let page = f.text("/team/t/");
+        assert!(
+            page.contains("<span class=\"pill\">Stopped</span>"),
+            "{page}"
+        );
+        assert!(page.contains("Leader · claude"), "{page}");
+        assert!(page.contains("class=\"circuit\"") && page.contains("aria-hidden=\"true\""));
+        let lock = std::fs::File::create(f.task.dir().join("watch.lock")).unwrap();
+        lock.try_lock_exclusive().unwrap();
+        let page = f.text("/team/t/");
+        assert!(
+            page.contains("<span class=\"pill good\">Running</span>"),
+            "{page}"
+        );
+    }
+
+    #[test]
+    fn reference_images_are_one_strip_with_an_add_button_and_drop_onto_it() {
+        let f = waiting_team();
+        let page = f.text("/team/t/");
+        assert!(page.contains("<h2>Reference images</h2>"));
+        assert!(page.contains("No images yet: add, drop or paste one"));
+        assert!(page.contains("<div id=\"drop\" class=\"card strip\">"));
+        assert!(page.contains(
+            "<label class=\"button\">Add reference images<input id=\"image\" type=\"file\""
+        ));
+        assert!(
+            !page.contains("<dialog id=\"viewer\""),
+            "no viewer without images"
+        );
+        for id in [
+            "\"drop\"",
+            "\"image\"",
+            "\"chosen\"",
+            "\"give\"",
+            "\"viewer-id\"",
+            "\"viewer-count\"",
+        ] {
+            assert!(TEAM_SCRIPT.contains(id), "the script names {id}");
+        }
     }
 
     #[test]
@@ -1213,7 +1311,11 @@ mod tests {
             "nothing waits any more"
         );
         assert!(page.contains("href=\"/team/t/history/G9/1\""), "{page}");
-        assert!(page.contains("round 1 · approved r2"));
+        assert!(
+            page.contains("Round 1 · <b class=\"good\">Approved</b>")
+                && page.contains("approved r2"),
+            "{page}"
+        );
         let history = f.text("/team/t/history/G9/1");
         assert!(
             history.find(">r2<").unwrap() < history.find(">r1<").unwrap(),

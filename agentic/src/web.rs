@@ -282,7 +282,7 @@ fn teams_page(home: &Home, devws: &dyn crate::devws::Devws) -> Result<String> {
         String::new()
     } else {
         format!(
-            "<section class=\"section quiet\"><div class=\"section-head\"><h2>Not running</h2><p>Teams whose workspace is closed: old tasks and benchmarks.</p></div><div class=\"teams\">{stopped}</div></section>"
+            "<section class=\"section quiet\"><div class=\"section-head\"><h2>Not running</h2></div><p class=\"section-note\">Teams whose workspace is closed: old tasks and benchmarks.</p><div class=\"teams\">{stopped}</div></section>"
         )
     };
     Ok(crate::web_design::page(

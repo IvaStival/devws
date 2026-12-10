@@ -185,7 +185,7 @@ fn carousel(
         .map(|error| format!("<div class=\"banner bad\">{}</div>", escape(error)))
         .unwrap_or_default();
     slides.push_str(&format!(
-        "<section class=\"slide summary\" hidden><div class=\"card\"><h2>Your notes</h2><p class=\"muted\">The notes go to the leader together, each with its image. It decides the fixes and tells you what will change.</p>{error_line}<div id=\"nothing\" class=\"banner bad\" hidden>Write a note on an image, or a general note, before sending.</div><ol id=\"summary\"></ol><label for=\"general\">A general note (optional)</label><textarea id=\"general\" name=\"general\" placeholder=\"What all of them should change\">{general}</textarea><div class=\"send\"><button class=\"button\" type=\"submit\">Send to the leader</button></div></div></section>",
+        "<section class=\"slide summary\" hidden><div class=\"card\"><h2>Your notes</h2><p class=\"muted\">The notes go to the leader together, each with its image. It decides the fixes and tells you what will change.</p>{error_line}<div id=\"nothing\" class=\"banner bad\" hidden>Write a note on an image, or a general note, before sending.</div><ol id=\"summary\"></ol><label for=\"general\">A general note (optional)</label><textarea id=\"general\" name=\"general\" placeholder=\"What all of them should change\">{general}</textarea><div class=\"send\"><button class=\"button primary\" type=\"submit\">Send to the leader</button></div></div></section>",
         general = escape(typed.get("general").map(String::as_str).unwrap_or("")),
     ));
     let body = format!(

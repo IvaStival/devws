@@ -55,22 +55,47 @@ fn linked(text: &str, base: &str, files: &[String]) -> String {
     html
 }
 
-/// A slice's dialog on the devws page (`web_needs`): the files it names
-/// (each opens formatted, `web_files`), how to check it, then how to start
-/// it (Grill me, Add a note, Go) or the verdict (Yes, Change, No), each with
-/// the user's words.
+/// A slice's dialog on the devws page (`web_needs`): what the checks did
+/// not cover as warnings, the files it names (each opens formatted,
+/// `web_files`) beside its review checklist, what to open and expect, then
+/// how to start it (Grill me, Add a note, Go) or the verdict (Yes, Change,
+/// No), each with the user's words.
 pub(crate) fn dialog_body(base: &str, card: &Card, files: &[String]) -> String {
     let id = escape(&card.id);
+    let warnings: String = card
+        .unverified
+        .iter()
+        .map(|line| format!("<p class=\"warning\">{}</p>", linked(line, base, files)))
+        .collect();
     let named = if files.is_empty() {
-        String::new()
+        "<p class=\"muted\">No files named.</p>".to_string()
     } else {
-        let links: Vec<String> = files.iter().map(|file| file_link(base, file)).collect();
-        format!("<h4>Files</h4><p class=\"files\">{}</p>", links.join(" · "))
+        let links: String = files
+            .iter()
+            .map(|file| format!("<li>{}</li>", file_link(base, file)))
+            .collect();
+        format!("<ul class=\"files-box\">{links}</ul>")
+    };
+    let checklist = if card.steps.is_empty() {
+        "<p class=\"muted\">No steps written.</p>".to_string()
+    } else {
+        let steps: String = card
+            .steps
+            .iter()
+            .enumerate()
+            .map(|(index, step)| {
+                format!(
+                    "<li><span class=\"n\">{}</span><span>{}</span></li>",
+                    index + 1,
+                    linked(step, base, files)
+                )
+            })
+            .collect();
+        format!("<ol class=\"checklist\">{steps}</ol>")
     };
     let check = format!(
-        "{named}{}{}{}{}{}",
+        "{warnings}<div class=\"slice-columns\"><section><h4>Files</h4>{named}</section><span class=\"sep\"></span><section><h4>Review checklist</h4>{checklist}</section></div>{}{}{}",
         list("Open", &card.open, base, files),
-        list("Do", &card.steps, base, files),
         list("Expect", &card.expect, base, files),
         list(
             "The leader assumed (look at these)",
@@ -78,7 +103,6 @@ pub(crate) fn dialog_body(base: &str, card: &Card, files: &[String]) -> String {
             base,
             files
         ),
-        list("Not verified by the checks", &card.unverified, base, files),
     );
     let action = match card.kind {
         CardKind::Start => format!(
@@ -87,18 +111,18 @@ pub(crate) fn dialog_body(base: &str, card: &Card, files: &[String]) -> String {
              <textarea id=\"note-{id}\" name=\"note\" placeholder=\"What the team should know before it starts\"></textarea>\
              <div class=\"actions\"><button class=\"button ghost\" name=\"choice\" value=\"grill\">Grill me</button>\
              <button class=\"button ghost\" name=\"choice\" value=\"go\">Go on its recommendations</button>\
-             <button class=\"button\" name=\"choice\" value=\"note\">Add a note</button></div></form>"
+             <button class=\"button primary\" name=\"choice\" value=\"note\">Add a note</button></div></form>"
         ),
         CardKind::Questions(open) => format!(
             "<p class=\"lead\">You asked to be grilled: {open} of the leader's questions wait for your answer in its pane.</p>"
         ),
         CardKind::Check => format!(
             "<form method=\"post\" action=\"{base}slice/{id}/verdict\">\
-             <label for=\"note-{id}\">Its work passed its checks. Is it right? What to change, for Change</label>\
-             <textarea id=\"note-{id}\" name=\"note\" placeholder=\"What is wrong, and what you expected\"></textarea>\
-             <div class=\"actions\"><button class=\"button danger\" name=\"verdict\" value=\"no\" onclick=\"return confirm('Revert this slice and start it again?')\">No: revert it</button>\
+             <label for=\"note-{id}\">What should change?</label>\
+             <textarea id=\"note-{id}\" name=\"note\" placeholder=\"Its work passed its checks. If it is not right: what is wrong, and what you expected\"></textarea>\
+             <div class=\"actions split\"><button class=\"button danger\" name=\"verdict\" value=\"no\" onclick=\"return confirm('Revert this slice and start it again?')\">No: revert it</button>\
              <button class=\"button ghost\" name=\"verdict\" value=\"change\">Change</button>\
-             <button class=\"button\" name=\"verdict\" value=\"yes\">Yes</button></div></form>"
+             <button class=\"button primary\" name=\"verdict\" value=\"yes\">Yes</button></div></form>"
         ),
     };
     format!("{check}{action}")
@@ -190,6 +214,41 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("value=\"change\""));
+        assert!(html.contains("No files named."));
+    }
+
+    #[test]
+    fn a_check_card_numbers_its_steps_warns_what_was_not_verified_and_keeps_no_s_confirm() {
+        let card = Card {
+            id: "INSTALL".into(),
+            title: "Install guide".into(),
+            kind: CardKind::Check,
+            open: vec![],
+            steps: vec![
+                "Check private network access".into(),
+                "Verify <launchd>".into(),
+            ],
+            expect: vec![],
+            assumed: vec![],
+            unverified: vec!["The guide has not been run on macOS.".into()],
+        };
+        let html = dialog_body("/team/t/", &card, &[]);
+        assert!(
+            html.starts_with("<p class=\"warning\">The guide has not been run on macOS.</p>"),
+            "{html}"
+        );
+        assert!(html.contains(
+            "<ol class=\"checklist\"><li><span class=\"n\">1</span><span>Check private network access</span></li><li><span class=\"n\">2</span><span>Verify &lt;launchd&gt;</span></li></ol>"
+        ), "{html}");
+        assert!(html.contains("<label for=\"note-INSTALL\">What should change?</label>"));
+        let no = html.find("value=\"no\"").unwrap();
+        let change = html.find("value=\"change\"").unwrap();
+        let yes = html.find("value=\"yes\"").unwrap();
+        assert!(no < change && change < yes, "No on the left, Yes last");
+        assert!(html.contains(
+            "class=\"button danger\" name=\"verdict\" value=\"no\" onclick=\"return confirm("
+        ));
+        assert!(html.contains("class=\"button primary\" name=\"verdict\" value=\"yes\""));
     }
 
     #[test]
@@ -216,7 +275,7 @@ mod tests {
         };
         assert!(
             html.contains(&format!(
-                "<h4>Files</h4><p class=\"files\">{} · {}</p>",
+                "<h4>Files</h4><ul class=\"files-box\"><li>{}</li><li>{}</li></ul>",
                 link("docs/11-install.md"),
                 link("README.md")
             )),
@@ -232,7 +291,7 @@ mod tests {
         );
         assert!(
             html.contains(&format!(
-                "<li>Read docs/README.md and {}: &lt;all&gt; of it</li>",
+                "<span>Read docs/README.md and {}: &lt;all&gt; of it</span></li>",
                 link("docs/11-install.md")
             )),
             "docs/README.md is another file: {html}"
