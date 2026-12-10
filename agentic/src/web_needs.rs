@@ -6,6 +6,7 @@
 
 use crate::http::{Request, Response, escape, form_fields};
 use crate::needs_you::{Detail, Item};
+use crate::slices::CardKind;
 use crate::task::Task;
 use std::collections::BTreeMap;
 
@@ -37,14 +38,42 @@ pub fn section(base: &str, items: &[Item], files: &SliceFiles) -> String {
         "Needs you",
         Some(items.len()),
         "Click one to see it whole and answer.",
-        &format!("<div class=\"card\"><ul class=\"needs\">{rows}</ul></div>{dialogs}"),
+        &format!("<ul class=\"needs\">{rows}</ul>{dialogs}"),
     )
 }
 
-fn kind_tag(item: &Item) -> String {
-    let kind = item.detail.kind();
-    format!("<span class=\"kind {}\">{kind}</span>", kind.to_lowercase())
+/// What waits, in the amber flag on its row, and the row's button: a
+/// slice to check "Needs your review" / "Review slice".
+fn flag(item: &Item) -> (String, &'static str) {
+    match &item.detail {
+        Detail::Slice(card) => match card.kind {
+            CardKind::Check => ("Needs your review".into(), "Review slice"),
+            CardKind::Start => ("Ready to start".into(), "Start slice"),
+            CardKind::Questions(_) => ("Grilling".into(), "Open"),
+        },
+        Detail::Images(_) => ("Images to approve".into(), "Review images"),
+        Detail::Question(_) => ("The leader asks".into(), "Answer"),
+        Detail::Approval(_) => ("Needs your approval".into(), "Review"),
+        Detail::Permission(_) => ("Needs your permission".into(), "Review"),
+        Detail::Agent { state, .. } => (format!("Agent {state}"), "Open"),
+    }
 }
+
+/// The short id the row and dialog name: a slice's, the step of images, or
+/// the item's own after its kind (`permission:p7` is `p7`).
+fn short_id(item: &Item) -> &str {
+    match &item.detail {
+        Detail::Slice(card) => &card.id,
+        Detail::Images(set) => &set.step,
+        _ => item
+            .id
+            .split_once(':')
+            .map_or(item.id.as_str(), |(_, id)| id),
+    }
+}
+
+/// The warning triangle on each row.
+const WARNING: &str = "<svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\"><path d=\"M12 3 2 21h20L12 3Z\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><path d=\"M12 10v5M12 17.6v.4\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"/></svg>";
 
 /// "12 min ago", "3 h ago", "2 d ago"; empty when unknown.
 fn waited(since: Option<u64>) -> String {
@@ -61,11 +90,19 @@ fn waited(since: Option<u64>) -> String {
 }
 
 fn row(index: usize, item: &Item) -> String {
+    let (label, action) = flag(item);
+    let since = waited(item.since);
+    let since = if since.is_empty() {
+        String::new()
+    } else {
+        format!(" · {since}")
+    };
     format!(
-        "<li><button type=\"button\" class=\"need\" data-dialog=\"need-{index}\">{tag}<span class=\"need-title\">{title}</span><span class=\"meta\">{since}</span><span class=\"chevron\" aria-hidden=\"true\">›</span></button></li>",
-        tag = kind_tag(item),
+        "<li><button type=\"button\" class=\"need\" data-dialog=\"need-{index}\"><span class=\"need-flag\">{WARNING}{label}</span><span class=\"sep\"></span><span class=\"need-what\"><span class=\"need-title\">{title}</span><span class=\"meta\">{id} · {kind}{since}</span></span><span class=\"button\">{action} →</span></button></li>",
+        label = escape(&label),
         title = escape(&item.title),
-        since = waited(item.since),
+        id = escape(short_id(item)),
+        kind = item.detail.kind(),
     )
 }
 
@@ -74,11 +111,13 @@ fn dialog(base: &str, index: usize, item: &Item, files: &SliceFiles) -> String {
     // only repeat it.
     let title = match &item.detail {
         Detail::Question(_) => "The leader's question to you",
+        Detail::Slice(card) => card.title.as_str(),
         _ => item.title.as_str(),
     };
     format!(
-        "<dialog id=\"need-{index}\" class=\"sheet\" aria-labelledby=\"need-{index}-title\"><header>{tag}<h3 id=\"need-{index}-title\">{title}</h3><button type=\"button\" class=\"close\" data-close aria-label=\"Close\">✕</button></header><div class=\"sheet-body\">{body}</div></dialog>",
-        tag = kind_tag(item),
+        "<dialog id=\"need-{index}\" class=\"sheet\" aria-labelledby=\"need-{index}-title\"><header><span class=\"dialog-kicker\"><b>{id}</b> · {kind} review</span><button type=\"button\" class=\"close\" data-close aria-label=\"Close\"><b>✕</b> Close</button></header><h2 class=\"dialog-title\" id=\"need-{index}-title\">{title}</h2><div class=\"sheet-body\">{body}</div></dialog>",
+        id = escape(short_id(item)),
+        kind = item.detail.kind(),
         title = escape(title),
         body = body(base, item, files),
     )
@@ -131,7 +170,7 @@ fn body(base: &str, item: &Item, files: &SliceFiles) -> String {
                     "Your words to the leader (optional with a choice)",
                     &[
                         ("reject", "Don't approve", "ghost"),
-                        ("approve", "Approve", "")
+                        ("approve", "Approve", "primary")
                     ],
                 ),
             )
@@ -145,7 +184,10 @@ fn body(base: &str, item: &Item, files: &SliceFiles) -> String {
                 base,
                 &item.id,
                 "Your words to the leader (optional with a choice)",
-                &[("deny", "Deny", "ghost"), ("allow", "Allow this call", "")],
+                &[
+                    ("deny", "Deny", "ghost"),
+                    ("allow", "Allow this call", "primary")
+                ],
             ),
         ),
         Detail::Agent { role, state, step } => format!(
@@ -171,7 +213,7 @@ fn tell_form(base: &str, id: &str, label: &str, choices: &[(&str, &str, &str)]) 
         })
         .collect();
     let send = if choices.is_empty() {
-        "<button class=\"button\">Send to the leader</button>"
+        "<button class=\"button primary\">Send to the leader</button>"
     } else {
         "<button class=\"button ghost\">Send only my words</button>"
     };
@@ -272,7 +314,23 @@ mod tests {
             html.contains("SL1 · Device &lt;list&gt;"),
             "escaped: {html}"
         );
-        assert!(html.contains("<span class=\"kind slice\">Slice</span>"));
+        for (label, action) in [
+            ("Needs your review", "Review slice →"),
+            ("The leader asks", "Answer →"),
+            ("Needs your approval", "Review →"),
+            ("Needs your permission", "Review →"),
+        ] {
+            assert!(
+                html.contains(&format!("{label}</span>")) && html.contains(action),
+                "{label}: {html}"
+            );
+        }
+        assert!(
+            html.contains("SL1 · Slice"),
+            "its id and kind under the title"
+        );
+        assert!(html.contains("<b>SL1</b> · Slice review"));
+        assert!(html.contains("p7 · Permission"));
         assert!(html.contains("12 min ago"));
         assert!(html.contains("action=\"/team/t/slice/SL1/verdict\""));
         assert!(html.contains("Which port?\nIt matters"));
