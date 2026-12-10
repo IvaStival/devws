@@ -70,6 +70,7 @@ mod usage_ledger;
 mod watch;
 mod web;
 mod web_design;
+mod web_files;
 mod web_needs;
 mod web_previews;
 mod web_slices;

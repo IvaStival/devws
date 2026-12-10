@@ -340,6 +340,7 @@ the team history at once instead of waiting for their intervals
 | `GET /team/<task>/file/<step>/<round>/<name>`, `/user/<name>` | A designer's image, or yours | `round_file`, `user_file` |
 | `POST /team/<task>/upload`, `/remove/<id>` | Give images to the team (drop, paste or choose), or remove one | `upload`, `references::remove_given` |
 | `POST /team/<task>/slice/<id>/start`, `/verdict` | Start a slice or give its verdict, as on the board, from its dialog | `web_slices::respond` |
+| `GET /team/<task>/file?path=<path>`, `&download=1` | A file a slice names, read from the task branch under the leader's rules (never secrets, data or protected paths): Markdown formatted, other text with its line numbers; or its bytes to save. A slice's dialog links every file its card names (`code_access::committed_paths`) | `web_files::respond`, `code_access::committed_file` |
 | `POST /team/<task>/tell` | Your words to the leader about a Needs you item (`about`: its id; `choice`: approve or reject a revision, allow or deny a call), as the board's message box sends them | `web_needs::respond`, `needs_you::answer` |
 | `GET /team/<task>/previews/<set>`, `/preview-file/<set>/<name>`; `POST /previews/<set>/notes` | A set of previews, its images, your notes | `web_previews::respond` |
 
@@ -439,6 +440,7 @@ link they hand out uses it.
 | [`../src/web_team.rs`](../src/web_team.rs) | A team's page, references and uploads |
 | [`../src/needs_you.rs`](../src/needs_you.rs) | What waits for you, and your words about it to the leader |
 | [`../src/web_needs.rs`](../src/web_needs.rs) | Needs you on the page: its list and dialogs |
+| [`../src/web_files.rs`](../src/web_files.rs) | A committed file on the page: formatted, or downloaded |
 | [`../src/web_slices.rs`](../src/web_slices.rs) | A slice's dialog and answers on the page |
 | [`../src/web_previews.rs`](../src/web_previews.rs) | Previews on the page |
 | [`../src/web_design.rs`](../src/web_design.rs) | The page's look |

@@ -227,6 +227,7 @@ fn image(task: &Task, set_id: &str, name: &str) -> Response {
             content_type: item.kind.content_type(),
             policy: MOCKUP_POLICY,
             location: None,
+            download: None,
             body,
         },
         Err(_) => Response::not_found(),

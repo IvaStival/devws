@@ -130,6 +130,30 @@ dialog.viewer { width: min(1100px, calc(100vw - 32px)); }
 .viewer-foot p { flex: 1; margin: 0; white-space: pre-wrap; }
 .viewer-foot form { flex: none; }
 
+/* A committed file: Markdown formatted, other text with line numbers */
+.file-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+.file-head h1.mono { font-size: 18px; overflow-wrap: anywhere; }
+.card.file { padding: 24px 28px; overflow-x: auto; }
+.prose { max-width: 860px; line-height: 1.65; }
+.prose h1, .prose h2, .prose h3, .prose h4 { margin: 1.6em 0 .5em; line-height: 1.25; letter-spacing: -.01em; }
+.prose h1 { font-size: 24px; } .prose h2 { font-size: 19px; padding-bottom: 6px; border-bottom: 1px solid var(--border); } .prose h3 { font-size: 16px; }
+.prose > :first-child { margin-top: 0; }
+.prose p, .prose ul, .prose ol, .prose table, .prose pre, .prose blockquote { margin: 0 0 1em; }
+.prose li { margin: 3px 0; }
+.prose a { color: var(--accent); }
+.prose code { font-family: var(--mono); font-size: .9em; padding: 1px 5px; border-radius: 5px; background: var(--surface-2); }
+.prose pre { padding: 12px 14px; border-radius: 8px; background: var(--stage); overflow-x: auto; }
+.prose pre code { padding: 0; background: none; }
+.prose table { border-collapse: collapse; display: block; overflow-x: auto; }
+.prose th, .prose td { padding: 6px 12px; border: 1px solid var(--border); text-align: left; vertical-align: top; }
+.prose th { background: var(--surface-2); }
+.prose blockquote { padding-left: 14px; border-left: 3px solid var(--border); color: var(--muted); }
+table.code { border-collapse: collapse; font: 12.5px/1.6 var(--mono); }
+table.code td { padding: 0 12px 0 0; white-space: pre; vertical-align: top; }
+table.code td.line { color: var(--faint); text-align: right; user-select: none; }
+.sheet .files a { color: var(--accent); }
+.sheet-body li a { color: var(--accent); }
+
 /* The team */
 .table { width: 100%; border-collapse: separate; border-spacing: 0; }
 .table th { text-align: left; padding: 10px 16px; font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--faint); border-bottom: 1px solid var(--border); }
