@@ -39,6 +39,8 @@ pub struct Response {
     pub content_type: &'static str,
     pub policy: &'static str,
     pub location: Option<String>,
+    /// A file name: the browser saves the body under it, not shows it.
+    pub download: Option<String>,
     pub body: Vec<u8>,
 }
 
@@ -49,6 +51,7 @@ impl Response {
             content_type: "text/html; charset=utf-8",
             policy: PAGE_POLICY,
             location: None,
+            download: None,
             body: body.into_bytes(),
         }
     }
@@ -63,6 +66,7 @@ impl Response {
             content_type: "text/plain",
             policy: PAGE_POLICY,
             location: Some(location),
+            download: None,
             body: Vec::new(),
         }
     }
@@ -73,6 +77,7 @@ impl Response {
             content_type: "text/javascript; charset=utf-8",
             policy: PAGE_POLICY,
             location: None,
+            download: None,
             body: text.as_bytes().to_vec(),
         }
     }
@@ -83,6 +88,7 @@ impl Response {
             content_type: "application/json",
             policy: PAGE_POLICY,
             location: None,
+            download: None,
             body: value.to_string().into_bytes(),
         }
     }
@@ -145,6 +151,16 @@ pub fn write_response(mut stream: impl Write, response: &Response) -> Result<()>
     );
     if let Some(location) = &response.location {
         head.push_str(&format!("Location: {location}\r\n"));
+    }
+    if let Some(name) = &response.download {
+        // Only what a header and the quotes allow stays in the name.
+        let name: String = name
+            .chars()
+            .filter(|character| character.is_ascii_alphanumeric() || "._-".contains(*character))
+            .collect();
+        head.push_str(&format!(
+            "Content-Disposition: attachment; filename=\"{name}\"\r\n"
+        ));
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes())?;
@@ -223,6 +239,19 @@ pub fn form_fields(body: &[u8]) -> BTreeMap<String, String> {
         .filter_map(|pair| {
             let (name, value) = pair.split_once('=')?;
             Some((decode(name), decode(value)))
+        })
+        .collect()
+}
+
+/// `text` for a URL's query: letters, digits and `-._~` stay, every other
+/// byte is `%XX`.
+pub fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (byte as char).to_string()
+            }
+            byte => format!("%{byte:02X}"),
         })
         .collect()
 }

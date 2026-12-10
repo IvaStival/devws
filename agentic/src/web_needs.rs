@@ -7,9 +7,14 @@
 use crate::http::{Request, Response, escape, form_fields};
 use crate::needs_you::{Detail, Item};
 use crate::task::Task;
+use std::collections::BTreeMap;
+
+/// The files a slice's card names, by its id: links in its dialog
+/// (`code_access::committed_paths`).
+pub type SliceFiles = BTreeMap<String, Vec<String>>;
 
 /// The section, first on the team page: its rows, then their dialogs.
-pub fn section(base: &str, items: &[Item]) -> String {
+pub fn section(base: &str, items: &[Item], files: &SliceFiles) -> String {
     if items.is_empty() {
         return crate::web_team::section(
             "Needs you",
@@ -26,7 +31,7 @@ pub fn section(base: &str, items: &[Item]) -> String {
     let dialogs: String = items
         .iter()
         .enumerate()
-        .map(|(index, item)| dialog(base, index, item))
+        .map(|(index, item)| dialog(base, index, item, files))
         .collect();
     crate::web_team::section(
         "Needs you",
@@ -64,7 +69,7 @@ fn row(index: usize, item: &Item) -> String {
     )
 }
 
-fn dialog(base: &str, index: usize, item: &Item) -> String {
+fn dialog(base: &str, index: usize, item: &Item, files: &SliceFiles) -> String {
     // The question is shown whole below: its first line again on top would
     // only repeat it.
     let title = match &item.detail {
@@ -75,14 +80,18 @@ fn dialog(base: &str, index: usize, item: &Item) -> String {
         "<dialog id=\"need-{index}\" class=\"sheet\" aria-labelledby=\"need-{index}-title\"><header>{tag}<h3 id=\"need-{index}-title\">{title}</h3><button type=\"button\" class=\"close\" data-close aria-label=\"Close\">✕</button></header><div class=\"sheet-body\">{body}</div></dialog>",
         tag = kind_tag(item),
         title = escape(title),
-        body = body(base, item),
+        body = body(base, item, files),
     )
 }
 
 /// A dialog's content: the item whole, then what the user can answer.
-fn body(base: &str, item: &Item) -> String {
+fn body(base: &str, item: &Item, files: &SliceFiles) -> String {
     match &item.detail {
-        Detail::Slice(card) => crate::web_slices::dialog_body(base, card),
+        Detail::Slice(card) => crate::web_slices::dialog_body(
+            base,
+            card,
+            files.get(&card.id).map(Vec::as_slice).unwrap_or_default(),
+        ),
         Detail::Images(set) => {
             let thumbs: String = set
                 .items
@@ -251,7 +260,7 @@ mod tests {
                 }),
             ),
         ];
-        let html = section("/team/t/", &items);
+        let html = section("/team/t/", &items, &SliceFiles::new());
         assert_eq!(
             html.matches("<button type=\"button\" class=\"need\"")
                 .count(),
@@ -276,7 +285,7 @@ mod tests {
             "every dialog has a field for the user's words"
         );
 
-        let empty = section("/team/t/", &[]);
+        let empty = section("/team/t/", &[], &SliceFiles::new());
         assert!(empty.contains("Nothing needs you right now."));
     }
 

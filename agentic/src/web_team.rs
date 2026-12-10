@@ -298,6 +298,9 @@ pub fn respond(
     if let Some(response) = crate::web_needs::respond(task, &base, rest, request) {
         return response;
     }
+    if let Some(response) = crate::web_files::respond(task, &base, rest, request) {
+        return response;
+    }
     let result = match (request.method.as_str(), rest) {
         ("GET", [""]) => team_page(
             home,
@@ -409,6 +412,7 @@ fn file_response(path: PathBuf, kind: FileKind) -> Response {
             content_type: kind.content_type(),
             policy: MOCKUP_POLICY,
             location: None,
+            download: None,
             body,
         },
         Err(_) => Response::not_found(),
@@ -646,7 +650,30 @@ fn team_page(home: &Home, devws: &dyn Devws, task: &Task, banners: Banners) -> R
         ));
     }
     let needs = crate::needs_you::items(task, &state, &members)?;
-    body.push_str(&crate::web_needs::section(&base, &needs));
+    let files: crate::web_needs::SliceFiles = needs
+        .iter()
+        .filter_map(|item| match &item.detail {
+            crate::needs_you::Detail::Slice(card) => {
+                let texts: Vec<&str> = [
+                    &card.open,
+                    &card.steps,
+                    &card.expect,
+                    &card.assumed,
+                    &card.unverified,
+                ]
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .collect();
+                Some((
+                    card.id.clone(),
+                    crate::code_access::committed_paths(task, &texts),
+                ))
+            }
+            _ => None,
+        })
+        .collect();
+    body.push_str(&crate::web_needs::section(&base, &needs, &files));
     body.push_str(&crate::web_previews::section(&base, &state));
     let mut rows = String::new();
     for member in &members {

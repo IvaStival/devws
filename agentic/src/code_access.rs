@@ -187,6 +187,87 @@ pub fn read_file(
     }
 }
 
+/// A file committed on the task branch, for the user to read on the devws
+/// page: its bytes and where they come from.
+pub struct Committed {
+    pub repo: String,
+    pub branch: String,
+    pub commit: String,
+    pub bytes: Vec<u8>,
+}
+
+/// `path` on the task branch of the first repo that has it, under the
+/// leader's rules (never secrets, data or protected paths). Folders, links,
+/// submodules and files over 2 MB are refused.
+pub fn committed_file(task: &Task, path: &str) -> Result<Committed> {
+    let config = task.config()?;
+    for repo in &config.repos {
+        let source = resolve(task, None, Some(&repo.name))?;
+        readable(&source, path)?;
+        let entry = safe_git(&source.worktree, &["ls-tree", &source.commit, "--", path])?;
+        let Some((meta, _)) = entry.split_once('\t') else {
+            continue;
+        };
+        let fields: Vec<&str> = meta.split_whitespace().collect();
+        let [_, "blob", object] = fields.as_slice() else {
+            bail!("{path} is not a file");
+        };
+        ensure!(!fields[0].starts_with("12"), "{path} is a symbolic link");
+        let size: u64 = safe_git(&source.worktree, &["cat-file", "-s", object])?
+            .parse()
+            .context("blob size")?;
+        ensure!(
+            size <= FILE_BYTES,
+            "{path} is {} MB: more than the page shows ({} MB)",
+            size / (1024 * 1024),
+            FILE_BYTES / (1024 * 1024)
+        );
+        let output = safe_git_output(&source.worktree, &["cat-file", "blob", object])?;
+        ensure!(output.status.success(), "cannot read {path}");
+        return Ok(Committed {
+            repo: repo.name.clone(),
+            branch: config.branch.clone(),
+            commit: short(&source.commit).to_string(),
+            bytes: output.stdout,
+        });
+    }
+    bail!("there is no {path} on the task branch")
+}
+
+/// The files `texts` name that `committed_file` serves, in order, once
+/// each: the words that look like a path with an extension
+/// (`docs/11-install.md`, `README.md`), without the punctuation around them.
+pub fn committed_paths(task: &Task, texts: &[&str]) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for text in texts {
+        let words = text.split(|character: char| {
+            character.is_whitespace() || "`'\"()[]{},;<>".contains(character)
+        });
+        for word in words {
+            let word = word.trim_end_matches(['.', ':', '!', '?']);
+            let Some((_, extension)) = word.rsplit_once('.') else {
+                continue;
+            };
+            let looks_like_a_path = !word.contains("://")
+                && !word.starts_with(['-', '/', '.'])
+                && (1..=8).contains(&extension.len())
+                && extension
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric())
+                && word.chars().all(|character| {
+                    character.is_ascii_alphanumeric() || "._/-".contains(character)
+                });
+            if looks_like_a_path
+                && !found.iter().any(|known| known == word)
+                && committed_file(task, word).is_ok()
+            {
+                found.push(word.to_string());
+            }
+        }
+    }
+    found
+}
+
 /// A committed picture at `at` (PNG, JPEG or WebP), for an agent to look
 /// at: its bytes and media type. None when the file is not one.
 pub fn read_image(
@@ -591,6 +672,48 @@ mod tests {
         assert!(read_file(&task, "../x", None, None, None, None).is_err());
         assert!(read_file(&task, "src/main.rs", Some("--output=x"), None, None, None).is_err());
         assert!(read_file(&task, "src/none.rs", None, None, None, None).is_err());
+    }
+
+    #[test]
+    fn the_user_reads_a_committed_file_but_never_a_secret() {
+        let dir = TempDir::new().unwrap();
+        let (_home, _devws, task, repo) = crate::board::tests::started(&dir);
+        files(repo.path());
+
+        let guide = committed_file(&task, "docs/guide.md").unwrap();
+        assert_eq!(guide.bytes, b"# Guide\nserve() starts it\n");
+        assert_eq!(guide.repo, task.config().unwrap().repos[0].name);
+        assert_eq!(guide.branch, task.config().unwrap().branch);
+        let refused = |path: &str| committed_file(&task, path).err().unwrap().to_string();
+        assert!(
+            refused(".env").contains("not readable"),
+            "{}",
+            refused(".env")
+        );
+        assert!(refused("keys/server.pem").contains("not readable"));
+        assert!(!refused("../outside.md").is_empty());
+        assert!(
+            refused("docs").contains("not a file"),
+            "{}",
+            refused("docs")
+        );
+        assert!(refused("docs/missing.md").contains("no docs/missing.md on the task branch"));
+    }
+
+    #[test]
+    fn the_files_a_slice_names_are_found_in_its_words() {
+        let dir = TempDir::new().unwrap();
+        let (_home, _devws, task, repo) = crate::board::tests::started(&dir);
+        files(repo.path());
+        commit_file(repo.path(), "README.md", "# App\n", "readme");
+
+        let open = "docs/guide.md on the task branch, plus the new link in README.md and the row in docs/00-index.md.";
+        let steps = "Check APP_URL and `docs/guide.md`; never .env, then open http://host:80/x.md (README.md).";
+        assert_eq!(
+            committed_paths(&task, &[open, steps]),
+            ["docs/guide.md", "README.md"],
+            "docs/00-index.md is not on the branch, .env is never readable"
+        );
     }
 
     #[test]

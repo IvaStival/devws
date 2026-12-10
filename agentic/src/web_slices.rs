@@ -5,29 +5,80 @@ use crate::http::{Request, Response, escape, form_fields};
 use crate::slices::{self, Card, CardKind, Choice, Verdict};
 use crate::task::Task;
 
-fn list(title: &str, lines: &[String]) -> String {
+fn list(title: &str, lines: &[String], base: &str, files: &[String]) -> String {
     if lines.is_empty() {
         return String::new();
     }
     let items: String = lines
         .iter()
-        .map(|line| format!("<li>{}</li>", escape(line)))
+        .map(|line| format!("<li>{}</li>", linked(line, base, files)))
         .collect();
     format!("<h4>{}</h4><ul>{items}</ul>", escape(title))
 }
 
-/// A slice's dialog on the devws page (`web_needs`): how to check it, then
-/// how to start it (Grill me, Add a note, Go) or the verdict (Yes, Change,
-/// No), each with the user's words.
-pub(crate) fn dialog_body(base: &str, card: &Card) -> String {
+/// A file's page, in a new tab: the user reads it formatted there.
+fn file_link(base: &str, path: &str) -> String {
+    format!(
+        "<a href=\"{}\" target=\"_blank\" rel=\"noopener\">{}</a>",
+        escape(&crate::web_files::link(base, path)),
+        escape(path)
+    )
+}
+
+/// `text`, escaped, with each mention of one of `files` a link to it. A
+/// mention stands alone: `README.md` inside `docs/README.md` is not one.
+fn linked(text: &str, base: &str, files: &[String]) -> String {
+    let is_path = |character: char| character.is_ascii_alphanumeric() || "._/-".contains(character);
+    let mut html = String::new();
+    let mut rest = text;
+    'scan: while !rest.is_empty() {
+        for file in files {
+            if let Some(after) = rest.strip_prefix(file.as_str()) {
+                let starts_alone = !html.ends_with(is_path);
+                // A sentence's full stop may follow it; more of a path may not.
+                let continues = after
+                    .strip_prefix('.')
+                    .unwrap_or(after)
+                    .starts_with(is_path);
+                let ends_alone = !continues;
+                if starts_alone && ends_alone {
+                    html.push_str(&file_link(base, file));
+                    rest = after;
+                    continue 'scan;
+                }
+            }
+        }
+        let next = rest.chars().next().unwrap_or_default();
+        html.push_str(&escape(&next.to_string()));
+        rest = &rest[next.len_utf8()..];
+    }
+    html
+}
+
+/// A slice's dialog on the devws page (`web_needs`): the files it names
+/// (each opens formatted, `web_files`), how to check it, then how to start
+/// it (Grill me, Add a note, Go) or the verdict (Yes, Change, No), each with
+/// the user's words.
+pub(crate) fn dialog_body(base: &str, card: &Card, files: &[String]) -> String {
     let id = escape(&card.id);
+    let named = if files.is_empty() {
+        String::new()
+    } else {
+        let links: Vec<String> = files.iter().map(|file| file_link(base, file)).collect();
+        format!("<h4>Files</h4><p class=\"files\">{}</p>", links.join(" · "))
+    };
     let check = format!(
-        "{}{}{}{}{}",
-        list("Open", &card.open),
-        list("Do", &card.steps),
-        list("Expect", &card.expect),
-        list("The leader assumed (look at these)", &card.assumed),
-        list("Not verified by the checks", &card.unverified),
+        "{named}{}{}{}{}{}",
+        list("Open", &card.open, base, files),
+        list("Do", &card.steps, base, files),
+        list("Expect", &card.expect, base, files),
+        list(
+            "The leader assumed (look at these)",
+            &card.assumed,
+            base,
+            files
+        ),
+        list("Not verified by the checks", &card.unverified, base, files),
     );
     let action = match card.kind {
         CardKind::Start => format!(
@@ -129,7 +180,7 @@ mod tests {
             assumed: vec![],
             unverified: vec![],
         };
-        let html = dialog_body("/team/t/", &card);
+        let html = dialog_body("/team/t/", &card, &[]);
         assert!(
             html.contains("<li>The &lt;mock&gt; board is listed</li>"),
             "escaped: {html}"
@@ -139,5 +190,52 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("value=\"change\""));
+    }
+
+    #[test]
+    fn the_files_a_card_names_open_from_its_dialog() {
+        let card = Card {
+            id: "INSTALL".into(),
+            title: "Install guide".into(),
+            kind: CardKind::Check,
+            open: vec![
+                "docs/11-install.md on the task branch, plus the new link in README.md.".into(),
+            ],
+            steps: vec!["Read docs/README.md and docs/11-install.md: <all> of it".into()],
+            expect: vec![],
+            assumed: vec![],
+            unverified: vec![],
+        };
+        let files = ["docs/11-install.md".to_string(), "README.md".to_string()];
+        let html = dialog_body("/team/t/", &card, &files);
+        let link = |path: &str| {
+            format!(
+                "<a href=\"/team/t/file?path={}\" target=\"_blank\" rel=\"noopener\">{path}</a>",
+                crate::http::encode(path)
+            )
+        };
+        assert!(
+            html.contains(&format!(
+                "<h4>Files</h4><p class=\"files\">{} · {}</p>",
+                link("docs/11-install.md"),
+                link("README.md")
+            )),
+            "{html}"
+        );
+        assert!(
+            html.contains(&format!(
+                "<li>{} on the task branch, plus the new link in {}.</li>",
+                link("docs/11-install.md"),
+                link("README.md")
+            )),
+            "{html}"
+        );
+        assert!(
+            html.contains(&format!(
+                "<li>Read docs/README.md and {}: &lt;all&gt; of it</li>",
+                link("docs/11-install.md")
+            )),
+            "docs/README.md is another file: {html}"
+        );
     }
 }
