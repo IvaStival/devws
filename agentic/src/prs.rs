@@ -99,9 +99,10 @@ pub fn open_prs(task: &Task, gh: &str) -> Result<Vec<(String, String)>> {
             !state.application.milestones.is_empty(),
             "application milestone baseline required"
         );
+        let ready = crate::milestones::ready_ones(task, &state)?;
         for id in state.application.milestones.keys() {
             anyhow::ensure!(
-                crate::milestones::ready(task, id)?,
+                ready.contains(id),
                 "milestone {id} requires passing current integrated validation before publication"
             );
         }
