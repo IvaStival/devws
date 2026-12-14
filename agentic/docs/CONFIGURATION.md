@@ -28,7 +28,7 @@ expect the dispatcher to read the new value on its next pass.
 | --- | --- | --- |
 | `id` | the branch as a slug (`feat/login` is `feat-login`), made unique (`-2`) | The task's id and folder name |
 | `branch` | the worktree's branch | The task branch, where accepted work merges |
-| `workspace` | the folder's devws session (`dev-<folder>`) | The devws session of the leader's workspace |
+| `workspace` | the team's devws session (`dev-<folder>-team`, beside the folder's own `dev-<folder>`) | The devws session of the leader's workspace; a task that names the folder's workspace moves to the team's when it is next opened |
 | `max_agents` | `3` | Writers running at once, and as many read-only agents, counted apart |
 | `max_attempts` | `5` | Orders (and reviews asking for changes) a step gets. When used, devAgentics waits and gives one more; `devagentics task attempts` raises it for one step |
 | `max_seats` | `2` | Writers one lane may have at once, each in a seat of its own |
@@ -46,7 +46,7 @@ of one repo (`app-web` has a `[check_profiles.app-web]` table like it):
 ```toml
 id = "main"                     # the folder ~/.devagentics/tasks/main
 branch = "main"                 # accepted work merges here
-workspace = "dev-app-api-main"  # the leader's devws session
+workspace = "dev-app-api-main-team"  # the leader's devws session
 max_agents = 3                  # writers at once (and as many readers)
 max_attempts = 5                # orders a step gets before you are asked
 max_seats = 2                   # writers per lane at once

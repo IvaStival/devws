@@ -54,13 +54,51 @@ pub fn repo_name(worktree: &Path) -> Result<String> {
         .with_context(|| format!("no repo name for {}", worktree.display()))
 }
 
-/// devws names the session after the folder, with `.` and `:` written as `_`.
-pub fn session_name(folder: &Path) -> String {
+/// devws names a team's workspace after the folder, with `.` and `:` written
+/// as `_`, and `-team`: the folder's own workspace (`dev-<folder>`) can be
+/// open beside it.
+pub fn team_session_name(folder: &Path) -> String {
     let name = folder
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    format!("dev-{}", name.replace(['.', ':'], "_"))
+    format!("dev-{}-team", name.replace(['.', ':'], "_"))
+}
+
+/// A task opened before teams had a workspace of their own names the
+/// folder's: its leader would be looked for among that workspace's panes, and
+/// its agent taken for the leader. It moves to the team's name, unless the
+/// team still runs in the old one (moved when it is next opened).
+fn move_to_team_workspace(task: &Task, devws: &dyn Devws, folder: &Path) -> Result<()> {
+    let mut config = task.config()?;
+    let workspace = team_session_name(folder);
+    if config.workspace == workspace {
+        return Ok(());
+    }
+    let old = std::mem::replace(&mut config.workspace, workspace.clone());
+    if devws.session_template(&old)?.as_deref() == Some("agentic") {
+        return task.transaction(|tx| {
+            tx.log(
+                Kind::Start,
+                None,
+                None,
+                &format!(
+                    "the team still runs in {old}: it moves to {workspace} when it is next opened"
+                ),
+            );
+            Ok(())
+        });
+    }
+    task.write_config(&config)?;
+    task.transaction(|tx| {
+        tx.log(
+            Kind::Start,
+            None,
+            None,
+            &format!("the team's workspace is now {workspace}, beside the folder's {old}"),
+        );
+        Ok(())
+    })
 }
 
 /// What the leader does first when the team starts.
@@ -420,7 +458,7 @@ pub fn start_task_with_workflow(
                 let config = TaskConfig {
                     id: id.clone(),
                     branch: branch.clone(),
-                    workspace: session_name(&folder),
+                    workspace: team_session_name(&folder),
                     max_agents: crate::task::DEFAULT_MAX_AGENTS,
                     max_attempts: crate::task::DEFAULT_MAX_ATTEMPTS,
                     max_seats: crate::task::DEFAULT_MAX_SEATS,
@@ -462,6 +500,7 @@ pub fn start_task_with_workflow(
             }
         }
     };
+    move_to_team_workspace(&task, devws, &folder)?;
 
     let roles = Roles::load(home, Some(&folder))?;
     if task.state()?.workflow == crate::execution::Workflow::Reviewed {
@@ -567,9 +606,47 @@ mod tests {
     }
 
     #[test]
-    fn a_session_is_named_as_devws_names_it() {
-        assert_eq!(session_name(Path::new("/w/app-feat-x")), "dev-app-feat-x");
-        assert_eq!(session_name(Path::new("/w/my.app")), "dev-my_app");
+    fn a_teams_session_is_named_as_devws_names_it() {
+        assert_eq!(
+            team_session_name(Path::new("/w/app-feat-x")),
+            "dev-app-feat-x-team"
+        );
+        assert_eq!(team_session_name(Path::new("/w/my.app")), "dev-my_app-team");
+    }
+
+    /// A task from before teams had a workspace of their own names the
+    /// folder's; reopened, it takes the team's, unless the team runs there.
+    #[test]
+    fn a_reopened_task_moves_to_the_teams_own_workspace() {
+        let home_dir = TempDir::new().unwrap();
+        let home = Home::at(home_dir.path().to_path_buf());
+        let devws = FakeDevws::new(home_dir.path()).with_kind("claude", Program::Claude);
+        let repo = branch_repo("feat/old");
+        let folder = repo.path().canonicalize().unwrap();
+        let plain = format!("dev-{}", folder.file_name().unwrap().to_string_lossy());
+        let started = start_task(&home, &devws, repo.path(), "d", None).unwrap();
+        let task = Task::open(&home, &started.id).unwrap();
+        let mut config = task.config().unwrap();
+        config.workspace = plain.clone();
+        task.write_config(&config).unwrap();
+
+        devws.set_template(&plain, "agentic");
+        start_task(&home, &devws, repo.path(), "d", None).unwrap();
+        assert_eq!(
+            task.config().unwrap().workspace,
+            plain,
+            "the team runs there"
+        );
+
+        devws.set_template(&plain, "");
+        start_task(&home, &devws, repo.path(), "d", None).unwrap();
+        assert_eq!(task.config().unwrap().workspace, team_session_name(&folder));
+        assert!(
+            task.log_lines()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains("the team's workspace is now"))
+        );
     }
 
     #[test]
@@ -628,7 +705,7 @@ mod tests {
         assert_eq!(config.branch, "feat/login");
         assert_eq!(
             config.workspace,
-            session_name(&repo.path().canonicalize().unwrap())
+            team_session_name(&repo.path().canonicalize().unwrap())
         );
         assert_eq!(
             config.repos[0].worktree,
