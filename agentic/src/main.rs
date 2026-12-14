@@ -49,6 +49,7 @@ mod providers;
 mod prs;
 mod questions;
 mod recovery;
+mod reference_repos;
 mod references;
 mod review_checkouts;
 mod reviews;
@@ -377,6 +378,25 @@ enum SliceVerdictArg {
 }
 
 #[derive(Subcommand)]
+enum ReferenceAction {
+    /// Add one, read-only
+    Add {
+        /// A folder with a git repo, owner/repo or a URL
+        spec: String,
+        /// The branch to read
+        #[arg(long)]
+        branch: String,
+        /// Its name for the tools; the spec's last part by default
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// The task's reference repos and its linked teams' repos
+    List,
+    /// Remove one (a clone the task made goes with it)
+    Remove { name: String },
+}
+
+#[derive(Subcommand)]
 enum TaskAction {
     /// Make the task for a worktree, or find it; prints its id, the leader's
     /// agent and the leader's arguments file (what `devws agentic` calls)
@@ -458,6 +478,20 @@ enum TaskAction {
     /// for this task's leader and workers: built per commit in the task
     /// folder, never in the project
     Graph { task: String, switch: Switch },
+    /// Other projects the team reads and never writes: a folder, owner/repo
+    /// or a URL, at a branch. The leader reads them with repo=<name>,
+    /// workers with reference_read and reference_search
+    Reference {
+        task: String,
+        #[command(subcommand)]
+        action: ReferenceAction,
+    },
+    /// Link two tasks, both ways: their leaders message each other
+    /// (message_team) and read each other's repos as <team>/<repo>. Neither
+    /// orders, stops or approves anything in the other team
+    Link { task: String, team: String },
+    /// Undo a link, on both tasks
+    Unlink { task: String, team: String },
     /// You allow a step more attempts than the task's limit (orders and
     /// reviews asking for changes): `limit` in all; the leader is told. The
     /// leader can raise the limit itself (allow_attempts) only while the
@@ -1082,6 +1116,44 @@ fn run() -> Result<()> {
                         "The code graph is off."
                     }
                 );
+            }
+            TaskAction::Reference { task, action } => {
+                let task = open(&task)?;
+                match action {
+                    ReferenceAction::Add { spec, branch, name } => {
+                        let added = reference_repos::add(&task, &spec, &branch, name.as_deref())?;
+                        println!(
+                            "Added {} at {} ({}): the team reads it with repo \"{}\" and never writes it.",
+                            added.name,
+                            added.branch,
+                            added.source.display(),
+                            added.name
+                        );
+                    }
+                    ReferenceAction::List => {
+                        let names = reference_repos::names(&task)?;
+                        if names.is_empty() {
+                            println!("No reference repos and no linked teams.");
+                        }
+                        for (name, branch) in names {
+                            println!("{name}\t{branch}");
+                        }
+                    }
+                    ReferenceAction::Remove { name } => {
+                        reference_repos::remove(&task, &name)?;
+                        println!("Removed {name}.");
+                    }
+                }
+            }
+            TaskAction::Link { task, team } => {
+                reference_repos::link(&open(&task)?, &team)?;
+                println!(
+                    "Linked {task} and {team}: their leaders can message each other and read each other's repos."
+                );
+            }
+            TaskAction::Unlink { task, team } => {
+                reference_repos::unlink(&open(&task)?, &team)?;
+                println!("Unlinked {task} and {team}.");
             }
             TaskAction::Attempts { task, step, limit } => {
                 orders::allow_attempts(&open(&task)?, &step, limit)?;

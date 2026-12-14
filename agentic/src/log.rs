@@ -31,6 +31,8 @@ pub enum Kind {
     Route,
     /// Skills offered to an order, or a skill an agent read (skills.rs).
     Skill,
+    /// Linked teams: a link made or undone, a message between their leaders.
+    Team,
 }
 
 /// One line of `log.jsonl`: what happened in the team, written by devAgentics

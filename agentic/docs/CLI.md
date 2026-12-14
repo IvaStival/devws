@@ -36,6 +36,8 @@ Commands that name no task and say "this pane" find their task from
 | `devagentics task compact-at` | `<task> <10-90>\|off` | Agents compact at that share of the model's context (`context_limit::parse`) |
 | `devagentics task routing` | `<task> on\|off` | Routes items by risk, or gives every item the standard process; writes `task.toml` |
 | `devagentics task graph` | `<task> on\|off` | The code graph for the leader and workers; `on` checks Graphify runs |
+| `devagentics task reference` | `<task> add <spec> --branch <b> [--name <n>]`, `<task> list`, `<task> remove <name>` | Another project to read, never write (`reference_repos::add`) |
+| `devagentics task link` / `unlink` | `<task> <team>` | Links two tasks both ways: their leaders message each other and read each other's repos (`reference_repos::link`) |
 | `devagentics task attempts` | `<task> <step> <limit>` | Lets one step have `limit` attempts in all (`orders::allow_attempts`) |
 | `devagentics task list` | none | Every task: branch, phase, steps accepted, agents running |
 

@@ -158,6 +158,24 @@ leader adds others with `add_repo`.
 | `worktree` | required | The task branch's worktree of the repo |
 | `check` | none | Legacy tasks: the host command that decides a step is done. A repo with named checks may not have one |
 
+### [[reference_repos]] and linked_teams
+
+`reference_repos`: `ReferenceRepo` in `reference_repos.rs`. Other projects the
+team reads and never writes, added with `devagentics task reference <task>
+add` or the leader's `add_reference_repo`. Only committed objects are read,
+under the built-in rules (never secrets, data or protected paths).
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `name` | required | What the read tools take as `repo` |
+| `source` | required | The git directory read: the folder's own, or a bare clone in the task's `reference-repos/` |
+| `branch` | required | The branch read, at its latest commit |
+| `url` | none | Where a clone comes from; it is fetched again when read and over 5 minutes old |
+
+`linked_teams`: task ids, written on both tasks by `devagentics task link` or
+the leader's `link_team`. Their leaders message each other (`message_team`)
+and read each other's repos as `<team>/<repo>` at the task branch.
+
 ### [[lanes]]
 
 `lanes`: `Lane` in `task.rs`. An area of a repo with its own worktree on its own
