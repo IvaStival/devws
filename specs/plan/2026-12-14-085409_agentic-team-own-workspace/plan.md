@@ -102,4 +102,4 @@ TDD in every step.
 - **Step 4:** no change was needed. The sidebar groups by `@devws_task`, `@devws_team_of` and `@devws_template`, and nothing in the picker, `team_groups.sh` or the state scripts matches on session names. The existing tests already cover it:
   - `test_the_sidebar_groups_a_tasks_workspaces` (plain workspaces and teams in separate sections);
   - `test_an_agent_team_is_saved_but_left_to_devagentics` (a team saved with its template, only the plain workspace restored).
-- **Commits:** listed after the commit.
+- **Commits:** 558f7f9 (the fix, tests and docs).
