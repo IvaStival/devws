@@ -229,8 +229,8 @@ pub fn summary(task: &Task, devws: &dyn Devws, home: &Home) -> Result<Value> {
         },
         "plan": { "path": plan_path, "written": plan_path.is_file() },
         "repos": config.repos.iter().map(|repo| json!({ "name": repo.name, "worktree": repo.worktree, "check": repo.check })).collect::<Vec<_>>(),
-        "reference_repos": crate::reference_repos::names(task)?.into_iter().map(|(name, branch)| json!({ "name": name, "branch": branch, "read_only": true })).collect::<Vec<_>>(),
-        "linked_teams": config.linked_teams,
+        "reference_repos": config.reference_repos.iter().map(|reference| json!({ "name": reference.name, "branch": reference.branch, "read_only": true })).collect::<Vec<_>>(),
+        "other_teams": crate::reference_repos::teams(task)?,
         "lanes": config.lanes.iter().map(|lane| json!({ "name": lane.name, "repo": lane.repo, "files": lane.globs, "branch": lane.branch, "worktree": lane.worktree })).collect::<Vec<_>>(),
         "roles": roles,
         "agents": agents,
@@ -404,7 +404,7 @@ mod tests {
         );
         assert_eq!(summary["repos"][0]["check"], Value::Null);
         assert_eq!(summary["reference_repos"], json!([]));
-        assert_eq!(summary["linked_teams"], json!([]));
+        assert_eq!(summary["other_teams"], json!([]));
         assert_eq!(
             summary["leader"],
             json!({

@@ -390,7 +390,7 @@ enum ReferenceAction {
         #[arg(long)]
         name: Option<String>,
     },
-    /// The task's reference repos and its linked teams' repos
+    /// The task's reference repos and the other teams' repos
     List,
     /// Remove one (a clone the task made goes with it)
     Remove { name: String },
@@ -486,12 +486,6 @@ enum TaskAction {
         #[command(subcommand)]
         action: ReferenceAction,
     },
-    /// Link two tasks, both ways: their leaders message each other
-    /// (message_team) and read each other's repos as <team>/<repo>. Neither
-    /// orders, stops or approves anything in the other team
-    Link { task: String, team: String },
-    /// Undo a link, on both tasks
-    Unlink { task: String, team: String },
     /// You allow a step more attempts than the task's limit (orders and
     /// reviews asking for changes): `limit` in all; the leader is told. The
     /// leader can raise the limit itself (allow_attempts) only while the
@@ -1133,7 +1127,7 @@ fn run() -> Result<()> {
                     ReferenceAction::List => {
                         let names = reference_repos::names(&task)?;
                         if names.is_empty() {
-                            println!("No reference repos and no linked teams.");
+                            println!("No reference repos and no other teams.");
                         }
                         for (name, branch) in names {
                             println!("{name}\t{branch}");
@@ -1144,16 +1138,6 @@ fn run() -> Result<()> {
                         println!("Removed {name}.");
                     }
                 }
-            }
-            TaskAction::Link { task, team } => {
-                reference_repos::link(&open(&task)?, &team)?;
-                println!(
-                    "Linked {task} and {team}: their leaders can message each other and read each other's repos."
-                );
-            }
-            TaskAction::Unlink { task, team } => {
-                reference_repos::unlink(&open(&task)?, &team)?;
-                println!("Unlinked {task} and {team}.");
             }
             TaskAction::Attempts { task, step, limit } => {
                 orders::allow_attempts(&open(&task)?, &step, limit)?;

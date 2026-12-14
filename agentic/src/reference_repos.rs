@@ -1,7 +1,8 @@
 //! Other projects a task's team reads and never writes: reference repos
-//! (a folder, `owner/repo` or a URL, at a branch) and the repos of linked
-//! teams, whose leaders can also message each other. Only committed objects
-//! are read, through git, so nothing here can change the other project.
+//! (a folder, `owner/repo` or a URL, at a branch) and the repos of the other
+//! teams on this machine, whose leaders also message each other. Only
+//! committed objects are read, through git, so nothing here can change the
+//! other project.
 
 use crate::log::Kind;
 use crate::runner::safe_git_output;
@@ -279,8 +280,8 @@ fn refresh(reference: &ReferenceRepo) -> Result<()> {
 }
 
 /// What a `repo` name reads when it is not one of the task's own: a
-/// reference repo, or `<team>/<repo>` of a linked team at its task branch.
-/// None when the name is neither.
+/// reference repo, or `<team>/<repo>` of another team on this machine at
+/// its task branch. None when the name is neither.
 pub fn resolve(task: &Task, name: &str) -> Result<Option<Reference>> {
     let config = task.config()?;
     if let Some(reference) = config
@@ -298,10 +299,13 @@ pub fn resolve(task: &Task, name: &str) -> Result<Option<Reference>> {
     let Some((team, repo)) = name.split_once('/') else {
         return Ok(None);
     };
-    if !config.linked_teams.iter().any(|linked| linked == team) {
+    if team == config.id {
         return Ok(None);
     }
-    let other = task.sibling(team)?.config()?;
+    let Ok(other) = task.sibling(team) else {
+        return Ok(None);
+    };
+    let other = other.config()?;
     let found = other
         .repos
         .iter()
@@ -315,69 +319,60 @@ pub fn resolve(task: &Task, name: &str) -> Result<Option<Reference>> {
     }))
 }
 
+/// Another team on this machine, as a leader sees it.
+#[derive(Debug, Serialize)]
+pub struct Team {
+    pub id: String,
+    pub branch: String,
+    pub workspace: String,
+    /// What `repo` takes to read them: `<team>/<repo>`.
+    pub repos: Vec<String>,
+}
+
+/// Every other task of this machine's devAgentics home: their leaders are
+/// the ones `message` reaches.
+pub fn teams(task: &Task) -> Result<Vec<Team>> {
+    let id = task.config()?.id;
+    let folder = task.dir().parent().context("the tasks folder")?;
+    let mut teams = Vec::new();
+    for entry in std::fs::read_dir(folder)? {
+        let name = entry?.file_name().to_string_lossy().to_string();
+        if name == id {
+            continue;
+        }
+        let Ok(config) = task.sibling(&name).and_then(|other| other.config()) else {
+            continue;
+        };
+        teams.push(Team {
+            repos: config
+                .repos
+                .iter()
+                .map(|repo| format!("{}/{}", config.id, repo.name))
+                .collect(),
+            id: config.id,
+            branch: config.branch,
+            workspace: config.workspace,
+        });
+    }
+    teams.sort_by(|left, right| left.id.cmp(&right.id));
+    Ok(teams)
+}
+
 /// Every name `resolve` reads, with its branch: references first, then the
-/// linked teams' repos.
+/// other teams' repos.
 pub fn names(task: &Task) -> Result<Vec<(String, String)>> {
-    let config = task.config()?;
-    let mut names: Vec<(String, String)> = config
+    let mut names: Vec<(String, String)> = task
+        .config()?
         .reference_repos
         .iter()
         .map(|reference| (reference.name.clone(), reference.branch.clone()))
         .collect();
-    for team in &config.linked_teams {
-        let Ok(other) = task.sibling(team).and_then(|other| other.config()) else {
-            continue;
-        };
-        for repo in &other.repos {
-            names.push((format!("{team}/{}", repo.name), other.branch.clone()));
+    for team in teams(task)? {
+        for repo in team.repos {
+            names.push((repo, team.branch.clone()));
         }
     }
     Ok(names)
-}
-
-fn set_link(task: &Task, team: &str, linked: bool) -> Result<()> {
-    let _control = task.control_lock()?;
-    let mut config = task.config()?;
-    config.linked_teams.retain(|found| found != team);
-    if linked {
-        config.linked_teams.push(team.to_string());
-    }
-    task.write_config(&config)?;
-    task.transaction(|tx| {
-        let text = if linked {
-            format!("linked with team {team}: its leader and this one can message each other, and read each other's repos")
-        } else {
-            format!("unlinked from team {team}")
-        };
-        tx.log(Kind::Team, None, None, &text);
-        Ok(())
-    })
-}
-
-/// Links two tasks, both ways: their leaders message each other
-/// (`message`) and read each other's repos.
-pub fn link(task: &Task, team: &str) -> Result<()> {
-    let id = task.config()?.id;
-    ensure!(team != id, "a task is not linked with itself");
-    let other = task.sibling(team)?;
-    set_link(task, team, true)?;
-    set_link(&other, &id, true)
-}
-
-pub fn unlink(task: &Task, team: &str) -> Result<()> {
-    let id = task.config()?.id;
-    ensure!(
-        task.config()?
-            .linked_teams
-            .iter()
-            .any(|found| found == team),
-        "{id} is not linked with {team}"
-    );
-    set_link(task, team, false)?;
-    if let Ok(other) = task.sibling(team) {
-        set_link(&other, &id, false)?;
-    }
-    Ok(())
 }
 
 fn excerpt(text: &str) -> String {
@@ -388,7 +383,7 @@ fn excerpt(text: &str) -> String {
     }
 }
 
-/// The leader's words to a linked team's leader: in that leader's inbox,
+/// The leader's words to another team's leader: in that leader's inbox,
 /// and in both logs. Words only: nothing in the other team is ordered,
 /// stopped or approved by it.
 pub fn message(task: &Task, team: &str, text: &str) -> Result<()> {
@@ -398,22 +393,14 @@ pub fn message(task: &Task, team: &str, text: &str) -> Result<()> {
         "the message is 1 to {MESSAGE_CHARACTERS} characters"
     );
     let id = task.config()?.id;
-    let linked = |config: &crate::task::TaskConfig, with: &str| {
-        config.linked_teams.iter().any(|found| found == with)
-    };
-    ensure!(
-        linked(&task.config()?, team),
-        "team {team} is not linked with this one: the user links them (devagentics task link {id} {team}), or you ask with link_team"
-    );
-    let other = task.sibling(team)?;
-    ensure!(
-        linked(&other.config()?, &id),
-        "team {team} no longer links with this one"
-    );
+    ensure!(team != id, "that is this team");
+    let other = task.sibling(team).with_context(|| {
+        format!("there is no team {team} on this machine: task_status lists other_teams")
+    })?;
     other.transaction(|tx| {
         tx.state.say_routed(
             format!(
-                "From the leader of team {id} (a linked team; words only, you decide what your team does): {text}\nAnswer with message_team (team \"{id}\")."
+                "From the leader of team {id} (another team on this machine; words only, you decide what your team does): {text}\nAnswer with message_team (team \"{id}\")."
             ),
             Route::Act,
         );
@@ -573,7 +560,7 @@ mod tests {
     }
 
     #[test]
-    fn linked_leaders_message_each_other_and_read_each_others_repos() {
+    fn every_leader_knows_the_other_teams_messages_them_and_reads_their_repos() {
         let dir = TempDir::new().unwrap();
         let (home, devws, task, _repo) = crate::board::tests::started(&dir);
         let second = crate::checks::tests::repo();
@@ -582,19 +569,21 @@ mod tests {
         crate::start::start_task(&home, &devws, second.path(), "d", None).unwrap();
         let desktop = Task::open(&home, "feat-desktop").unwrap();
         let desktop_repo = desktop.config().unwrap().repos[0].name.clone();
+        let shared = format!("feat-desktop/{desktop_repo}");
 
-        let unlinked = message(&task, "feat-desktop", "hello").unwrap_err();
-        assert!(unlinked.to_string().contains("not linked"), "{unlinked}");
-
-        link(&task, "feat-desktop").unwrap();
-        assert_eq!(task.config().unwrap().linked_teams, vec!["feat-desktop"]);
-        assert_eq!(desktop.config().unwrap().linked_teams, vec!["feat-x"]);
+        let known = teams(&task).unwrap();
+        assert_eq!(known.len(), 1, "every other team, never itself");
+        assert_eq!(known[0].id, "feat-desktop");
+        assert_eq!(known[0].branch, "feat/desktop");
+        assert_eq!(known[0].repos, vec![shared.clone()]);
+        assert_eq!(teams(&desktop).unwrap()[0].id, "feat-x");
 
         message(&task, "feat-desktop", "Which sample covers a dead letter?").unwrap();
-        let inbox = desktop.state().unwrap();
-        let said = inbox
+        let said = desktop
+            .state()
+            .unwrap()
             .queue
-            .iter()
+            .into_iter()
             .find(|queued| queued.text.contains("dead letter"))
             .expect("in the other leader's inbox");
         assert_eq!(said.to, crate::state::LEADER);
@@ -612,7 +601,6 @@ mod tests {
         assert!(logged(&task, "to team feat-desktop: Which sample"));
         assert!(logged(&desktop, "from team feat-x: Which sample"));
 
-        let shared = format!("feat-desktop/{desktop_repo}");
         let text =
             crate::code_access::read_file(&task, "src/app.rs", None, Some(&shared), None, None)
                 .unwrap();
@@ -623,12 +611,17 @@ mod tests {
             "{text}"
         );
 
-        unlink(&desktop, "feat-x").unwrap();
-        assert!(task.config().unwrap().linked_teams.is_empty());
-        assert!(message(&task, "feat-desktop", "still there?").is_err());
         assert!(
-            crate::code_access::read_file(&task, "src/app.rs", None, Some(&shared), None, None)
-                .is_err()
+            message(&task, "feat-x", "me?")
+                .unwrap_err()
+                .to_string()
+                .contains("this team")
+        );
+        let unknown = message(&task, "nobody", "hi").unwrap_err();
+        assert!(unknown.to_string().contains("no team nobody"), "{unknown}");
+        assert!(
+            message(&task, "../feat-desktop", "hi").is_err(),
+            "an id, never a path"
         );
     }
 }

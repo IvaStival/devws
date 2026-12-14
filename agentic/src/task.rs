@@ -91,9 +91,6 @@ pub struct TaskConfig {
     /// Other projects the team reads and never writes (`reference_repos.rs`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reference_repos: Vec<crate::reference_repos::ReferenceRepo>,
-    /// Tasks whose leaders this one's messages, and whose repos it reads.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub linked_teams: Vec<String>,
 }
 
 /// `[budget]` in task.toml. At 80% of a limit the leader is told; at the
@@ -365,7 +362,6 @@ mod tests {
             router: Default::default(),
             reviews: Default::default(),
             reference_repos: Vec::new(),
-            linked_teams: Vec::new(),
             repos: vec![Repo {
                 name: "app".to_string(),
                 worktree: "/work/app-feat-login".into(),

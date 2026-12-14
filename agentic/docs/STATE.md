@@ -739,7 +739,7 @@ only appended to.
 | `leader` | The leader's program is chosen or changes |
 | `memory` | A note is saved in ai-memory, or saving fails |
 | `budget` | The team nears or reaches its budget |
-| `team` | Two tasks are linked or unlinked, or their leaders message each other (`reference_repos.rs`) |
+| `team` | A leader messages another team's leader (`reference_repos::message`) |
 
 ```json
 {"at": 1796258923, "kind": "spawn", "agent": "planner-1", "text": "planner in app on claude / default model"}

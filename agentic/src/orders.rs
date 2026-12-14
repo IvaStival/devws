@@ -1514,7 +1514,6 @@ pub(crate) mod tests {
             router: Default::default(),
             reviews: Default::default(),
             reference_repos: Vec::new(),
-            linked_teams: Vec::new(),
             repos: vec![Repo {
                 name: "app".to_string(),
                 worktree: repo.path().to_path_buf(),

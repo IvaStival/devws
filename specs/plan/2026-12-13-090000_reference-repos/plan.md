@@ -1,10 +1,11 @@
-# Linked teams: a team reads (never writes) another project, and leaders talk to each other
+# Other projects and other teams: a team reads (never writes) another project, and leaders talk to each other
 
 **Status:** Built (branch `feat/linked-teams`). Differences from the plan:
 - A folder that holds devws's `.bare` beside its worktrees (as `~/.devws/<owner>/<project>`) is read through that `.bare`.
 - A clone is `--single-branch`, fetched again by URL into its branch when over 5 minutes old; a failed fetch keeps the last one, so the reference stays readable offline.
-- Linking and messages log a new kind, `team`; old builds skip lines they cannot parse.
-- A linked team's repos are read under the built-in rules, like references, not with that team's runner rules.
+- **No linking (changed after the first build, at the user's request: "I need that each one know the others and can talk automatically").** Every task of the same devAgentics home is another team: `task_status` lists them as `other_teams` (id, branch, workspace, repos), any leader messages any of them with `message_team`, and reads their repos as `<team>/<repo>`. `link_team`, `devagentics task link|unlink` and `linked_teams` were removed. Points 6, 8 and 9's "only linked teams", and the link items under Approach and Tests below, are superseded by this.
+- Messages log a new kind, `team`; old builds skip lines they cannot parse.
+- Another team's repos are read under the built-in rules, like references, not with that team's runner rules.
 - The worker's full `status` lists the reference repos it can read.
 
 ## Context
