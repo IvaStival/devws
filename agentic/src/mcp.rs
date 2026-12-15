@@ -436,8 +436,8 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "open_prs",
-            "When every step is accepted: push each repo's branch and open a draft pull request for each, linking the others.",
-            json!({ "approval_id": text("One-use approval request ID, only after explicit user approval") }),
+            "Push the task branch and open or update one draft pull request per repo, against the default branch (main), with what is accepted so far; marked ready once everything is done. Call it when the user asks to push or open the pull request. A slice's Yes publishes by itself. Needs approval only while the task's publish setting is off.",
+            json!({ "approval_id": text("One-use approval request ID, only after explicit user approval; not needed while the task publishes") }),
             &[],
         ),
     ];
@@ -732,6 +732,11 @@ impl Server<'_> {
             return self.authorize_action(arguments);
         }
         validate_required(name, arguments)?;
+        // The user turned publishing on for this task: pushing its branch and
+        // updating its pull request is already theirs.
+        if name == "open_prs" && self.task.state()?.publish {
+            return self.call_inner(name, arguments);
+        }
         if name == "application_workflow" && self.leaves_project(arguments)? {
             return self.authorized_call(name, arguments, Effect::External);
         }
@@ -1367,14 +1372,7 @@ impl Server<'_> {
                     "{said} Tell the user in one line and end your turn."
                 ))
             }
-            "open_prs" => {
-                let opened = prs::open_prs(self.task, &self.gh)?;
-                Ok(opened
-                    .iter()
-                    .map(|(repo, url)| format!("{repo}: {url}"))
-                    .collect::<Vec<_>>()
-                    .join("\n"))
-            }
+            "open_prs" => Ok(prs::describe(&prs::publish(self.task, &self.gh)?)),
             other => bail!("no such tool: {other}"),
         }
     }
@@ -2477,6 +2475,23 @@ mod tests {
             failed && text.contains("not authorized or has already been used"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn open_prs_needs_approval_only_while_the_task_does_not_publish() {
+        let f = fixture();
+        assert!(f.task.state().unwrap().publish, "a new task publishes");
+        let (failed, text) = f.call("open_prs", json!({}));
+        assert!(failed && text.contains("nothing to publish yet"), "{text}");
+        assert!(
+            f.task.state().unwrap().permissions.is_empty(),
+            "no approval asked: it went straight to publishing"
+        );
+
+        prs::set_publish(&f.task, false).unwrap();
+        let (failed, text) = f.call("open_prs", json!({}));
+        assert!(!failed && text.contains("No action was taken"), "{text}");
+        assert_eq!(f.task.state().unwrap().permissions.len(), 1);
     }
 
     #[test]

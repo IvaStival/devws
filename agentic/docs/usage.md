@@ -63,8 +63,11 @@ Every role is in one of three groups (`group` in its file):
    merges.
 6. **Check.** When a slice's work is merged, its check card comes to you:
    Yes, Change, or No (its merges are reverted).
-7. **Pull requests.** When every step is accepted, `open_prs` opens a draft
-   pull request per repo, each linking the others. You review them.
+7. **Pull requests.** Each slice you say Yes to is pushed to one draft pull
+   request per repo against main, each linking the others, with a Progress
+   section. Ask the leader to push at any time. Once everything is done the
+   pull requests are marked ready. You review them.
+   `devagentics task publish <task> off` makes the leader ask before each push.
 
 The leader asks you (`escalate`) for what it cannot decide.
 [TASK_FLOW.md](TASK_FLOW.md) follows every stage in the code.
@@ -335,7 +338,8 @@ waiting for you takes it as your answer.
   asking you again. Their role, lane and queued work stay the same. See
   [worker availability](WORKERS.md).
 - Project-local agent start, stop and replacement require no extra approval.
-  Adding another repository and publishing pull requests still ask first.
+  Adding another repository still asks first; publishing pull requests asks
+  only in a task whose `publish` setting is off.
 - **The leader has two programs**: its role's and its role's `[fallback]`
   (the built-in leader's are Claude, and Codex `gpt-6.1-sol`, effort medium).
   It moves from the one it runs on to the other, either way:

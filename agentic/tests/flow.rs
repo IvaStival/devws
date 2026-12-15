@@ -808,6 +808,8 @@ fn exhausted_claude_uses_codex_in_the_same_lane_without_extra_approval() {
         !replacement[0].0 && replacement[0].1.contains("Started executor-2"),
         "{replacement:?}"
     );
+    let switched = world.ok(None, &["task", "publish", "feat-x", "off"], "");
+    assert!(switched.contains("Publishing is off"), "{switched}");
     let external = world.leader_session("feat-x", &[("open_prs", json!({}))]);
     assert!(
         !external[0].0 && external[0].1.contains("No action was taken"),
@@ -845,9 +847,10 @@ fn a_rule_broken_in_the_work_fails_the_step_and_the_leader_hears_it() {
         results[0].0 && results[0].1.contains("not waiting for a review"),
         "{results:?}"
     );
+    // What is accepted is published; the failed step keeps it a draft.
     let results = world.leader("feat-x", &[("open_prs", json!({}))]);
     assert!(
-        results[0].0 && results[0].1.contains("not every step is accepted"),
+        !results[0].0 && results[0].1.ends_with("/pull/1 (draft)"),
         "{results:?}"
     );
 }

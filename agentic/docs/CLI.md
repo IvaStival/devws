@@ -32,6 +32,7 @@ Commands that name no task and say "this pane" find their task from
 | `devagentics task codex-reviewers` | `<task> on\|off` | Lets Codex run the read-only code reviewers |
 | `devagentics task codex-team` | `<task> on\|off` | Puts the whole reviewed team, leader included, on Codex (`accounts::set_codex_team`) |
 | `devagentics task slices` | `<task> on\|off` | Works the task in validated slices, or in milestones (`slices::set_enabled`) |
+| `devagentics task publish` | `<task> on\|off` | Pushes each slice's Yes to the draft pull request by itself and lets `open_prs` run without approval, or asks first (`prs::set_publish`) |
 | `devagentics task leader-cli` | `<task> on\|off` | A reviewed leader reads status with `devagentics leader-read`; refused on a legacy task |
 | `devagentics task compact-at` | `<task> <10-90>\|off` | Agents compact at that share of the model's context (`context_limit::parse`) |
 | `devagentics task routing` | `<task> on\|off` | Routes items by risk, or gives every item the standard process; writes `task.toml` |

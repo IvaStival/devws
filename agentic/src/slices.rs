@@ -901,12 +901,26 @@ pub fn asked_changes(state: &State) -> BTreeSet<String> {
 /// The user's verdict on slice `id` (board, devws page, CLI); the leader is
 /// told what follows.
 pub fn verdict(task: &Task, id: &str, verdict: Verdict, note: Option<String>) -> Result<()> {
+    verdict_publishing(task, id, verdict, note, crate::executable::own)
+}
+
+/// `verdict`, with the program a Yes publishes through (`command`, asked
+/// only when the task publishes).
+fn verdict_publishing(
+    task: &Task,
+    id: &str,
+    verdict: Verdict,
+    note: Option<String>,
+    command: impl FnOnce() -> Result<std::path::PathBuf>,
+) -> Result<()> {
     if verdict == Verdict::No {
         return no(task, id, note);
     }
-    task.transaction(|tx| {
+    let publishes = task.transaction(|tx| {
         record_verdict(&mut tx.state, id, verdict, note.clone(), crate::log::now())?;
+        let publishes = verdict == Verdict::Yes && tx.state.publish;
         let told = match verdict {
+            Verdict::Yes if publishes => format!("The user said Yes to slice {id}: what builds on it may start. devAgentics is publishing it to the pull request; its link comes to your inbox: do not call open_prs for it."),
             Verdict::Yes => format!("The user said Yes to slice {id}: what builds on it may start."),
             _ => format!(
                 "The user said Change to slice {id}: {}. Add one small follow-up slice for it right after {id} (amend: a milestone with slice.follows_change {id} that depends on {id}); it is yours to approve, and nothing done is reset.",
@@ -920,8 +934,27 @@ pub fn verdict(task: &Task, id: &str, verdict: Verdict, note: Option<String>) ->
             None,
             &format!("the user said {verdict:?} to slice {id}"),
         );
-        Ok(())
-    })
+        Ok(publishes)
+    })?;
+    if publishes {
+        // The verdict is saved: a publish that cannot start is only told.
+        let started = command().and_then(|command| {
+            crate::prs::publish_in_background(task, &command.display().to_string())
+        });
+        if let Err(error) = started {
+            task.transaction(|tx| {
+                let why =
+                    format!("publishing after the Yes to slice {id} could not start: {error:#}");
+                tx.state.say(
+                    LEADER,
+                    format!("{why}. Tell the user; open_prs publishes when they ask."),
+                );
+                tx.log(Kind::Pr, None, None, &why);
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
 }
 
 /// The user turns validated slices on or off for this task. On, every
@@ -949,13 +982,13 @@ pub fn set_enabled(task: &Task, on: bool) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::execution::{CheckCard, Milestone, Slice};
 
     /// Four visible slices, one item each: M02 builds on M01; M03 and M04
     /// stand alone.
-    fn state() -> State {
+    pub(crate) fn state() -> State {
         let mut app = crate::execution::tests::baseline();
         let item = app.items["S01-B01"].clone();
         app.milestones.clear();
@@ -998,7 +1031,7 @@ mod tests {
         hold(state, &state.application, item)
     }
 
-    fn say(state: &mut State, id: &str, verdict: Verdict) {
+    pub(crate) fn say(state: &mut State, id: &str, verdict: Verdict) {
         let record = state.slices.entry(id.into()).or_default();
         let round = record.round;
         record.verdicts.push(VerdictRecord {
@@ -1397,6 +1430,76 @@ mod tests {
         );
         assert!(choice_of(true, None, true).is_err());
         assert!(choice_of(false, None, false).is_err());
+    }
+
+    /// A started task whose plan is `state()`'s slices, M01's card shown.
+    fn checked_task(directory: &tempfile::TempDir, publish: bool) -> Task {
+        let (_home, _devws, task, _repo) = crate::board::tests::started(directory);
+        task.transaction(|tx| {
+            tx.state.application = state().application;
+            tx.state.validated_slices = true;
+            tx.state.publish = publish;
+            tx.state.slices.entry("M01".into()).or_default().card_at = Some(1);
+            Ok(())
+        })
+        .unwrap();
+        task
+    }
+
+    fn told_leader(task: &Task) -> String {
+        task.state()
+            .unwrap()
+            .queue
+            .iter()
+            .filter(|message| message.to == LEADER)
+            .map(|message| message.text.clone())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn a_yes_publishes_in_the_background_when_the_task_publishes() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let task = checked_task(&directory, true);
+        verdict_publishing(&task, "M01", Verdict::Yes, None, || Ok("true".into())).unwrap();
+        assert!(
+            task.state()
+                .unwrap()
+                .background_runs
+                .contains_key("publish")
+        );
+        assert!(
+            told_leader(&task).contains("do not call open_prs for it"),
+            "{}",
+            told_leader(&task)
+        );
+
+        let directory = tempfile::TempDir::new().unwrap();
+        let quiet = checked_task(&directory, false);
+        verdict_publishing(&quiet, "M01", Verdict::Yes, None, || {
+            panic!("a task that does not publish never asks for the program")
+        })
+        .unwrap();
+        assert!(quiet.state().unwrap().background_runs.is_empty());
+        assert!(!told_leader(&quiet).contains("publishing"));
+    }
+
+    #[test]
+    fn a_yes_is_kept_when_its_publish_cannot_start() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let task = checked_task(&directory, true);
+        verdict_publishing(&task, "M01", Verdict::Yes, None, || {
+            Err(anyhow::anyhow!("no program"))
+        })
+        .unwrap();
+        let state = task.state().unwrap();
+        assert!(validated(&state, "M01"), "the verdict is saved");
+        assert!(state.background_runs.is_empty());
+        assert!(
+            told_leader(&task).contains("could not start: no program"),
+            "{}",
+            told_leader(&task)
+        );
     }
 
     #[test]

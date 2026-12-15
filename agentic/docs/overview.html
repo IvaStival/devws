@@ -209,7 +209,7 @@ footer { color: var(--muted); font-size: 0.85rem; border-top: 1px solid var(--ru
       <li><div class="stage"><h3>Review</h3><p>The lane merged onto the task branch is checked on the whole suite, then a code-reviewer approves that exact revision.</p><div class="code">reviews::request · integration::candidate · reviews::submit</div></div></li>
       <li><div class="stage"><h3>Accept</h3><p>The approved candidate merges, the merge is recorded, and the plan and decisions are committed to the repo.</p><div class="code">orders::accept_step · integration::merge · history::save</div></div></li>
       <li class="yours"><div class="stage"><h3>Validation<span class="tag">you check</span></h3><p>The milestone is validated on the integrated code, with what it did not verify. The slice's check card goes to you: what to open, at most 5 steps, what you should see.</p><div class="code">milestones::validate · slices::verdict</div></div></li>
-      <li><div class="stage"><h3>Pull requests</h3><p>Every step accepted: one draft PR per repo, each linking the others, with a Not verified section.</p><div class="code">prs::open_prs</div></div></li>
+      <li><div class="stage"><h3>Pull requests</h3><p>Each slice you say Yes to: one draft PR per repo against main, each linking the others, with Progress and Not verified sections; ready when everything is done.</p><div class="code">prs::publish</div></div></li>
     </ol>
     <div class="branches">
       <div class="branch yes"><b>Yes</b><p>Work that builds on the slice may start.</p></div>

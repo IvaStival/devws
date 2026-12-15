@@ -463,6 +463,10 @@ enum TaskAction {
     /// You work this task in validated slices (on): small slices you check
     /// before what builds on them starts; or as milestones as before (off)
     Slices { task: String, switch: Switch },
+    /// devAgentics pushes the branch and updates the draft pull request to
+    /// main by itself, on each slice's Yes and whenever the leader is asked
+    /// (on); or only with your approval each time (off)
+    Publish { task: String, switch: Switch },
     /// Prefer direct CLI reads for a reviewed leader on any program
     LeaderCli { task: String, switch: Switch },
     /// Your agents compact their conversation once it fills this share of
@@ -1030,6 +1034,18 @@ fn run() -> Result<()> {
                         "Validated slices are on: the leader plans the remaining work as slices you check."
                     } else {
                         "Validated slices are off: milestones work as before."
+                    }
+                );
+            }
+            TaskAction::Publish { task, switch } => {
+                let on = matches!(switch, Switch::On);
+                prs::set_publish(&open(&task)?, on)?;
+                println!(
+                    "{}",
+                    if on {
+                        "Publishing is on: each slice's Yes pushes the branch and updates the draft pull request."
+                    } else {
+                        "Publishing is off: the leader asks your approval before each push."
                     }
                 );
             }
