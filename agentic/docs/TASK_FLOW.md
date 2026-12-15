@@ -12,7 +12,7 @@ pages go deeper into each part.
 ```mermaid
 flowchart TB
     accTitle: A task from the workspace to the pull requests
-    accDescr: The workspace starts and the leader learns the project. A planner interviews you and proposes the baseline, which you approve. The leader sets up the runner, checks and lanes, then starts agents and gives orders. A worker executes, checkpoints, checks and reports. The merge candidate is checked and reviewed, then accepted and merged. When a slice's items are merged you check it: Yes lets dependent work start, Change adds a follow-up slice, No reverts it. When every step is accepted, draft pull requests open.
+    accDescr: The workspace starts and the leader learns the project. A planner interviews you and proposes the baseline, which you approve. The leader sets up the runner, checks and lanes, then starts agents and gives orders. A worker executes, checkpoints, checks and reports. The merge candidate is checked and reviewed, then accepted and merged. When a slice's items are merged you check it: Yes lets dependent work start, Change adds a follow-up slice, No reverts it. Each Yes is pushed to a draft pull request, marked ready when everything is done.
 
     start["1. Workspace<br/>devws agentic: task start, leader and board"]
     learn["2. The leader learns the project<br/>project_overview, CLAUDE.md, README, memory"]
@@ -26,7 +26,7 @@ flowchart TB
     accept["10. Accept<br/>merge onto the task branch"]
     failed["A failure<br/>diagnosis, then a new order"]
     validate["11. Validation<br/>validate_milestone, the slice's check card"]
-    prs["12. Pull requests<br/>open_prs: one draft per repo"]
+    prs["12. Pull requests<br/>one draft per repo, updated on each Yes"]
 
     start --> learn
     learn --> baseline
@@ -75,7 +75,7 @@ flowchart TB
 | 9 | Review | The merge candidate is built and its checks run in the background; a code-reviewer reads it and submits a verdict for that revision | `reviews::request`, `integration::candidate`, `reviews::submit` |
 | 10 | Accept | The approved candidate merges; the merge is recorded; the team's history is committed to the repo | `orders::accept_step`, `integration::merge`, `history::save` |
 | 11 | Validation | A milestone is validated on the integrated code, with what it didn't verify. A slice's check card goes to you: Yes, Change or No | `milestones::validate`, `slices::verdict`, `integration::revert_merges` |
-| 12 | Pull requests | Once every step is accepted: the branch is pushed and one draft PR per repo opens, each linking the others, with a Not verified section | `prs::open_prs` |
+| 12 | Pull requests | On each slice's Yes (and when you ask the leader): the branch is pushed and one draft PR per repo against main opens or is updated, each linking the others, with Progress and Not verified sections; marked ready when everything is done | `prs::publish` |
 
 A failure at stage 8, 9 or 10 is recorded with its kind, and the leader
 diagnoses it before ordering the step again. After 3 failures on the floor

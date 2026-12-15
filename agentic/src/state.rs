@@ -26,6 +26,14 @@ pub struct State {
     pub validated_slices: bool,
     /// Each slice's run: start choice, questions, verdicts (`slices.rs`).
     pub slices: std::collections::BTreeMap<String, crate::slices::Record>,
+    /// devAgentics pushes the task branch and updates its pull request by
+    /// itself: `open_prs` needs no approval and a slice's Yes publishes
+    /// (`prs.rs`). On for a new task; an older task reads it as off.
+    pub publish: bool,
+    /// A slice's Yes came while a publish ran: it publishes once more when
+    /// that one ends.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub publish_again: bool,
     /// Every step merge into the task branch, oldest first: what a slice's
     /// No reverts (`integration::revert_merges`).
     pub merges: Vec<crate::integration::MergeRecord>,

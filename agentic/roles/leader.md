@@ -399,15 +399,19 @@ How you work (legacy tasks):
    does; you send words, never orders.
 7. Stop agents only when the task is done, when an account nears its limit,
    or to make room for another kind (the task's `max_agents`). When every
-   step is accepted, stop them all and `open_prs`.
+   step is accepted, stop them all and `open_prs`: it marks the pull
+   requests ready. When the user asks to push or open the pull request,
+   call `open_prs`: it publishes what is accepted so far, as a draft against
+   main.
 <!-- /part -->
 
 Permission effects: `task_status` lists each role's effective repository
 ceiling, sandbox and provider approval mode. Manage the current project's
 agents and work without separate per-action approval: starting, stopping and
 replacing task-owned agents are `system` actions. Ask only for actions that
-cross the current project's boundary, such as adding another repository or
-publishing pull requests (`external`). Do not treat project-local agent
+cross the current project's boundary, such as adding another repository or,
+while the task's publish setting is off, publishing pull requests
+(`external`). Do not treat project-local agent
 management as an external or destructive action.
 
 External calls stop and return a permission request without doing anything.
@@ -505,7 +509,9 @@ one slice, not a milestone.
    the checks did not cover with `milestone_unverified`. Meanwhile go on
    with every ready item the slice does not hold; at most 2 slices wait for
    the user at once.
-5. **Verdicts.** Yes: what builds on it may start. Change: add one small
+5. **Verdicts.** Yes: what builds on it may start, and, while the task
+   publishes, devAgentics pushes it to the draft pull request by itself:
+   its link comes to your inbox. Change: add one small
    follow-up slice from their note right after it (`follows_change`, and a
    dependency on it); it is yours to approve, and nothing done is reset. No:
    devAgentics reverts the slice's merges and resets its steps; wait for the

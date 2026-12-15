@@ -15,7 +15,7 @@ what was not verified is said out loud.
 ```mermaid
 flowchart TB
     accTitle: How work is validated, from a slice start to the pull requests
-    accDescr: You start a visible slice with Grill me, Add a note or Go. Its items are ordered, reviewed and accepted. The leader validates the milestone on the integrated code; when its checks pass, the check card goes to you. Yes lets what builds on it start. Change adds a follow-up slice. No reverts its merges and starts it again. Design references and previews show you the front-end along the way. When every milestone is ready and every step accepted, draft pull requests open with a Not verified section.
+    accDescr: You start a visible slice with Grill me, Add a note or Go. Its items are ordered, reviewed and accepted. The leader validates the milestone on the integrated code; when its checks pass, the check card goes to you. Yes lets what builds on it start. Change adds a follow-up slice. No reverts its merges and starts it again. Design references and previews show you the front-end along the way. Each Yes is pushed to a draft pull request with a Not verified section; it is marked ready when everything is done.
 
     map["Slice map<br/>approved with the baseline"]
     start["You start the slice<br/>slices::start: Grill me, Add a note, Go"]
@@ -29,7 +29,7 @@ flowchart TB
     verdict["Your verdict<br/>slices::verdict"]
     revert["No: merges reverted<br/>integration::revert_merges"]
     followup["Change: follow-up slice<br/>follows_change"]
-    prs["Draft pull requests<br/>prs::open_prs, Not verified"]
+    prs["Draft pull request, updated on each Yes<br/>prs::publish, Not verified"]
 
     map --> start
     start --> hold
@@ -110,7 +110,7 @@ evidence.
 | `milestone_unverified` | The leader records what a milestone's checks did not verify (not run on the target platform, a mock's limits). `[]` clears it | `milestones::set_unverified` |
 | Storage | `State.milestone_unverified`, by milestone | `state.rs` |
 | Check card | Shown as "Not verified by the checks" | `slices::cards` |
-| Pull requests | A `## Not verified` section in each one, added once | `prs::open_prs` |
+| Pull requests | A `## Not verified` section in each one, added once | `prs::publish` |
 
 No real task has recorded one yet, so this example is illustrative. The
 leader calls `application_workflow` with `action: milestone_unverified`:
@@ -514,18 +514,32 @@ after you approve that exact call (`preview.rs`):
 
 ## Draft pull requests
 
-`prs::open_prs` (the leader's `open_prs`, an external action you approve):
+`prs::publish` runs on the leader's `open_prs` and, while the task's
+`publish` setting is on (the default for a new task), after each slice's Yes
+in the background (`prs::publish_in_background`). With `publish` off,
+`open_prs` is an external action you approve and a Yes publishes nothing.
 
-1. Refused while the runner is unverified, and, in a reviewed task, unless
-   there are milestones and each one is `milestones::ready`.
-1. Refused unless every step is `accepted` and every repo's task worktree is
-   clean.
-1. For each repo: `git push -u origin <branch>`, then `gh pr view`, else
-   `gh pr create --draft --fill`. A second run keeps the existing PR.
+1. Refused while the runner is unverified, before any step is `accepted`,
+   and while a repo's task worktree has uncommitted changes.
+1. For each repo: `git push -u origin <branch>`, never forced: a remote that
+   moved fails with git's reason, for you to sort out. Then `gh pr view`,
+   else `gh pr create --draft --base <default branch> --fill`, the default
+   branch from `gh repo view` (main when it says nothing). A second run keeps
+   the existing PR.
 1. With more than one repo, each PR's body links the others ("Part of the
-   task … with").
+   task … with"), once.
 1. The `## Not verified` section from `State.milestone_unverified` is added
    to each PR once.
+1. A `## Progress` section between `<!-- devagentics:status -->` markers
+   lists each slice and its status (each step, in a task without slices),
+   rewritten on every publish.
+1. Once everything is done, each draft is marked ready (`gh pr ready`), and
+   never set back to draft. Done means every slice checked (a Change once its
+   follow-up is planned); without slices, every step accepted and, in a
+   reviewed task, every milestone `milestones::ready`.
+
+A background publish tells the leader the links or why it failed; a Yes
+during one publishes again when it ends (`State.publish_again`).
 
 `gh` can be replaced with `DEVAGENTICS_GH` (`prs::gh_command`). Opening a PR
 never tags, publishes or deploys.
