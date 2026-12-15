@@ -727,6 +727,34 @@ refresh_states() {
   ) </dev/null >/dev/null 2>&1 &
 }
 
+# <all rows> <matched rows>: the matched rows, with the heading of every repo
+# one of whose workspaces matched put back above it. A search can match a
+# workspace by what only its row shows (agent, editor, branch); without its
+# heading, its row read as one of the group above's.
+keep_repo_headings() {
+  local all="$1" matched="$2" kept="$2.kept" record key members member shown_keys=""
+  while IFS= read -r -d '' record; do
+    shown_keys="$shown_keys${record%%"$tab"*}"$'\n'
+  done < "$matched"
+  while IFS= read -r -d '' record; do
+    key="${record%%"$tab"*}"
+    if [[ $'\n'"$shown_keys" == *$'\n'"$key"$'\n'* ]]; then
+      printf '%s\0' "$record"
+      continue
+    fi
+    [[ "$key" == repo:* ]] || continue
+    # Its search text: the repo's name, then its workspaces.
+    read -r -a members <<<"${record##*"$tab"}"
+    for member in "${members[@]:1}"; do
+      if [[ $'\n'"$shown_keys" == *$'\n'"workspace:$member"$'\n'* ]]; then
+        printf '%s\0' "$record"
+        break
+      fi
+    done
+  done < "$all" > "$kept"
+  mv "$kept" "$matched"
+}
+
 # Swapped in whole, so a spinner frame never reads half of the rows. Its own
 # drafts (.$$): a redraw (--redraw) and fzf's --rows may draw at once.
 write_rows() {
@@ -751,6 +779,7 @@ write_rows() {
     fzf --filter "$picker_query" --no-sort --read0 --print0 --delimiter="$tab" --nth=2.. \
       < "$new" > "$filtered" || filter_status=$?
     [ "$filter_status" -le 1 ] || { rm -f "$new" "$filtered"; return "$filter_status"; }
+    keep_repo_headings "$new" "$filtered"
     mv "$filtered" "$new"
   fi
   # Search indexes are private to filtering. Emit only key + visible label so
@@ -912,20 +941,9 @@ go_to() {
       ;;
   esac
   [ -n "${workspace:-}" ] || return 0
+  # Its sidebar's cursor goes to its row on the switch (tmux.conf's
+  # client-session-changed hook, refresh_devws_pickers.sh --marked).
   [[ "$key" == agent:* ]] || tmux switch-client -t "$workspace" 2>/dev/null
-  point_at_own_workspace "$workspace"
-}
-
-# <workspace>: its sidebar's cursor on its own row, as each sidebar starts,
-# so it shows where you are when you get there.
-point_at_own_workspace() {
-  local pane socket position
-  IFS='|' read -r pane socket <<<"$(tmux list-panes -t "=$1:" -F '#{pane_title}|#{pane_id}|#{@devws_picker_socket}' 2>/dev/null |
-    awk -F '|' '$1 == "devws-picker" { print $2 "|" $3; exit }')"
-  [ -n "$pane" ] && [ -S "$socket" ] || return 0
-  position="$(TMUX_PANE="$pane" "$picker_script" --position "$1")"
-  [ -n "$position" ] || return 0
-  curl -s --max-time 2 --unix-socket "$socket" http://localhost -d "pos($position)" >/dev/null 2>&1
 }
 
 if [ "${1:-}" = --go ]; then
