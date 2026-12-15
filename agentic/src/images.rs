@@ -29,7 +29,29 @@ pub struct BuildRequest {
     /// Tracked files of the repo the Dockerfile copies (`backend/composer.lock`).
     #[serde(default)]
     pub context_files: Vec<String>,
+    /// Another project's committed files, as `reference.tar` in the
+    /// context: what an image takes from a project the team only reads.
+    /// Building with them needs the user's yes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_files: Option<ReferenceFiles>,
 }
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReferenceFiles {
+    /// A reference repo of the task, or `<team>/<repo>` of another team.
+    pub repo: String,
+    /// The commit to take them at; the repo's branch when left out.
+    #[serde(default)]
+    pub commit: Option<String>,
+    /// Files or folders of that commit.
+    pub paths: Vec<String>,
+    /// The folder the archive puts them under.
+    pub prefix: String,
+}
+
+/// The most files one image takes from another project.
+const REFERENCE_FILES: usize = 20_000;
 
 #[derive(Debug, Serialize)]
 pub struct Built {
@@ -41,6 +63,8 @@ pub struct Built {
     pub log: PathBuf,
     /// The end of the build output.
     pub output: String,
+    /// Files of `reference_files` the read rules kept out of the archive.
+    pub left_out: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -94,8 +118,9 @@ pub fn build_in_background(
 pub fn finish_background(task: &Task, name: &str, outcome: &Result<Built>) -> Result<()> {
     let message = match outcome {
         Ok(built) if built.success => format!(
-            "Image {name} built: {}. Put it in the runner with runner_configure; image_check runs its isolation preflight.",
-            built.image.as_deref().unwrap_or("no image ID")
+            "Image {name} built: {}. Put it in the runner with runner_configure; image_check runs its isolation preflight.{}",
+            built.image.as_deref().unwrap_or("no image ID"),
+            left_out(&built.left_out)
         ),
         Ok(built) => {
             let lines: Vec<&str> = built.output.lines().collect();
@@ -109,6 +134,22 @@ pub fn finish_background(task: &Task, name: &str, outcome: &Result<Built>) -> Re
         Err(error) => format!("Image {name} could not be built: {error:#}"),
     };
     crate::background::finish(task, &background_key(name), message)
+}
+
+fn left_out(files: &[String]) -> String {
+    if files.is_empty() {
+        return String::new();
+    }
+    format!(
+        " The read rules kept {} file(s) of reference_files out of reference.tar: {}.",
+        files.len(),
+        files
+            .iter()
+            .take(10)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
 }
 
 fn background_key(name: &str) -> String {
@@ -131,6 +172,10 @@ pub fn build(task: &Task, request: &BuildRequest) -> Result<Built> {
     }
     fs::create_dir_all(&context)?;
     copy_context(&repo.worktree, &request.context_files, &context)?;
+    let left_out = match &request.reference_files {
+        Some(files) => archive_reference(task, files, &context.join("reference.tar"))?,
+        None => Vec::new(),
+    };
     fs::write(context.join("Dockerfile"), &request.dockerfile)?;
 
     let tag = format!("devws-runner/{}:{}", tag_part(&repo.name), request.name);
@@ -172,7 +217,98 @@ pub fn build(task: &Task, request: &BuildRequest) -> Result<Built> {
         timed_out,
         output: tail(&fs::read(&log)?),
         log,
+        left_out,
     })
+}
+
+/// Writes `files`' committed files to `archive` (a tar, under its prefix)
+/// and answers the ones left out: never what the leader may not read in
+/// another project (secrets, data, dependency folders).
+fn archive_reference(task: &Task, files: &ReferenceFiles, archive: &Path) -> Result<Vec<String>> {
+    let reference = crate::reference_repos::resolve(task, &files.repo)?.with_context(|| {
+        format!(
+            "{} is neither a reference repo nor another team's repo",
+            files.repo
+        )
+    })?;
+    validate_prefix(&files.prefix)?;
+    ensure!(
+        (1..=64).contains(&files.paths.len()),
+        "reference_files takes 1–64 paths"
+    );
+    let commit = match &files.commit {
+        Some(commit) => {
+            ensure!(
+                (7..=40).contains(&commit.len())
+                    && commit
+                        .chars()
+                        .all(|character| character.is_ascii_hexdigit()),
+                "reference_files.commit must be a commit ID"
+            );
+            runner::safe_git(
+                &reference.git_dir,
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--quiet",
+                    &format!("{commit}^{{commit}}"),
+                ],
+            )
+            .with_context(|| format!("{commit} is not a commit of {}", files.repo))?
+        }
+        None => reference.commit,
+    };
+    for path in &files.paths {
+        runner::leader_unreadable(path, None)?;
+    }
+    let mut listing = vec!["ls-tree", "-r", "--name-only", commit.as_str(), "--"];
+    listing.extend(files.paths.iter().map(String::as_str));
+    let listed = runner::safe_git(&reference.git_dir, &listing)?;
+    let mut taken = Vec::new();
+    let mut left_out = Vec::new();
+    for file in listed.lines().filter(|line| !line.is_empty()) {
+        match runner::leader_unreadable(file, None) {
+            Ok(None) => taken.push(file),
+            _ => left_out.push(file.to_string()),
+        }
+    }
+    ensure!(
+        !taken.is_empty(),
+        "reference_files names no readable committed file of {} at {commit}",
+        files.repo
+    );
+    ensure!(
+        taken.len() <= REFERENCE_FILES,
+        "reference_files names {} files; at most {REFERENCE_FILES}",
+        taken.len()
+    );
+    let output = archive.to_str().context("invalid archive path")?;
+    let prefix = format!("--prefix={}/", files.prefix);
+    let mut arguments = vec![
+        "archive",
+        "--format=tar",
+        prefix.as_str(),
+        "-o",
+        output,
+        commit.as_str(),
+        "--",
+    ];
+    arguments.extend(taken);
+    runner::safe_git(&reference.git_dir, &arguments)?;
+    Ok(left_out)
+}
+
+fn validate_prefix(prefix: &str) -> Result<()> {
+    ensure!(
+        !prefix.is_empty()
+            && prefix.len() <= 64
+            && !prefix.starts_with('.')
+            && prefix
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || "-_.".contains(character)),
+        "reference_files.prefix must be one folder name (letters, digits, - _ .)"
+    );
+    Ok(())
 }
 
 /// Runs `request.command` in `request.image` on `agent`'s read-only snapshot,
@@ -358,6 +494,7 @@ mod tests {
                 repo: None,
                 dockerfile: "FROM alpine:3.20\nCOPY tool/version.txt /version.txt\n".into(),
                 context_files: vec!["tool/version.txt".into()],
+                reference_files: None,
             },
         )
         .unwrap();
@@ -368,6 +505,72 @@ mod tests {
         let _ = runner::docker(&endpoint)
             .args(["image", "rm", &built.tag])
             .output();
+    }
+
+    #[test]
+    fn an_image_takes_another_projects_committed_files_but_never_its_secrets() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, _repo) = crate::board::tests::started(&dir);
+        let other = repo();
+        commit_file(other.path(), "web/app.ts", "export {}\n", "app");
+        commit_file(other.path(), "web/.env", "KEY=secret\n", "env");
+        commit_file(other.path(), "docs/guide.md", "# guide\n", "docs");
+        let first = crate::checks::git(other.path(), &["rev-parse", "HEAD~2"])
+            .unwrap()
+            .trim()
+            .to_string();
+        crate::reference_repos::add(&task, other.path().to_str().unwrap(), "main", Some("pp"))
+            .unwrap();
+        let files = |paths: &[&str], commit: Option<&str>, prefix: &str| ReferenceFiles {
+            repo: "pp".into(),
+            commit: commit.map(str::to_string),
+            paths: paths.iter().map(|path| path.to_string()).collect(),
+            prefix: prefix.into(),
+        };
+        let archive = dir.path().join("reference.tar");
+        let listing = || {
+            let output = std::process::Command::new("tar")
+                .arg("-tf")
+                .arg(&archive)
+                .output()
+                .unwrap();
+            String::from_utf8(output.stdout).unwrap()
+        };
+
+        let left_out = archive_reference(
+            &task,
+            &files(&["web", "docs"], None, "owl-reference"),
+            &archive,
+        )
+        .unwrap();
+        assert_eq!(left_out, ["web/.env"]);
+        let names = listing();
+        assert!(names.contains("owl-reference/web/app.ts"), "{names}");
+        assert!(names.contains("owl-reference/docs/guide.md"), "{names}");
+        assert!(!names.contains(".env"), "{names}");
+
+        // At an older commit, only what it had.
+        archive_reference(&task, &files(&["web"], Some(&first), "old"), &archive).unwrap();
+        assert!(listing().contains("old/web/app.ts"));
+        assert!(!listing().contains("docs"));
+
+        for (bad, why) in [
+            (files(&["web"], None, "../up"), "prefix"),
+            (files(&["web"], Some("not-a-commit"), "x"), "commit ID"),
+            (files(&["web"], Some("abcdef1234"), "x"), "is not a commit"),
+            (
+                files(&["web/.env"], None, "x"),
+                "no readable committed file",
+            ),
+            (files(&[], None, "x"), "1–64 paths"),
+        ] {
+            let error = archive_reference(&task, &bad, &archive).unwrap_err();
+            assert!(format!("{error:#}").contains(why), "{why}: {error:#}");
+        }
+        let mut unknown = files(&["web"], None, "x");
+        unknown.repo = "nowhere".into();
+        let error = archive_reference(&task, &unknown, &archive).unwrap_err();
+        assert!(error.to_string().contains("neither a reference repo"));
     }
 
     // A build takes up to 30 minutes; run inside the leader's call it held
@@ -381,6 +584,7 @@ mod tests {
             repo: None,
             dockerfile: "FROM alpine:3.20\n".into(),
             context_files: vec![],
+            reference_files: None,
         };
         let leader_messages = || -> String {
             task.state()
@@ -420,6 +624,7 @@ mod tests {
             timed_out: false,
             log: "build.log".into(),
             output: "step 3: npm ci failed".into(),
+            left_out: vec![],
         };
         finish_background(&task, "back", &Ok(built(true))).unwrap();
         assert!(

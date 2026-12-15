@@ -44,6 +44,13 @@ pub struct Configuration {
     pub memory_mb: Option<u32>,
     #[serde(default)]
     pub cpus: Option<u32>,
+    /// A writable folder at /scratch that can run programs, of at most this
+    /// many GB, in every container: build output (a Rust target folder)
+    /// needs more room than /tmp, and runs what it builds. It takes the
+    /// user's disk, so raising it needs their yes. None: only read-only
+    /// workers keep one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scratch_gb: Option<u32>,
     /// A lane's own image, for work the main image cannot run (a PHP
     /// backend beside a Node frontend). Left out when empty, so a task
     /// without lane images keeps its evidence signatures.
@@ -85,6 +92,13 @@ impl Configuration {
 /// No container gets more than 4 GB, swap included (images.rs builds with the
 /// same): a runaway test cannot take the host's memory.
 pub const MEMORY_LIMIT_MB: u32 = 4096;
+/// The most scratch a container may get, in GB.
+pub const SCRATCH_GB: std::ops::RangeInclusive<u32> = 1..=64;
+/// A run's longest time; past `TIMEOUT_WITHOUT_USER` it needs the user's yes.
+pub const TIMEOUT_SECONDS: std::ops::RangeInclusive<u64> = 1..=3600;
+pub const TIMEOUT_WITHOUT_USER: u64 = 900;
+/// How often a running container's scratch is measured.
+const SCRATCH_CHECK: Duration = Duration::from_secs(10);
 const MEMORY_MB: std::ops::RangeInclusive<u32> = 128..=MEMORY_LIMIT_MB;
 const CPUS: std::ops::RangeInclusive<u32> = 1..=4;
 
@@ -428,9 +442,19 @@ pub fn validate_configuration(config: &Configuration) -> Result<()> {
         validate_mounts(&own.image_mounts).with_context(|| format!("lane {lane}'s mounts"))?;
     }
     ensure!(
-        (1..=900).contains(&config.timeout_seconds),
-        "runner timeout must be 1–900 seconds"
+        TIMEOUT_SECONDS.contains(&config.timeout_seconds),
+        "runner timeout must be {}–{} seconds",
+        TIMEOUT_SECONDS.start(),
+        TIMEOUT_SECONDS.end()
     );
+    if let Some(gigabytes) = config.scratch_gb {
+        ensure!(
+            SCRATCH_GB.contains(&gigabytes),
+            "runner scratch must be {}–{} GB",
+            SCRATCH_GB.start(),
+            SCRATCH_GB.end()
+        );
+    }
     ensure!(
         MEMORY_MB.contains(&config.memory_mb.unwrap_or(MEMORY_LIMIT_MB)),
         "runner memory must be {}–{} MiB",
@@ -708,9 +732,12 @@ pub fn image_check(
             image_mounts: Vec::new(),
             memory_mb: None,
             cpus: None,
+            scratch_gb: None,
             lanes: BTreeMap::new(),
         },
     };
+    // The preflight checks the image's isolation, not the runner's scratch.
+    config.scratch_gb = None;
     config.image = image.to_string();
     config.image_mounts = image_mounts.to_vec();
     probe_daemon(&config)?;
@@ -1012,8 +1039,9 @@ const SCRATCH: &str = "scratch";
 /// A read-only worker's own writable folder, kept across its commands: each
 /// command runs in a fresh container whose /tmp goes with it, so a planner
 /// proving its plan in a prototype had to rebuild the prototype every time.
-/// Its source stays read-only and it still has no network. None for a
-/// writer, which writes its own snapshot.
+/// Its source stays read-only and it still has no network. A writer gets one
+/// only with the runner's `scratch_gb`: it writes its own snapshot, but its
+/// build output (kept, so builds stay incremental) belongs outside it.
 fn scratch_for(task: &Task, agent: &str) -> Result<Option<PathBuf>> {
     let readonly = task
         .state()?
@@ -1021,7 +1049,11 @@ fn scratch_for(task: &Task, agent: &str) -> Result<Option<PathBuf>> {
         .get(agent)
         .context("worker source missing")?
         .readonly;
-    if !readonly {
+    let configured = task
+        .state()?
+        .runner
+        .is_some_and(|runner| runner.scratch_gb.is_some());
+    if !readonly && !configured {
         return Ok(None);
     }
     let folder = task.dir().join("workers").join(agent).join(SCRATCH);
@@ -1029,19 +1061,48 @@ fn scratch_for(task: &Task, agent: &str) -> Result<Option<PathBuf>> {
     Ok(Some(folder))
 }
 
-fn mount_scratch(arguments: &mut Vec<String>, folder: &Path) -> Result<()> {
+fn mount_scratch(arguments: &mut Vec<String>, folder: &Path, sized: bool) -> Result<()> {
     let folder = folder.canonicalize()?;
     let path = folder.to_str().context("invalid scratch path")?;
     ensure!(!path.contains(','), "invalid Docker scratch mount");
-    arguments.splice(
-        2..2,
-        [
-            "--mount".into(),
-            format!("type=bind,src={path},dst=/scratch"),
-            "--env=DEVAGENTICS_SCRATCH=/scratch".into(),
-        ],
+    let mut mount = vec![
+        "--mount".into(),
+        format!("type=bind,src={path},dst=/scratch"),
+        "--env=DEVAGENTICS_SCRATCH=/scratch".into(),
+    ];
+    // /tmp stays small and noexec; a sized scratch is where temporary
+    // files (and the programs a build makes) go instead.
+    if sized {
+        mount.push("--env=TMPDIR=/scratch".into());
+    }
+    arguments.splice(2..2, mount);
+    Ok(())
+}
+
+/// Refuses a run when the disk under `folder` has less free than its
+/// scratch may take: a build filling the disk fails everything else too.
+fn ensure_free(folder: &Path, gigabytes: u32) -> Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(folder.as_os_str().as_bytes())?;
+    let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
+    ensure!(
+        unsafe { libc::statvfs(path.as_ptr(), &mut stats) } == 0,
+        "could not read the free disk of {}",
+        folder.display()
+    );
+    // The fields are u64 on Linux but narrower on macOS.
+    #[allow(clippy::useless_conversion)]
+    let free = u64::from(stats.f_bavail) * u64::from(stats.f_frsize);
+    ensure!(
+        free >= gigabytes_in_bytes(gigabytes),
+        "the disk has {} GB free, less than the runner's scratch of {gigabytes} GB",
+        free / gigabytes_in_bytes(1)
     );
     Ok(())
+}
+
+fn gigabytes_in_bytes(gigabytes: u32) -> u64 {
+    u64::from(gigabytes) << 30
 }
 
 fn snapshot(
@@ -1769,9 +1830,41 @@ fn run_container_capture(
     ensure!(command.len() <= 64 * 1024, "command too large");
     let name = format!("devagentics-{}", &token()?[..20]);
     let mut arguments = docker_arguments(config, source, readonly, &name, command)?;
-    if let Some(folder) = scratch {
-        mount_scratch(&mut arguments, folder)?;
+    // A container without its own kept scratch gets one for this run only,
+    // beside its source, when the runner gives every container one.
+    let own_scratch = match (scratch, config.scratch_gb) {
+        (None, Some(_)) => {
+            let parent = source.parent().context("snapshot has no folder")?;
+            let folder = parent.join(format!("scratch-{name}"));
+            fs::create_dir_all(&folder)?;
+            Some(folder)
+        }
+        _ => None,
+    };
+    let scratch = scratch.or(own_scratch.as_deref());
+    let outcome = (|| {
+        if let Some(folder) = scratch {
+            if let Some(gigabytes) = config.scratch_gb {
+                ensure_free(folder, gigabytes)?;
+            }
+            mount_scratch(&mut arguments, folder, config.scratch_gb.is_some())?;
+        }
+        run_arguments(config, &name, arguments, artifacts, scratch, capture)
+    })();
+    if let Some(folder) = &own_scratch {
+        remove_tree(folder)?;
     }
+    outcome
+}
+
+fn run_arguments(
+    config: &Configuration,
+    name: &str,
+    mut arguments: Vec<String>,
+    artifacts: Option<&Path>,
+    scratch: Option<&Path>,
+    capture: Option<(fs::File, fs::File)>,
+) -> Result<(Output, Option<[bool; 2]>)> {
     if let Some(artifacts) = artifacts {
         let artifacts = artifacts.canonicalize()?;
         let path = artifacts.to_str().context("invalid isolated result path")?;
@@ -1806,15 +1899,27 @@ fn run_container_capture(
     let stderr = std::thread::spawn(move || drain(stderr, stderr_file));
     let started = Instant::now();
     let mut timed_out = false;
+    let mut overflowed = None;
+    let mut measured = Instant::now();
+    let limit = config.scratch_gb.zip(scratch);
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
         }
-        if started.elapsed() > Duration::from_secs(config.timeout_seconds) {
-            timed_out = true;
+        let too_long = started.elapsed() > Duration::from_secs(config.timeout_seconds);
+        if let Some((gigabytes, folder)) = limit
+            && measured.elapsed() >= SCRATCH_CHECK
+        {
+            measured = Instant::now();
+            if size(folder) > gigabytes_in_bytes(gigabytes) {
+                overflowed = Some(gigabytes);
+            }
+        }
+        if too_long || overflowed.is_some() {
+            timed_out = too_long;
             let _ = child.kill();
             let _ = docker(&endpoint)
-                .args(["rm", "--force", &name])
+                .args(["rm", "--force", name])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .status();
@@ -1825,12 +1930,17 @@ fn run_container_capture(
     let (stdout, stdout_truncated) = stdout
         .join()
         .map_err(|_| anyhow::anyhow!("container output reader failed"))?;
-    let (stderr, stderr_truncated) = stderr
+    let (mut stderr, stderr_truncated) = stderr
         .join()
         .map_err(|_| anyhow::anyhow!("container error reader failed"))?;
+    if let Some(gigabytes) = overflowed {
+        stderr.push_str(&format!(
+            "\ndevagentics: stopped: /scratch used more than {gigabytes} GB, the runner's scratch_gb"
+        ));
+    }
     Ok((
         Output {
-            success: status.success() && !timed_out,
+            success: status.success() && !timed_out && overflowed.is_none(),
             stdout,
             stderr,
             timed_out,
@@ -2845,6 +2955,60 @@ pub mod tests {
     }
 
     #[test]
+    fn a_sized_scratch_reaches_writers_and_takes_temporary_files() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let (task, repo) = with_runner(&directory);
+        prepare(&task, "hammer-1", repo.path(), false).unwrap();
+        task.transaction(|tx| {
+            tx.state.runner.as_mut().unwrap().scratch_gb = Some(2);
+            Ok(())
+        })
+        .unwrap();
+
+        let folder = scratch_for(&task, "hammer-1").unwrap().unwrap();
+        assert!(folder.is_dir(), "a writer keeps its build output there");
+
+        let mut arguments = vec!["run".to_string(), "image".into()];
+        mount_scratch(&mut arguments, &folder, true).unwrap();
+        assert!(arguments.contains(&"--env=TMPDIR=/scratch".to_string()));
+        let mount = arguments
+            .iter()
+            .find(|argument| argument.ends_with("dst=/scratch"))
+            .unwrap();
+        assert!(!mount.contains("noexec"), "what a build makes runs there");
+    }
+
+    #[test]
+    fn scratch_and_timeout_stay_within_their_bounds() {
+        let mut config = configuration();
+        for (gigabytes, valid) in [(1, true), (64, true), (0, false), (65, false)] {
+            config.scratch_gb = Some(gigabytes);
+            assert_eq!(
+                validate_configuration(&config).is_ok(),
+                valid,
+                "{gigabytes} GB"
+            );
+        }
+        config.scratch_gb = None;
+        for (seconds, valid) in [(3600, true), (3601, false), (0, false)] {
+            config.timeout_seconds = seconds;
+            assert_eq!(
+                validate_configuration(&config).is_ok(),
+                valid,
+                "{seconds} s"
+            );
+        }
+    }
+
+    #[test]
+    fn a_scratch_bigger_than_the_free_disk_is_refused() {
+        let directory = tempfile::TempDir::new().unwrap();
+        ensure_free(directory.path(), 1).unwrap();
+        let error = ensure_free(directory.path(), u32::MAX).unwrap_err();
+        assert!(error.to_string().contains("less than the runner's scratch"));
+    }
+
+    #[test]
     fn a_read_only_worker_keeps_a_scratch_folder_across_its_commands() {
         // Each command runs in a fresh container whose /tmp goes with it: a
         // planner proving its plan rebuilt its prototype copy every command.
@@ -2861,7 +3025,7 @@ pub mod tests {
         );
 
         let mut arguments = vec!["run".to_string(), "--rm".into(), "image".into()];
-        mount_scratch(&mut arguments, &folder).unwrap();
+        mount_scratch(&mut arguments, &folder, false).unwrap();
         let mount = format!(
             "type=bind,src={},dst=/scratch",
             folder.canonicalize().unwrap().display()
@@ -3216,6 +3380,7 @@ pub mod tests {
             image_mounts: vec![],
             memory_mb: None,
             cpus: None,
+            scratch_gb: None,
             lanes: BTreeMap::new(),
         }
     }
@@ -3436,6 +3601,7 @@ mod docker_tests {
             image_mounts: vec![],
             memory_mb: None,
             cpus: None,
+            scratch_gb: None,
             lanes: BTreeMap::new(),
         }
     }
@@ -4097,6 +4263,40 @@ mod docker_tests {
             fs::read_to_string(repo.path().join("data/users.sqlite")).unwrap(),
             "protected fixture\n"
         );
+    }
+    #[test]
+    #[ignore = "requires explicit local Docker image"]
+    fn a_run_gets_a_scratch_that_runs_programs_and_is_stopped_past_its_size() {
+        let root = tempfile::TempDir::new().unwrap();
+        let source = root.path().join("source");
+        fs::create_dir(&source).unwrap();
+        let mut config = config();
+        config.scratch_gb = Some(1);
+        let output = run_container(
+            &config,
+            &source,
+            true,
+            "printf '#!/bin/sh\\necho ran' > /scratch/tool && chmod +x /scratch/tool && /scratch/tool && test \"$TMPDIR\" = /scratch",
+        )
+        .unwrap();
+        assert!(output.success, "{}", output.stderr);
+        assert_eq!(output.stdout.trim(), "ran");
+        assert_eq!(
+            fs::read_dir(root.path()).unwrap().count(),
+            1,
+            "the run's scratch goes with it"
+        );
+
+        config.timeout_seconds = 120;
+        let output = run_container(
+            &config,
+            &source,
+            true,
+            "dd if=/dev/zero of=/scratch/big bs=1M count=1200 2>/dev/null; sleep 60",
+        )
+        .unwrap();
+        assert!(!output.success && !output.timed_out);
+        assert!(output.stderr.contains("/scratch used more than 1 GB"));
     }
     #[test]
     #[ignore = "requires explicit local Docker image"]
