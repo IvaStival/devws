@@ -165,6 +165,26 @@ fn tools() -> Vec<Value> {
             &["repo"],
         ),
         tool(
+            "add_reference_repo",
+            "Give the team another project to read, never to write: a folder, owner/repo or a URL, at a branch. read_file, search_code, git_log and git_diff then read it with repo set to its name, and workers with reference_read and reference_search. To reuse its code, a worker reads it there and writes its own version in this project.",
+            json!({
+                "spec": text("A folder with a git repo, owner/repo or a URL"),
+                "branch": text("The branch to read"),
+                "name": text("Its name for repo; the spec's last part by default"),
+                "approval_id": text("One-use approval request ID, only after explicit user approval"),
+            }),
+            &["spec", "branch"],
+        ),
+        tool(
+            "message_team",
+            "Send words to the leader of another team on this machine (task_status lists other_teams): it reads them in its inbox and answers with message_team. Words only: what its team does is its leader's choice. Ask a question, give what it asked for, or point at a file it can read (repo \"<your task>/<repo>\"). Its repos you read yourself, with repo \"<team>/<repo>\".",
+            json!({
+                "team": text("The other team's task id"),
+                "text": text("The message"),
+            }),
+            &["team", "text"],
+        ),
+        tool(
             "memory_save",
             "Save a note in the team's memory for whoever comes after you (the next leader, a replacing agent): a decision and why, a gotcha, a handoff (what you were doing, what you decided, what comes next), a finding, or knowledge of an area of the code (how it works, its key files, conventions, traps, how to test it), which goes with every order there so workers do not read it all again. Keep it short; the task's state is already exact in task_status.",
             json!({
@@ -341,7 +361,7 @@ fn tools() -> Vec<Value> {
             json!({
                 "path": text("The path from the repo's root"),
                 "at": text("Where: task (the task branch, default), lane:<name>, an order (o123: its own changes) or a commit"),
-                "repo": text("The repo; the first by default"),
+                "repo": text("The repo; the first by default. A reference repo or another team's (<team>/<repo>, task_status lists them) reads its branch, without at"),
                 "start": { "type": "integer", "description": "The first line (1 by default)" },
                 "lines": { "type": "integer", "description": "How many lines (300 by default, at most 1500)" },
             }),
@@ -353,7 +373,7 @@ fn tools() -> Vec<Value> {
             json!({
                 "pattern": text("What to find (fixed text unless regex)"),
                 "at": text("Where: task (the task branch, default), lane:<name>, an order (o123: its own changes) or a commit"),
-                "repo": text("The repo; the first by default"),
+                "repo": text("The repo; the first by default. A reference repo or another team's (<team>/<repo>, task_status lists them) reads its branch, without at"),
                 "glob": text("Only paths matching this glob (backend/**/*.php)"),
                 "regex": { "type": "boolean", "description": "The pattern is an extended regular expression" },
             }),
@@ -364,7 +384,7 @@ fn tools() -> Vec<Value> {
             "The commits of the task branch, a lane or an order (its own), newest first.",
             json!({
                 "at": text("Where: task (the task branch, default), lane:<name>, an order (o123: its own changes) or a commit"),
-                "repo": text("The repo; the first by default"),
+                "repo": text("The repo; the first by default. A reference repo or another team's (<team>/<repo>, task_status lists them) reads its branch, without at"),
                 "path": text("Only commits that touched this path"),
                 "limit": { "type": "integer", "description": "How many (20 by default, at most 100)" },
             }),
@@ -375,7 +395,7 @@ fn tools() -> Vec<Value> {
             "What changed: an order's work (at=o123), a lane against the task branch (at=lane:back), or between from and to. Files you may not read are only counted.",
             json!({
                 "at": text("Where: task (the task branch, default), lane:<name>, an order (o123: its own changes) or a commit"),
-                "repo": text("The repo; the first by default"),
+                "repo": text("The repo; the first by default. A reference repo or another team's (<team>/<repo>, task_status lists them) reads its branch, without at"),
                 "from": text("Compare from this (same names as at)"),
                 "to": text("Compare to this (same names as at)"),
                 "path": text("Only this path"),
@@ -436,7 +456,7 @@ fn tools() -> Vec<Value> {
 fn effect(name: &str) -> Option<Effect> {
     match name {
         "application_workflow" => Some(Effect::System),
-        "add_repo" | "open_prs" => Some(Effect::External),
+        "add_repo" | "add_reference_repo" | "open_prs" => Some(Effect::External),
         "stop_agent" => Some(Effect::System),
         "set_usage_limit_approval"
         | "allow_attempts"
@@ -473,6 +493,7 @@ fn effect(name: &str) -> Option<Effect> {
         | "switch_leader"
         | "pair"
         | "reset_seat"
+        | "message_team"
         | "authorize_action" => Some(Effect::System),
         _ => None,
     }
@@ -939,6 +960,25 @@ impl Server<'_> {
                     repo.name,
                     repo.worktree.display(),
                     repo.name
+                ))
+            }
+            "add_reference_repo" => {
+                let added = crate::reference_repos::add(
+                    self.task,
+                    &string(arguments, "spec")?,
+                    &string(arguments, "branch")?,
+                    optional_string(arguments, "name").as_deref(),
+                )?;
+                Ok(format!(
+                    "Added the reference repo {} at {}, read-only: pass repo \"{}\" to read_file, search_code, git_log and git_diff, and give workers that name for reference_read and reference_search.",
+                    added.name, added.branch, added.name
+                ))
+            }
+            "message_team" => {
+                let team = string(arguments, "team")?;
+                crate::reference_repos::message(self.task, &team, &string(arguments, "text")?)?;
+                Ok(format!(
+                    "Sent to the leader of team {team}: its answer comes to your inbox."
                 ))
             }
             "pause_task" => {
@@ -1982,6 +2022,8 @@ mod tests {
                 "spawn_agent",
                 "add_lane",
                 "add_repo",
+                "add_reference_repo",
+                "message_team",
                 "memory_save",
                 "memory_search",
                 "probe_worker",
@@ -2364,6 +2406,36 @@ mod tests {
         let (failed, text) = f.call("spawn_agent", json!({"role":"planner"}));
         assert!(!failed && text.contains("Started planner-2"), "{text}");
         assert!(f.task.state().unwrap().permissions.is_empty());
+    }
+
+    #[test]
+    fn a_reference_repo_needs_the_users_approval_and_a_message_to_a_team_does_not() {
+        let f = fixture();
+        let other = crate::checks::tests::repo();
+        let spec = other.path().to_str().unwrap().to_string();
+        let arguments = json!({"spec": spec, "branch": "main", "name": "upstream"});
+        let (failed, text) = f.call("add_reference_repo", arguments.clone());
+        assert!(!failed && text.contains("No action was taken"), "{text}");
+        assert!(f.task.config().unwrap().reference_repos.is_empty());
+        let request = f.task.state().unwrap().permissions[0].id.clone();
+        f.call(
+            "authorize_action",
+            json!({"request":request,"approved":true}),
+        );
+        let mut approved = arguments;
+        approved["approval_id"] = json!(request);
+        let (failed, text) = f.call("add_reference_repo", approved);
+        assert!(!failed && text.contains("repo \"upstream\""), "{text}");
+        let (failed, text) = f.call("read_file", json!({"path": ".", "repo": "upstream"}));
+        assert!(!failed && text.contains("reference upstream"), "{text}");
+
+        let (failed, text) = f.call("message_team", json!({"team": "feat-y", "text": "hi"}));
+        assert!(failed && text.contains("no team feat-y"), "{text}");
+        assert_eq!(
+            f.task.state().unwrap().permissions.len(),
+            1,
+            "messages need no approval"
+        );
     }
 
     #[test]

@@ -241,6 +241,8 @@ the ones `worker_operation` counts.
 | `graph` | everyone, when the code graph is on | Questions about the code: a reviewer's are about the candidate commit, others' about their lane's head | `graph::answer`, `graph_source` |
 | `memory_save` | everyone | A note (`decision`, `gotcha`, `handoff`, `finding`, `knowledge` with its `area`) about its step unless it names one | `memory_action`, `notes::save` |
 | `memory_search` | everyone | The task's notes matching `query`, at most 5 | `notes::search` |
+| `reference_read` | everyone | A file or folder of a reference repo (`repo`, `path`), committed at its branch, under the leader's read rules; nothing is ever written to it | `code_access::read_file` |
+| `reference_search` | everyone | Lines of a reference repo matching `pattern` (`glob`, `regex` optional) | `code_access::search_code` |
 | `image_build`, `image_try`, `image_check` | the `infra` role | Builds an image (with network, capped), tries a command in an image on its read-only snapshot, runs the isolation preflight on an image | `images::build`, `images::try_image`, `images::check` |
 
 A review's range is `target...source`: the whole step, not only its last

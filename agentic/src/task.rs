@@ -88,6 +88,9 @@ pub struct TaskConfig {
     /// How long a reviewer may stay quiet on a pending review (`reviews.rs`).
     #[serde(default, skip_serializing_if = "crate::reviews::Settings::is_default")]
     pub reviews: crate::reviews::Settings,
+    /// Other projects the team reads and never writes (`reference_repos.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reference_repos: Vec<crate::reference_repos::ReferenceRepo>,
 }
 
 /// `[budget]` in task.toml. At 80% of a limit the leader is told; at the
@@ -190,6 +193,20 @@ impl Task {
 
     pub fn dir(&self) -> &PathBuf {
         &self.dir
+    }
+
+    /// Another task of the same home, by its id.
+    pub fn sibling(&self, id: &str) -> Result<Self> {
+        let valid = !id.is_empty()
+            && id
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || character == '-');
+        anyhow::ensure!(valid, "{id:?} is not a task id");
+        let dir = self.dir.parent().context("the tasks folder")?.join(id);
+        if !dir.join("task.toml").is_file() {
+            anyhow::bail!("no task named {id}");
+        }
+        Ok(Self { dir })
     }
 
     pub fn config(&self) -> Result<TaskConfig> {
@@ -344,6 +361,7 @@ mod tests {
             budget: Default::default(),
             router: Default::default(),
             reviews: Default::default(),
+            reference_repos: Vec::new(),
             repos: vec![Repo {
                 name: "app".to_string(),
                 worktree: "/work/app-feat-login".into(),

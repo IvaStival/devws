@@ -49,6 +49,23 @@ fn is_sha(text: &str) -> bool {
 /// (`o123`: its base..head) or a commit. Nothing else, so nothing reaches git
 /// as an option.
 fn resolve(task: &Task, at: Option<&str>, repo: Option<&str>) -> Result<Source> {
+    if let Some(name) = repo
+        && let Some(reference) = crate::reference_repos::resolve(task, name)?
+    {
+        ensure!(
+            at.is_none_or(|at| at == "task"),
+            "{name} is read-only and reads its branch: leave at out"
+        );
+        // Another project's runner rules are not this task's: only the
+        // built-in ones apply (never secrets, data or protected paths).
+        return Ok(Source {
+            worktree: reference.git_dir,
+            commit: reference.commit,
+            base: None,
+            label: reference.label,
+            config: None,
+        });
+    }
     let config = task.config()?;
     let state = task.state()?;
     let pick = |name: Option<&str>| {

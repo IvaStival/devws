@@ -729,7 +729,7 @@ only appended to.
 | `spawn` | An agent starts |
 | `stop` | An agent stops, or old workers are cleaned up |
 | `pause` | The task pauses or resumes |
-| `repo` | A repo or a lane is added or changed |
+| `repo` | A repo, a reference repo or a lane is added or changed |
 | `delivered` | A message reaches an agent |
 | `lost` | An agent's pane goes, or it stops without reporting |
 | `escalate` | The leader asks you something |
@@ -739,6 +739,7 @@ only appended to.
 | `leader` | The leader's program is chosen or changes |
 | `memory` | A note is saved in ai-memory, or saving fails |
 | `budget` | The team nears or reaches its budget |
+| `team` | A leader messages another team's leader (`reference_repos::message`) |
 
 ```json
 {"at": 1796258923, "kind": "spawn", "agent": "planner-1", "text": "planner in app on claude / default model"}

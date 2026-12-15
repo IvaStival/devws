@@ -316,6 +316,8 @@ tool labelled.
 | `stop_agent` | system | Ends a task-owned agent; its worktree is free | `Team::stop_agent` |
 | `add_lane` | system | A new lane worktree and branch | `lanes::add` |
 | `add_repo` | external | Another repo on the task branch | `Team::add_repo` |
+| `add_reference_repo` | external | Another project to read, never write: a folder, `owner/repo` or a URL at a branch; the read tools take its name as `repo` | `reference_repos::add` |
+| `message_team` | system | Words to another team's leader on this machine (`task_status` lists `other_teams`), in its inbox; logged in both tasks as `team`. Its repos read as `<team>/<repo>` | `reference_repos::message`, `reference_repos::teams` |
 | `send_order` | system | One order to one agent, with the step's and area's knowledge appended; after a failure, a `diagnosis` | `orders::send_order` |
 | `amend_order` | system | Widens an open order's allowed files, keeping its id | `orders::amend` |
 | `answer_question` | system | Answers a worker's question | `questions::answer` |
@@ -352,7 +354,7 @@ tool labelled.
 
 ### External calls
 
-An external call (`add_repo`, `open_prs`, and the `application_workflow`
+An external call (`add_repo`, `add_reference_repo`, `open_prs`, and the `application_workflow`
 actions `provision_roles`, `preview_start`, and a `runner_configure` that
 changes `docker_host`, see `Server::leaves_project`) first takes no action.
 `Server::authorized_call` records a pending permission request and answers

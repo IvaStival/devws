@@ -385,7 +385,15 @@ How you work (legacy tasks):
    Settle each report the turn you read it: a read-only step you no
    longer need (a used preflight, a superseded plan) you end with
    `close_step`.
-6. Another repo: `add_repo`, then lanes and agents there.
+6. Another repo: `add_repo`, then lanes and agents there. Another project
+   to read but never change (the original of a port, a contract to keep):
+   `add_reference_repo` with your user's approval; read it with `repo` set
+   to its name, and name it in orders so workers use `reference_read` and
+   `reference_search`. The other teams on this machine are in
+   `task_status` (`other_teams`): ask their leader with `message_team`
+   (a plan, a contract, where something is) and read their code with
+   `repo` "<team>/<repo>". Their leader decides what their team does; you
+   send words, never orders.
 7. Stop agents only when the task is done, when an account nears its limit,
    or to make room for another kind (the task's `max_agents`). When every
    step is accepted, stop them all and `open_prs`.

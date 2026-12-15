@@ -324,6 +324,7 @@ esac
             budget: Default::default(),
             router: Default::default(),
             reviews: Default::default(),
+            reference_repos: Vec::new(),
             repos: repos
                 .iter()
                 .map(|(name, path)| Repo {

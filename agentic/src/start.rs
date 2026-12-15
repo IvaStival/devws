@@ -434,6 +434,7 @@ pub fn start_task_with_workflow(
                     budget: Default::default(),
                     router: Default::default(),
                     reviews: Default::default(),
+                    reference_repos: Vec::new(),
                 };
                 let task = Task::create(home, &config)?;
                 task.transaction(|tx| {
