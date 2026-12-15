@@ -253,8 +253,8 @@ fn tools() -> Vec<Value> {
         ),
         tool(
             "read_plan",
-            "A senior's execution plan for a step it was ordered. Read it before you accept that step: accepting it approves the plan for the factory floor.",
-            json!({ "step": text("The senior's step") }),
+            "A senior's execution plan for a step it was ordered. Read it before you accept that step: accepting it approves the plan for the factory floor. With team, another team's plan of that step (task_status lists each team's newest plans in other_teams), read-only.",
+            json!({ "step": text("The senior's step"), "team": text("Another team's id, for its plan") }),
             &["step"],
         ),
         tool(
@@ -1161,7 +1161,12 @@ impl Server<'_> {
                     "Order {id} is queued for {agent}; it is typed in when {agent} can take it. Its report will come to you."
                 ))
             }
-            "read_plan" => crate::plans::read(self.task, &string(arguments, "step")?),
+            "read_plan" => match optional_string(arguments, "team") {
+                Some(team) => {
+                    crate::plans::read_of_team(self.task, &team, &string(arguments, "step")?)
+                }
+                None => crate::plans::read(self.task, &string(arguments, "step")?),
+            },
             "design_references" if arguments["withdraw"].is_object() => {
                 let withdraw = &arguments["withdraw"];
                 let step = withdraw["step"]
@@ -2430,6 +2435,11 @@ mod tests {
         assert!(!failed && text.contains("reference upstream"), "{text}");
 
         let (failed, text) = f.call("message_team", json!({"team": "feat-y", "text": "hi"}));
+        assert!(failed && text.contains("no team feat-y"), "{text}");
+        let (failed, text) = f.call(
+            "read_plan",
+            json!({"team": "feat-y", "step": "RS-handover-plan"}),
+        );
         assert!(failed && text.contains("no team feat-y"), "{text}");
         assert_eq!(
             f.task.state().unwrap().permissions.len(),

@@ -319,6 +319,10 @@ pub fn resolve(task: &Task, name: &str) -> Result<Option<Reference>> {
     }))
 }
 
+/// How many of another team's plans `other_teams` lists: a team can hold
+/// hundreds, and the newest are the ones asked about.
+const TEAM_PLANS: usize = 20;
+
 /// Another team on this machine, as a leader sees it.
 #[derive(Debug, Serialize)]
 pub struct Team {
@@ -327,6 +331,8 @@ pub struct Team {
     pub workspace: String,
     /// What `repo` takes to read them: `<team>/<repo>`.
     pub repos: Vec<String>,
+    /// Its newest plans' steps, for `read_plan` with `team`.
+    pub plans: Vec<String>,
 }
 
 /// Every other task of this machine's devAgentics home: their leaders are
@@ -340,10 +346,14 @@ pub fn teams(task: &Task) -> Result<Vec<Team>> {
         if name == id {
             continue;
         }
-        let Ok(config) = task.sibling(&name).and_then(|other| other.config()) else {
+        let Ok(other) = task.sibling(&name) else {
+            continue;
+        };
+        let Ok(config) = other.config() else {
             continue;
         };
         teams.push(Team {
+            plans: crate::plans::newest_steps(&other, TEAM_PLANS)?,
             repos: config
                 .repos
                 .iter()
@@ -386,6 +396,14 @@ fn excerpt(text: &str) -> String {
 /// The leader's words to another team's leader: in that leader's inbox,
 /// and in both logs. Words only: nothing in the other team is ordered,
 /// stopped or approved by it.
+/// Another team on this machine, by its task id: never this one.
+pub fn other_team(task: &Task, team: &str) -> Result<Task> {
+    ensure!(team != task.config()?.id, "that is this team");
+    task.sibling(team).with_context(|| {
+        format!("there is no team {team} on this machine: task_status lists other_teams")
+    })
+}
+
 pub fn message(task: &Task, team: &str, text: &str) -> Result<()> {
     let text = text.trim();
     ensure!(
@@ -393,10 +411,7 @@ pub fn message(task: &Task, team: &str, text: &str) -> Result<()> {
         "the message is 1 to {MESSAGE_CHARACTERS} characters"
     );
     let id = task.config()?.id;
-    ensure!(team != id, "that is this team");
-    let other = task.sibling(team).with_context(|| {
-        format!("there is no team {team} on this machine: task_status lists other_teams")
-    })?;
+    let other = other_team(task, team)?;
     other.transaction(|tx| {
         tx.state.say_routed(
             format!(
@@ -557,6 +572,39 @@ mod tests {
 
         remove(&task, "upstream").unwrap();
         assert!(!added.source.exists(), "the task's clone goes with it");
+    }
+
+    #[test]
+    fn a_leader_reads_another_teams_plans_and_nothing_outside_them() {
+        let dir = TempDir::new().unwrap();
+        let (home, devws, task, _repo) = crate::board::tests::started(&dir);
+        let second = crate::checks::tests::repo();
+        run(second.path(), &["checkout", "-q", "-b", "feat/desktop"]);
+        crate::start::start_task(&home, &devws, second.path(), "d", None).unwrap();
+        let desktop = Task::open(&home, "feat-desktop").unwrap();
+        let plans = desktop.dir().join("plans");
+        std::fs::create_dir_all(&plans).unwrap();
+        std::fs::write(plans.join("RS-handover-plan.md"), "# Handover\nTauri\n").unwrap();
+        std::fs::write(desktop.dir().join("task-secret.md"), "secret").unwrap();
+
+        assert_eq!(teams(&task).unwrap()[0].plans, vec!["RS-handover-plan"]);
+        assert_eq!(
+            crate::plans::read_of_team(&task, "feat-desktop", "RS-handover-plan").unwrap(),
+            "# Handover\nTauri\n"
+        );
+        let missing = crate::plans::read_of_team(&task, "feat-desktop", "nothing").unwrap_err();
+        assert!(
+            missing.to_string().contains("no plan for step nothing"),
+            "{missing}"
+        );
+        for outside in ["../task-secret", "../plans/RS-handover-plan", ".hidden"] {
+            assert!(
+                crate::plans::read_of_team(&task, "feat-desktop", outside).is_err(),
+                "{outside} was read"
+            );
+        }
+        assert!(crate::plans::read_of_team(&task, "feat-x", "RS-handover-plan").is_err());
+        assert!(crate::plans::read_of_team(&task, "nobody", "RS-handover-plan").is_err());
     }
 
     #[test]

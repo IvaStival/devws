@@ -27,6 +27,8 @@ fail() {
 mkdir -p "$TEST_ROOT/bin" "$TEST_ROOT/home/.tmuxinator" "$TEST_ROOT/project" "$TEST_ROOT/started" "$TEST_ROOT/tmp"
 cat > "$TEST_ROOT/bin/tmux" <<EOF
 #!/usr/bin/env bash
+# With hang-send-keys, typing never returns, as a stuck tmux client did.
+[ "\$1" = send-keys ] && [ -e "$TEST_ROOT/hang-send-keys" ] && exec sleep 600
 exec "$REAL_TMUX" -L "$SOCKET" -f /dev/null "\$@"
 EOF
 for program in claude codex nvim; do
@@ -332,6 +334,75 @@ test_send_waits_while_the_user_types() {
   "$SCRIPTS/agent_cli.sh" send "$pane" 'into an empty input'
   wait_until grep -q 'into an empty input' "$TEST_ROOT/received.empty" || fail "an empty input blocked the send"
   tmux kill-session -t drafting; tmux kill-session -t suggesting; tmux kill-session -t empty
+}
+
+# An agent pane that draws its own input box, as Claude Code does: `draw`
+# shows its text in it. It records each line it receives as [line], and per
+# $2: `stuck` starts with "nudge" already in its input (an earlier send whose
+# Enter was lost); `swallows` keeps the typed text in its input on the first
+# Enter, as a session busy compacting did, and takes it on the next.
+drawing_pane() {
+  local session="$1" behaviour="$2" script="$TEST_ROOT/drawing.$1.sh"
+  {
+    printf '#!/usr/bin/env bash\nstty -echo\nreceived=%q\nbehaviour=%q\n' "$TEST_ROOT/received.$session" "$behaviour"
+    cat <<'SCRIPT'
+draw() { printf '\033[2J\033[H❯ sent before\n────\n❯\xc2\xa0%s\n────\n  [model] branch' "$1"; }
+if [ "$behaviour" = stuck ]; then
+  draw nudge
+  IFS= read -r line; printf '[%s]\n' "$line" >> "$received"
+else
+  draw ''
+  IFS= read -r line; draw "$line"
+  IFS= read -r again; printf '[%s]\n' "$line" >> "$received"
+fi
+draw ''
+while IFS= read -r line; do printf '[%s]\n' "$line" >> "$received"; done
+SCRIPT
+  } > "$script"
+  chmod +x "$script"
+  tmux new-session -d -s "$session" -x 100 -y 30 -P -F '#{pane_id}' "$script"
+}
+
+# A message left in the input by a lost Enter is the agent's, not the user's:
+# the next send of the same text submits it instead of waiting forever.
+test_send_submits_its_own_text_left_in_the_input() {
+  local pane
+  pane="$(drawing_pane stuck stuck)"
+  wait_until shows "$pane" nudge || fail "the stuck pane did not draw"
+  "$SCRIPTS/agent_cli.sh" send "$pane" 'nudge' || fail "send refused its own text left in the input"
+  wait_until test -s "$TEST_ROOT/received.stuck" || fail "the stuck text was not submitted"
+  sleep 0.5
+  [ "$(cat "$TEST_ROOT/received.stuck")" = '[]' ] ||
+    fail "send typed its text again over the stuck one: $(cat "$TEST_ROOT/received.stuck")"
+  tmux kill-session -t stuck
+}
+
+# An Enter the agent did not take leaves the text in its input: send presses
+# Enter again rather than report a delivery that did not happen.
+test_send_presses_enter_again_when_the_text_stays() {
+  local pane
+  pane="$(drawing_pane swallows swallows)"
+  wait_until shows "$pane" branch || fail "the swallowing pane did not draw"
+  "$SCRIPTS/agent_cli.sh" send "$pane" 'check your inbox' || fail "send failed on a lost Enter"
+  wait_until test -s "$TEST_ROOT/received.swallows" || fail "the text stayed in the input"
+  sleep 0.5
+  [ "$(cat "$TEST_ROOT/received.swallows")" = '[check your inbox]' ] ||
+    fail "the agent received: $(cat "$TEST_ROOT/received.swallows")"
+  tmux kill-session -t swallows
+}
+
+# A tmux call that never returns froze a dispatcher for minutes: send gives
+# up after DEVWS_SEND_SECONDS and fails, so its caller tries again later.
+test_send_gives_up_on_a_tmux_call_that_hangs() {
+  local pane started code
+  pane="$(create_workspace hanging)"
+  touch "$TEST_ROOT/hang-send-keys"
+  started="$(date +%s)"
+  code="$(DEVWS_SEND_SECONDS=1 status_of "$SCRIPTS/agent_cli.sh" send "$pane" 'never typed')"
+  rm "$TEST_ROOT/hang-send-keys"
+  [ "$code" = 1 ] || fail "send did not fail on a hung tmux call (status $code)"
+  [ $(($(date +%s) - started)) -lt 10 ] || fail "send waited on the hung tmux call"
+  tmux kill-pane -t "$pane"
 }
 
 test_mark_sets_the_state_the_sidebar_shows() {
@@ -1011,6 +1082,9 @@ test_antigravity_runs_with_the_devws_plugin_and_the_leader_s_server() {
 test_state_follows_the_agent
 test_send_types_into_an_idle_agent_only
 test_send_waits_while_the_user_types
+test_send_submits_its_own_text_left_in_the_input
+test_send_presses_enter_again_when_the_text_stays
+test_send_gives_up_on_a_tmux_call_that_hangs
 test_mark_sets_the_state_the_sidebar_shows
 test_stop_ends_the_agent_and_clears_its_state
 test_spawn_adds_an_agent_beside_a_pane_without_taking_the_focus

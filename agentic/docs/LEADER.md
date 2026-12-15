@@ -321,7 +321,7 @@ tool labelled.
 | `send_order` | system | One order to one agent, with the step's and area's knowledge appended; after a failure, a `diagnosis` | `orders::send_order` |
 | `amend_order` | system | Widens an open order's allowed files, keeping its id | `orders::amend` |
 | `answer_question` | system | Answers a worker's question | `questions::answer` |
-| `read_plan` | system | A senior's execution plan for a step | `plans::read` |
+| `read_plan` | system | A senior's execution plan for a step; with `team`, another team's plan of that step (`other_teams` lists each team's 20 newest), read-only | `plans::read`, `plans::read_of_team` |
 | `accept_step` | system | Accepts a reported step; a light item with `accept_reason` and no review | `orders::accept_step`, `reviews::accept_light` |
 | `reject_step` | system | Sends a reported step back with the reason | `orders::reject_step` |
 | `close_step` | system | Ends a waiting read-only step; nothing merges | `orders::close_step` |

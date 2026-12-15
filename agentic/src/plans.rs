@@ -99,6 +99,44 @@ pub fn read(task: &Task, step: &str) -> Result<String> {
         .with_context(|| format!("reading the plan of step {step}"))
 }
 
+/// The steps of the task's newest plans, newest first, from its plans folder:
+/// another team's reader does not load that team's state for them.
+pub fn newest_steps(task: &Task, limit: usize) -> Result<Vec<String>> {
+    let folder = task.dir().join("plans");
+    if !folder.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut plans = Vec::new();
+    for entry in std::fs::read_dir(&folder)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        let Some(step) = name.strip_suffix(".md") else {
+            continue;
+        };
+        plans.push((entry.metadata()?.modified()?, step.to_string()));
+    }
+    plans.sort_by(|left, right| right.cmp(left));
+    Ok(plans
+        .into_iter()
+        .take(limit)
+        .map(|(_, step)| step)
+        .collect())
+}
+
+/// Another team's plan of `step`: read-only, as its code is.
+pub fn read_of_team(task: &Task, team: &str, step: &str) -> Result<String> {
+    let other = crate::reference_repos::other_team(task, team)?;
+    let valid = !step.is_empty()
+        && !step.starts_with('.')
+        && step
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "-_.".contains(character));
+    anyhow::ensure!(valid, "{step:?} is not a step");
+    std::fs::read_to_string(path(&other, step)).with_context(|| {
+        format!("team {team} has no plan for step {step}: task_status lists its newest plans")
+    })
+}
+
 const PLAN_PAGE_BYTES: usize = 8_192;
 const PLAN_PAGE_LINES: usize = 120;
 const OUTLINE_HEADINGS: usize = 40;
