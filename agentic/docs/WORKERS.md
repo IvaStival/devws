@@ -225,7 +225,7 @@ the ones `worker_operation` counts.
 | `check` | writers | Runs the open order's named checks; the result becomes the order's evidence | `check_profiles::run` |
 | `report` | everyone but the code-reviewer | `outcome` done or blocked, with `summary`. A writer's report is verified; a read-only agent's closes its order as findings | `orders::report`, `orders::report_findings` |
 | `plan_write` | read-only roles but the code-reviewer | Stores the execution plan of its order's step; for a role that shows references (the designer), refused until the user approves a round (`references::plan_refusal`) | `plans::store_execution` |
-| `plan_read` | everyone | The plan its order (or the order it reviews) follows, or a named `step`; views `outline`, `section`, `excerpt`, `full` | `plans::worker_view` |
+| `plan_read` | everyone | The plan its order (or the order it reviews) follows, or a named `step`; with `team` and `step`, another team's plan, read-only; views `outline`, `section`, `excerpt`, `full` | `plans::worker_view`, `plans::read_of_team` |
 | `proposal_example` | read-only roles but the code-reviewer | A validated example of a baseline proposal | `execution::proposal_example` |
 | `plan_proposal`, `plan_amend` | read-only roles but the code-reviewer | Proposes the whole next baseline revision, or only what changes; closes its order and tells the leader | `execution::store_input`, `execution::amend` |
 | `application_read` | read-only roles | The baseline as an outline, full contracts of `items`, or the pending proposal | `execution::outline`, `execution::items` |

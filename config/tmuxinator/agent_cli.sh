@@ -134,20 +134,56 @@ state() {
   done
 }
 
-# Whether the input box, the last prompt line (❯ for Claude Code, › for
-# Codex), holds text the user typed: a send would add its own and its Enter
-# would send both as one message. The agent's dimmed suggestion is not typed.
-user_is_typing() {
+# The text in the input box, without its spaces: the last prompt line (❯ for
+# Claude Code, › for Codex), and the lines a long text wraps onto when a
+# border (─) closes the box. The agent's dimmed suggestion is not typed.
+# Without spaces, a wrapped text compares equal to the text that was sent.
+input_text() {
   tmux capture-pane -e -p -t "$1" 2>/dev/null | perl -ne '
-    $input = $_ if /^(?:\e\[[0-9;]*m|\s)*(?:❯|›)/;
+    if (/^(?:\e\[[0-9;]*m|\s)*(?:❯|›)/) { $input = $_; @wrapped = (); $open = 1; next }
+    next unless $open;
+    if (/^(?:\e\[[0-9;]*m|\s)*─/) { $input .= join "", @wrapped; $open = 0; next }
+    push @wrapped, $_;
     END {
-      exit 1 unless defined $input;
+      exit 0 unless defined $input;
       $input =~ s/^.*?(?:❯|›)//;
-      $input =~ s/\e\[2m.*?(?:\e\[(?:0|22)?m|$)//g;
+      $input =~ s/\e\[2m.*?(?:\e\[(?:0|22)?m|$)//mg;
       $input =~ s/\e\[[0-9;?]*[A-Za-z]//g;
       $input =~ s/\xc2\xa0//g;
-      exit($input =~ /\S/ ? 0 : 1);
+      $input =~ s/\s+//g;
+      print $input;
     }'
+}
+
+# Whether the input box holds text the user typed: a send would add its own
+# and its Enter would send both as one message.
+user_is_typing() {
+  [ -n "$(input_text "$1")" ]
+}
+
+# The first line of a message without its spaces, as input_text shows it.
+squeezed() {
+  printf '%s' "${1%%$'\n'*}" | tr -d '[:space:]'
+}
+
+# Runs a tmux call that types into a pane, for at most DEVWS_SEND_SECONDS
+# (10): a tmux client that never returned froze a dispatcher for minutes, and
+# typed nothing. Past the limit it is stopped and the send fails, so its
+# caller tries again on its next pass. `timeout` is not on macOS.
+typing() {
+  local limit="${DEVWS_SEND_SECONDS:-10}" tenths=0 call
+  "$@" &
+  call=$!
+  while kill -0 "$call" 2>/dev/null; do
+    if [ "$tenths" -ge $((limit * 10)) ]; then
+      kill "$call" 2>/dev/null
+      wait "$call" 2>/dev/null
+      fail "tmux did not answer in ${limit}s: nothing was sent"
+    fi
+    sleep 0.1
+    tenths=$((tenths + 1))
+  done
+  wait "$call"
 }
 
 # One line is typed, as the menu's actions always did. A message with line
@@ -173,6 +209,13 @@ send() {
       [ -n "$force" ] || code=3 fail "busy ($current)"
       ;;
   esac
+  # The same text already in the input is an earlier send whose Enter was
+  # lost (a session busy compacting drops it): it is submitted, not refused
+  # as the user's typing, or every later send would wait on it for ever.
+  if [ -n "$(squeezed "$text")" ] && [ "$(input_text "$pane")" = "$(squeezed "$text")" ]; then
+    submit "$pane" "$text"
+    return
+  fi
   if [ -z "$force" ] && user_is_typing "$pane"; then
     code=3 fail "busy (typing)"
   fi
@@ -181,14 +224,30 @@ send() {
     *$'\n'*)
       buffer="devws-send-$$"
       printf '%s' "$text" | tmux load-buffer -b "$buffer" - || fail "could not load the text"
-      tmux paste-buffer -p -r -d -b "$buffer" -t "$pane" || fail "could not paste into $pane"
+      typing tmux paste-buffer -p -r -d -b "$buffer" -t "$pane" || fail "could not paste into $pane"
       ;;
-    *) tmux send-keys -t "$pane" -l "$text" ;;
+    *) typing tmux send-keys -t "$pane" -l "$text" || fail "could not type into $pane" ;;
   esac
   # Codex takes a fast burst of input as a paste and keeps an Enter that comes
   # with it as a new line: the message would wait in its input unsent.
   sleep 0.5
-  tmux send-keys -t "$pane" Enter
+  submit "$pane" "$text"
+}
+
+# Presses Enter until `text` leaves the input box: an agent can drop an Enter
+# (Claude Code compacting while idle did), and a message left there unsent
+# is not delivered. A message whose first line the box does not show (an
+# agent drawing its input differently) is taken as sent after one Enter.
+submit() {
+  local pane="$1" text="$2" tries=0
+  typing tmux send-keys -t "$pane" Enter || fail "could not press Enter in $pane"
+  while [ -n "$(squeezed "$text")" ]; do
+    sleep 0.5
+    [ "$(input_text "$pane")" = "$(squeezed "$text")" ] || return 0
+    tries=$((tries + 1))
+    [ "$tries" -le 3 ] || fail "the text stayed in $pane's input after 4 Enters"
+    typing tmux send-keys -t "$pane" Enter || fail "could not press Enter in $pane"
+  done
 }
 
 mark() {
