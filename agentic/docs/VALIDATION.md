@@ -520,7 +520,9 @@ in the background (`prs::publish_in_background`). With `publish` off,
 `open_prs` is an external action you approve and a Yes publishes nothing.
 
 1. Refused while the runner is unverified, before any step is `accepted`,
-   and while a repo's task worktree has uncommitted changes.
+   while a repo's task worktree has uncommitted changes, and, before any
+   push, when the task works on the default branch itself (a pull request
+   needs a branch of its own; pushing it would land the work unreviewed).
 1. For each repo: `git push -u origin <branch>`, never forced: a remote that
    moved fails with git's reason, for you to sort out. Then `gh pr view`,
    else `gh pr create --draft --base <default branch> --fill`, the default
@@ -535,7 +537,7 @@ in the background (`prs::publish_in_background`). With `publish` off,
    rewritten on every publish.
 1. Once everything is done, each draft is marked ready (`gh pr ready`), and
    never set back to draft. Done means every slice checked (a Change once its
-   follow-up is planned); without slices, every step accepted and, in a
+   follow-up is planned); without slices, every step accepted or closed and, in a
    reviewed task, every milestone `milestones::ready`.
 
 A background publish tells the leader the links or why it failed; a Yes

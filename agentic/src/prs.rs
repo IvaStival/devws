@@ -222,11 +222,13 @@ fn complete(task: &Task, state: &crate::state::State) -> Result<bool> {
                 status.is_checked() && status != crate::slices::Status::Change { follow_up: None }
             }));
     }
+    // A closed step (a plan or an investigation whose report was used)
+    // waits for nothing.
     if state.steps.is_empty()
         || state
             .steps
             .iter()
-            .any(|step| step.status != StepStatus::Accepted)
+            .any(|step| !matches!(step.status, StepStatus::Accepted | StepStatus::Closed))
     {
         return Ok(false);
     }
@@ -270,8 +272,22 @@ pub fn publish(task: &Task, gh: &str) -> Result<Vec<Published>> {
         }
     }
 
-    let mut requests = Vec::new();
+    // A pull request needs a branch of its own: a task working on the
+    // default branch itself would push its work straight into it.
+    let mut bases = Vec::new();
     for repo in &config.repos {
+        let base = base(gh, &repo.worktree);
+        if base == config.branch {
+            bail!(
+                "{}: the task works on {base} itself, the branch its pull request would go into; nothing was pushed. Never push {base}: tell the user, who can put the work on a branch of its own (git push origin {base}:<new-branch>) and open the pull request from it",
+                repo.name
+            );
+        }
+        bases.push(base);
+    }
+
+    let mut requests = Vec::new();
+    for (repo, base) in config.repos.iter().zip(&bases) {
         push(&repo.worktree, &repo.name, &config.branch)?;
         // One that exists already (an earlier publish) is kept.
         let url = match succeed(
@@ -280,27 +296,24 @@ pub fn publish(task: &Task, gh: &str) -> Result<Vec<Published>> {
             &["pr", "view", "--json", "url", "-q", ".url"],
         ) {
             Ok(url) if !url.is_empty() => url,
-            _ => {
-                let base = base(gh, &repo.worktree);
-                succeed(
-                    gh,
-                    &repo.worktree,
-                    &[
-                        "pr",
-                        "create",
-                        "--draft",
-                        "--base",
-                        &base,
-                        "--head",
-                        &config.branch,
-                        "--fill",
-                    ],
-                )?
-                .lines()
-                .last()
-                .unwrap_or_default()
-                .to_string()
-            }
+            _ => succeed(
+                gh,
+                &repo.worktree,
+                &[
+                    "pr",
+                    "create",
+                    "--draft",
+                    "--base",
+                    base,
+                    "--head",
+                    &config.branch,
+                    "--fill",
+                ],
+            )?
+            .lines()
+            .last()
+            .unwrap_or_default()
+            .to_string(),
         };
         requests.push((repo.clone(), url));
     }
@@ -866,6 +879,46 @@ esac
             assert!(name.starts_with("- M0"), "{line}");
             assert!(!status.contains('/') || status.contains(" done"), "{line}");
         }
+    }
+
+    #[test]
+    fn a_task_on_the_default_branch_itself_pushes_nothing() {
+        let (repo, origin) = pushable_repo();
+        let bin = TempDir::new().unwrap();
+        let gh = stub_gh(bin.path());
+        fs::write(bin.path().join("default"), "feat/x\n").unwrap();
+        let (_dir, task) = task_with(&[("app", repo.path())], true);
+        let error = publish(&task, &gh).unwrap_err().to_string();
+        assert!(
+            error.contains("works on feat/x itself") && error.contains("nothing was pushed"),
+            "{error}"
+        );
+        assert!(
+            origin_branches(&origin).trim().is_empty(),
+            "something was pushed"
+        );
+        assert!(!gh_log(&bin).contains("pr create"));
+    }
+
+    #[test]
+    fn closed_steps_do_not_keep_the_pull_request_a_draft() {
+        let (repo, _origin) = pushable_repo();
+        let bin = TempDir::new().unwrap();
+        let gh = stub_gh(bin.path());
+        let (_dir, task) = task_with(&[("app", repo.path())], true);
+        task.transaction(|tx| {
+            tx.state.steps.push(Step {
+                id: "plan-1".into(),
+                title: "Plan".into(),
+                status: StepStatus::Closed,
+                attempts: 1,
+                spec: None,
+                review_since: None,
+            });
+            Ok(())
+        })
+        .unwrap();
+        assert!(publish(&task, &gh).unwrap()[0].ready);
     }
 
     #[test]
