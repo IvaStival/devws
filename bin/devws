@@ -303,6 +303,30 @@ devws-workspace() {
     "$HOME/.tmuxinator/restore_state.sh" >/dev/null
   fi
 
+  # tmux writes . and : of the folder's name as _. An agent team has a
+  # workspace of its own beside the folder's: tmuxinator attaches to a session
+  # that exists, so with one name the team would never open.
+  local session="dev-${project_root:t}" folder_session
+  session="${session//[.:]/_}"
+  folder_session="$session"
+  [[ "$template" != agentic ]] || session="$session-team"
+
+  if [[ -n "$task" ]] && tmux has-session -t "=$session" 2>/dev/null; then
+    local open_template
+    open_template="$(tmux show-option -qv -t "=$session:" @devws_template 2>/dev/null)"
+    if [[ "${open_template:-dev}" != "$template" ]]; then
+      print -u2 "devws: $session is already open as a ${open_template:-dev} workspace: it was not changed"
+      return 1
+    fi
+  fi
+  # A folder's workspace an earlier devws marked with this team's task (it
+  # opened the team in it) is the folder's again.
+  if [[ -n "$task" && "$template" == agentic ]] &&
+      [[ -z "$(tmux show-option -qv -t "=$folder_session:" @devws_template 2>/dev/null)" ]] &&
+      [[ "$(tmux show-option -qv -t "=$folder_session:" @devws_task 2>/dev/null)" == "$task" ]]; then
+    tmux set-option -u -t "=$folder_session:" @devws_task 2>/dev/null
+  fi
+
   # A task's folders are the program's to reopen: with its agent's arguments
   # lost, a reopened one would start a plain agent.
   [[ -n "$task" ]] || "$HOME/.tmuxinator/recent.sh" add "$project_root" "$agent" "$editor"
@@ -314,9 +338,6 @@ devws-workspace() {
   tmuxinator start ${start_options[@]} "$template" "${start_settings[@]}"
   tmux set-option -g exit-empty on 2>/dev/null
 
-  # tmux writes . and : of the folder's name as _.
-  local session="dev-${project_root:t}"
-  session="${session//[.:]/_}"
   if (( ! attach )) && ! tmux has-session -t "=$session" 2>/dev/null; then
     print -u2 "devws: the workspace $session did not start"
     return 1

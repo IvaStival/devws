@@ -78,7 +78,7 @@ args_of() { tr '\0' '\036' < "$(ls -t "$ROOT/started/$1".* | head -1)"; }
 devagentics task start --legacy "$ROOT/repo" >/dev/null
 # devws reopens this existing task without changing its workflow.
 session="$(devws agentic "$ROOT/repo" </dev/null | tail -1)"
-[ "$session" = dev-repo ] || fail "devws agentic printed '$session'"
+[ "$session" = dev-repo-team ] || fail "devws agentic printed '$session'"
 ok "devws agentic opened $session"
 
 wait_until at_least claude 1 || fail "the leader did not start"
@@ -88,13 +88,13 @@ case "$leader" in *"Task feat-x on branch feat/x"*) ;; *) fail "the leader is no
 case "$leader" in *"--mcp-config"*"/da/tasks/feat-x/mcp.json"*) ;; *) fail "the leader has no MCP config" ;; esac
 ok "the leader got its role, task and MCP config"
 
-log="$(tmux list-panes -t =dev-repo -F '#{@devws_role} #{pane_pid}' | awk '$1=="team-log"{print $2}')"
+log="$(tmux list-panes -t =dev-repo-team -F '#{@devws_role} #{pane_pid}' | awk '$1=="team-log"{print $2}')"
 [ -n "$log" ] || fail "no log pane"
 wait_until sh -c "ps -o command= -p \$(pgrep -P $log | head -1) 2>/dev/null | grep -q 'devagentics board feat-x'" ||
   wait_until sh -c "ps -axo command= | grep -q '[d]evagentics watch feat-x'" || fail "the log pane does not run devagentics watch"
 ok "the board pane runs devagentics board feat-x"
 
-[ "$(tmux show-option -qv -t =dev-repo: @devws_task)" = feat-x ] || fail "the workspace has no task"
+[ "$(tmux show-option -qv -t =dev-repo-team: @devws_task)" = feat-x ] || fail "the workspace has no task"
 devagentics task list | grep -q 'feat-x  feat/x  planning' || fail "task list: $(devagentics task list)"
 ok "the task is listed as planning"
 
@@ -113,11 +113,11 @@ pane="$(printf '%s' "$reply" | sed -n 's/.*in pane \(%[0-9]*\).*/\1/p')"
 [ "$(tmux show-options -pqv -t "$pane" @devws_label)" = Planner ] || fail "the planner's panel has no label"
 [ "$(tmux show-options -pqv -t "$pane" @devagentics_agent)" = planner-1 ] || fail "the pane is not marked"
 [ "$(tmux show-options -pqv -t "$pane" @devws_team)" = 1 ] || fail "the pane is not marked as the team's"
-[ "$(tmux display-message -p -t "$pane" '#{session_name}')" = dev-repo-seniors ] || fail "the planner is not in the Seniors workspace"
-main="$(tmux list-windows -t =dev-repo -F '#{window_id} #{@devws_main}' | awk '$2 == 1 { print $1 }')"
+[ "$(tmux display-message -p -t "$pane" '#{session_name}')" = dev-repo-team-seniors ] || fail "the planner is not in the Seniors workspace"
+main="$(tmux list-windows -t =dev-repo-team -F '#{window_id} #{@devws_main}' | awk '$2 == 1 { print $1 }')"
 [ -n "$main" ] || fail "the workspace's window is not marked"
 [ "$(tmux display-message -p -t "$main" '#{window_panes}')" = 3 ] ||
-  fail "an agent opened in the workspace's window [$main]: $(tmux list-windows -t =dev-repo -F '#{window_id} #{window_name} #{@devws_main} #{window_panes}')"
+  fail "an agent opened in the workspace's window [$main]: $(tmux list-windows -t =dev-repo-team -F '#{window_id} #{window_name} #{@devws_main} #{window_panes}')"
 ok "the planner's panel is labelled, marked, and in its group's workspace"
 
 wait_until at_least claude 2 || fail "the planner did not start"
@@ -169,7 +169,7 @@ reply="$(leader_calls \
   '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"spawn_agent","arguments":{"role":"executor"}}}' | tail -1)"
 case "$reply" in *"Started executor-1"*) ;; *) fail "spawn the hammer: $reply" ;; esac
 hammer="$(printf '%s' "$reply" | sed -n 's/.*in pane \(%[0-9]*\).*/\1/p')"
-[ "$(tmux display-message -p -t "$hammer" '#{session_name}')" = dev-repo-floor ] || fail "the hammer is not in the Floor workspace"
+[ "$(tmux display-message -p -t "$hammer" '#{session_name}')" = dev-repo-team-floor ] || fail "the hammer is not in the Floor workspace"
 devws agent mark "$hammer" done
 wait_until sh -c "devagentics task status feat-x | grep -A3 '\"executor-1\"' >/dev/null && devagentics task status feat-x | tr -d ' \n' | grep -q '\"id\":\"executor-1\".*\"ready\":true'" ||
   fail "the hammer did not become ready"
@@ -193,11 +193,11 @@ ok "a senior's plan went to a hammer, which asked and got the senior's answer"
 devws agent peek "$hammer" || fail "peek"
 [ "$(tmux display-message -p -t "$hammer" '#{window_id}')" = "$main" ] || fail "the peeked hammer is not in the workspace's window"
 devws agent peek "$hammer" || fail "peek back"
-[ "$(tmux display-message -p -t "$hammer" '#{session_name}')" = dev-repo-floor ] || fail "the hammer did not go back to Floor"
+[ "$(tmux display-message -p -t "$hammer" '#{session_name}')" = dev-repo-team-floor ] || fail "the hammer did not go back to Floor"
 devws agent go "$hammer" || fail "go"
-[ "$(tmux display-message -p -t =dev-repo-floor: '#{pane_id}')" = "$hammer" ] || fail "go did not focus the hammer"
+[ "$(tmux display-message -p -t =dev-repo-team-floor: '#{pane_id}')" = "$hammer" ] || fail "go did not focus the hammer"
 "$HOME/.tmuxinator/save_state.sh"
-awk -F '\t' '$1 == "P" && $2 == "dev-repo" && $4 == "team-log"' "$HOME/.devws-state/sessions.tsv" | grep -q . ||
+awk -F '\t' '$1 == "P" && $2 == "dev-repo-team" && $4 == "team-log"' "$HOME/.devws-state/sessions.tsv" | grep -q . ||
   fail "saving lost the team workspace's own panels: $(cat "$HOME/.devws-state/sessions.tsv")"
 ok "an agent is peeked and sent back, shown in its workspace, and the team still saves"
 
@@ -207,7 +207,7 @@ for expected in "[overview]" "PROGRESS" "CTO" "L  leader" "SENIORS" "FLOOR" "pla
 done
 case "$board" in *"need you"*) fail "the board asks for you with nothing waiting: $board" ;; esac
 ok "the overview shows progress, leader identity and active agents"
-board_pane="$(tmux list-panes -t =dev-repo -F '#{pane_id} #{@devws_role}' | awk '$2=="team-log"{print $1}')"
+board_pane="$(tmux list-panes -t =dev-repo-team -F '#{pane_id} #{@devws_role}' | awk '$2=="team-log"{print $1}')"
 pane_text="$(tmux capture-pane -p -t "$board_pane")"
 case "$pane_text" in *"Refresh failed:"*) fail "the board pane shows an error: $pane_text" ;; esac
 ok "the live board pane shows no error"
@@ -227,8 +227,8 @@ if devagentics watch feat-x --once >/dev/null 2>&1; then fail "view navigation r
 ok "Team menu requests reach the live board and full details preserve order text"
 
 # 7. A restart: the sidebar groups the task, restore leaves the team alone.
-rows="$(DEVWS_PICKER_CURRENT=dev-repo TMUX_PANE="$board_pane" DEVWS_PICKER_ROWS="$ROOT/rows" "$HOME/.tmuxinator/session_picker.sh" --rows | tr '\0' '\n' | grep -E "^(workspace|task|group|agent):" | cut -f1 | tr '\n' ' ')"
-[ "$rows" = "workspace:dev-repo group:dev-repo-seniors agent:$pane group:dev-repo-floor agent:$hammer " ] ||
+rows="$(DEVWS_PICKER_CURRENT=dev-repo-team TMUX_PANE="$board_pane" DEVWS_PICKER_ROWS="$ROOT/rows" "$HOME/.tmuxinator/session_picker.sh" --rows | tr '\0' '\n' | grep -E "^(workspace|task|group|agent):" | cut -f1 | tr '\n' ' ')"
+[ "$rows" = "workspace:dev-repo-team group:dev-repo-team-seniors agent:$pane group:dev-repo-team-floor agent:$hammer " ] ||
   fail "sidebar rows: $rows"
 ok "the sidebar lists the team's workspaces and agents under its task"
 

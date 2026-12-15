@@ -45,7 +45,7 @@ cat > "$TEST_ROOT/bin/tmux" <<EOF
 #!/usr/bin/env bash
 exec "$REAL_TMUX" -L "$SOCKET" -f "$TEST_ROOT/tmux.conf" "\$@"
 EOF
-for program in claude codex nvim fzf; do
+for program in claude codex nvim fzf board-stub; do
   cat > "$TEST_ROOT/bin/$program" <<EOF
 #!/usr/bin/env bash
 printf '%s\0' "\$@" > "$TEST_ROOT/started/$program.\$\$"
@@ -262,6 +262,40 @@ EOF
   [ ! -e "$saved.kept" ] || mv "$saved.kept" "$saved"
 }
 
+# An agent team on a folder whose workspace is open gets a workspace of its
+# own: tmuxinator attaches to a session that exists, so with one name the team
+# never opened and the folder's workspace took the task's mark.
+test_a_team_opens_beside_the_folders_workspace() {
+  local folder plain team panes
+  folder="$(new_folder both)"
+  plain="$("$DEVWS" open --no-attach "$folder" claude nvim </dev/null)" || fail "devws open of the folder failed"
+  panes="$(tmux list-panes -t "=$plain:" -F '#{pane_id}' | sort | tr '\n' ' ')"
+  # The plain workspace an earlier devws marked by mistake loses the mark.
+  tmux set-option -t "=$plain:" @devws_task team-b
+
+  team="$("$DEVWS" open --no-attach --template agentic --task team-b \
+    --set "agentic_command=$TEST_ROOT/bin/board-stub" "$folder" claude </dev/null)" ||
+    fail "devws open of the team failed"
+  [ "$team" = dev-both-team ] || fail "the team opened as '$team', not dev-both-team"
+  [ "$(session_option "$team" @devws_template)" = agentic ] || fail "the team's workspace is not the team template"
+  [ "$(session_option "$team" @devws_task)" = team-b ] || fail "the team's workspace lacks its task"
+  [ -z "$(session_option "$plain" @devws_task)" ] || fail "the folder's workspace kept the team's mark"
+  [ -z "$(session_option "$plain" @devws_template)" ] || fail "the folder's workspace became a team"
+  [ "$(tmux list-panes -t "=$plain:" -F '#{pane_id}' | sort | tr '\n' ' ')" = "$panes" ] ||
+    fail "the folder's workspace panes changed"
+}
+
+test_open_never_marks_a_workspace_of_another_template() {
+  local folder status=0
+  folder="$(new_folder clash)"
+  tmux new-session -d -s dev-clash-team -c "$folder" 'sleep 600'
+  "$DEVWS" open --no-attach --template agentic --task team-c \
+    --set "agentic_command=$TEST_ROOT/bin/board-stub" "$folder" claude </dev/null >/dev/null 2>&1 || status=$?
+  [ "$status" = 1 ] || fail "open marked a workspace of another template (status $status)"
+  [ -z "$(session_option dev-clash-team @devws_task)" ] || fail "the refused open set a task"
+  [ "$(tmux list-panes -t =dev-clash-team: | wc -l | tr -d ' ')" = 1 ] || fail "the refused open added panes"
+}
+
 test_devws_alone_joins_the_first_running_workspace
 test_open_after_a_reboot_restores_the_saved_workspaces
 test_open_starts_a_detached_workspace_for_a_task
@@ -270,5 +304,7 @@ test_open_refuses_what_it_cannot_do
 test_agent_commands_are_reached_through_devws
 test_worktree_ensure_makes_a_worktree_and_opens_nothing
 test_worktree_ensure_clones_a_github_repo
+test_a_team_opens_beside_the_folders_workspace
+test_open_never_marks_a_workspace_of_another_template
 
 printf 'devws CLI tests passed\n'
