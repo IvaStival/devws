@@ -83,6 +83,55 @@ pub fn ask(task: &Task, pane: &str, text: &str) -> Result<String> {
     })
 }
 
+/// A read-only planner's product questions, for the user: the leader relays
+/// them and answers with the user's words (`answer_question`), which are
+/// typed back into the same planner. Recorded as an open question, so the
+/// planner waiting for the user is not taken for one that stopped
+/// (`watch_for_a_stall`) and keeps its context for the next round.
+pub fn ask_user(task: &Task, agent: &str, text: &str, recommendation: &str) -> Result<String> {
+    if text.trim().is_empty() {
+        bail!("the question is empty");
+    }
+    task.transaction(|tx| {
+        let order = tx
+            .state
+            .open_order_of(agent)
+            .with_context(|| format!("{agent} has no open order to ask about"))?
+            .clone();
+        if let Some(open) = tx.state.open_question_of(agent) {
+            bail!(
+                "{agent} is still waiting for the answer to {}: ask a whole round in one ask_user",
+                open.id
+            );
+        }
+        let id = format!("q{}", tx.state.next_number());
+        tx.state.say(
+            LEADER,
+            format!(
+                "QUESTION {id} for the user, from planner {agent} on step {}: {text}\nRecommended: {recommendation}\nRelay it to the user; this is not action authorization. When they answer, give their own words with the answer_question tool (question {id}): they are typed into {agent}, which goes on.",
+                order.step
+            ),
+        );
+        tx.log(
+            Kind::Question,
+            Some(agent),
+            Some(&order.step),
+            &format!("{id} to the user: {text}"),
+        );
+        tx.state.questions.push(Question {
+            id: id.clone(),
+            from: agent.to_string(),
+            to: LEADER.to_string(),
+            order: order.id.clone(),
+            text: format!("For the user: {text}\nRecommended: {recommendation}"),
+            answer: None,
+        });
+        Ok(format!(
+            "Asked the user through the leader ({id}). End your turn now; their answer will be typed in here."
+        ))
+    })
+}
+
 pub fn answer(task: &Task, by: Answerer, id: &str, text: &str) -> Result<String> {
     if text.trim().is_empty() {
         bail!("the answer is empty");
@@ -187,6 +236,55 @@ mod tests {
         let executor = team.spawn_agent("executor", None).unwrap();
         send_order(&task, request(&executor.id, "s1", Some("p1"))).unwrap();
         (devws, task, planner.pane, executor.pane, repo)
+    }
+
+    /// The planner that asks the user waits for the answer, not stalled, and
+    /// gets the user's words back in its own pane.
+    #[test]
+    fn a_planners_question_for_the_user_stays_open_until_the_leader_answers() {
+        let dir = TempDir::new().unwrap();
+        let (home, devws, task, _repo) = started(&dir);
+        let team = Team {
+            task: &task,
+            home: &home,
+            devws: &devws,
+        };
+        let planner = team.spawn_agent("planner", None).unwrap();
+        team.write_plan("1. p1\n").unwrap();
+        team.approve().unwrap();
+        send_order(&task, request(&planner.id, "p1", None)).unwrap();
+
+        let said = ask_user(&task, &planner.id, "Q1 iPhone or Android?", "iPhone").unwrap();
+        assert!(said.contains("End your turn now"), "{said}");
+        let state = task.state().unwrap();
+        let open = state
+            .open_question_of(&planner.id)
+            .expect("the question stays open");
+        let id = open.id.clone();
+        assert_eq!(open.to, LEADER);
+        let message = state.queue.last().unwrap();
+        assert_eq!(message.to, LEADER);
+        assert!(
+            message
+                .text
+                .contains(&format!("answer_question tool (question {id})"))
+                && message.text.contains("Recommended: iPhone"),
+            "{}",
+            message.text
+        );
+        assert!(
+            ask_user(&task, &planner.id, "Q2?", "x")
+                .unwrap_err()
+                .to_string()
+                .contains("one ask_user")
+        );
+
+        answer(&task, Answerer::Leader, &id, "iPhone first").unwrap();
+        let state = task.state().unwrap();
+        let message = state.queue.last().unwrap();
+        assert_eq!(message.to, planner.id);
+        assert!(message.text.contains("iPhone first"), "{}", message.text);
+        assert!(state.open_question_of(&planner.id).is_none());
     }
 
     #[test]

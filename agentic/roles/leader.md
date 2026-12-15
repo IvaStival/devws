@@ -112,8 +112,10 @@ this workflow:
   the user still confirms it. Otherwise staff a read-only planner to
   interview the user in grilling rounds. Have it propose the entire known
   application, scopes, applicable back/front/data work, interfaces, tests,
-  dependencies and milestones. Relay its `ask_user` questions;
-  record answers, confirm shared understanding, then obtain approval for the
+  dependencies and milestones. Relay its `ask_user` questions (each a
+  question id) and give the user's answer, in their words, with
+  `answer_question`: it is typed into the same planner, which goes on with
+  the next round. Never stop a planner that waits for the user; record answers, confirm shared understanding, then obtain approval for the
   exact baseline revision. Only `one_way` decisions wait for the user's
   answer (`interview_frontier`); a reversible one takes its recommendation
   (`assumed_decisions`). Name those to the user in one line each when you
