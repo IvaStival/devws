@@ -183,7 +183,7 @@ test_jobs_notify_when_they_end() {
     return 1
   }
   id="$(job start 'Broken build' -- sh -c 'exit 1')"
-  notified "^✗ Broken build|failed.*|$id|" || fail "a failure did not notify: $(cat "$TEST_ROOT/notified" 2>/dev/null)"
+  notified "^devws||Broken build failed after .*\\. Click Show to view the log\\.|$id|" || fail "a failure did not notify: $(cat "$TEST_ROOT/notified" 2>/dev/null)"
 
   id="$(job start 'Quick' -- true)"
   wait_for "$id" ok
@@ -193,7 +193,7 @@ test_jobs_notify_when_they_end() {
   # Times are whole seconds: 2.5 s is at least 2, over the 1 s here.
   id="$(job start 'Long build' -- sleep 2.5)"
   wait_for "$id" ok
-  notified "^✓ Long build|" || fail "a long success did not notify"
+  notified "^devws||Long build finished in .*\\. Click Show to view the log\\.|" || fail "a long success did not notify"
 
   printf 'DEVWS_NOTIFY=0\n' > "$TEST_ROOT/quiet.env"
   id="$(DEVWS_ENV_FILE="$TEST_ROOT/quiet.env" job start 'Silenced' -- sh -c 'exit 1')"
@@ -202,6 +202,36 @@ test_jobs_notify_when_they_end() {
   ! grep -q 'Silenced' "$TEST_ROOT/notified" || fail "DEVWS_NOTIFY=0 still notified"
   export DEVWS_NOTIFY_COMMAND=true
   unset DEVWS_JOB_NOTIFY_AFTER
+}
+
+# A job started in a workspace is titled with its project and branch, as an
+# agent's alert (a stub tmux names the workspace dev-ws, in the repo shop).
+test_a_workspace_job_names_its_project_and_branch() {
+  local stub="$TEST_ROOT/workspace-bin" id
+  mkdir -p "$stub"
+  git init -q -b feat/cart "$TEST_ROOT/shop"
+  cat > "$stub/tmux" <<EOF
+#!/usr/bin/env bash
+case "\$*" in
+  display-message*) echo dev-ws ;;
+  *@devws_root*) echo "$TEST_ROOT/shop" ;;
+  *) exit 1 ;;
+esac
+EOF
+  chmod +x "$stub/tmux"
+  export DEVWS_NOTIFY_COMMAND="$TEST_ROOT/notify"
+  printf '#!/usr/bin/env bash\nprintf "%%s|" "$@" >> "%s/notified"; echo >> "%s/notified"\n' "$TEST_ROOT" "$TEST_ROOT" \
+    > "$TEST_ROOT/notify"
+  chmod +x "$TEST_ROOT/notify"
+  id="$(PATH="$stub:$PATH" TMUX=fake DEVWS_JOB_PANEL_AFTER=60 job start 'Shop build' -- sh -c 'exit 1')"
+  wait_for "$id" failed
+  for _ in $(seq 1 50); do
+    grep -q "^shop|feat/cart|Shop build failed" "$TEST_ROOT/notified" 2>/dev/null && break
+    sleep 0.1
+  done
+  grep -q "^shop|feat/cart|Shop build failed" "$TEST_ROOT/notified" ||
+    fail "the job's alert does not name its project and branch: $(cat "$TEST_ROOT/notified" 2>/dev/null)"
+  export DEVWS_NOTIFY_COMMAND=true
 }
 
 # A failure says why when its exit code tells: in its log, and in the
@@ -292,6 +322,7 @@ test_notes_show_for_ten_seconds_errors_until_seen
 test_a_header_click_dismisses_one_error_note
 test_a_build_shows_its_progress
 test_jobs_notify_when_they_end
+test_a_workspace_job_names_its_project_and_branch
 test_a_failure_says_why
 test_a_panel_that_cannot_open_says_so
 test_old_jobs_are_pruned
