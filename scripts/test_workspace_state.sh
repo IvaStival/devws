@@ -319,6 +319,48 @@ test_new_panels_are_saved_and_restored() {
     fail "the restored panels were not tagged"
 }
 
+# A workspace saved with no main editor, where New panel's Neovim had taken
+# its place: the template opens its own editor again, and that one stands in
+# for the saved Neovim instead of a second Neovim being split beside it.
+test_restore_does_not_open_a_second_editor() {
+  local one="$TEST_ROOT/project-one"
+  setup
+  mkdir -p "$one"
+  printf 'dev-one\t%s\tclaude\tnvim\n' "$one" > "$TEST_ROOT/sessions"
+  write_panes dev-one \
+    "%nvim-two|1|extra-editor||$one" \
+    "%agent-one|2|agent||$one|claude" \
+    "%terminal-one|3|terminal||$one" \
+    "%shell-two|4|extra||$one"
+  FIXTURE_SESSIONS="$TEST_ROOT/sessions"
+  run_save
+  grep -q "^P${TAB}dev-one${TAB}1${TAB}extra-editor${TAB}$one$" "$(state_file)" ||
+    fail "the Neovim was not saved: $(cat "$(state_file)")"
+
+  # The template brings the editor back.
+  write_panes dev-one \
+    "%editor-one|1|editor||$one" \
+    "%agent-one|2|agent||$one|claude" \
+    "%terminal-one|3|terminal||$one"
+  : > "$TEST_ROOT/tmux.log"
+  run_restore
+  ! grep -q "split-window .* nvim \.$" "$TEST_ROOT/tmux.log" ||
+    fail "a second Neovim was opened: $(grep split-window "$TEST_ROOT/tmux.log")"
+  grep -q "set-option -p -t %split-1 @devws_role extra$" "$TEST_ROOT/tmux.log" ||
+    fail "the other extra panel was not restored: $(grep -E 'split-window|set-option' "$TEST_ROOT/tmux.log")"
+}
+
+# Closing a panel saves: when its program exits (pane-exited) and when it is
+# killed (kill-pane: C-b x, the Kill pane menu), which fires no pane-exited.
+test_closing_a_panel_saves_the_workspace() {
+  local event
+  for event in pane-exited after-kill-pane; do
+    grep -Eq "^set-hook -g $event +'run-shell -b \"~/.tmuxinator/save_state.sh\"'$" \
+      "$ROOT/config/tmux/tmux.conf" ||
+      fail "tmux.conf does not save the workspace on $event"
+  done
+}
+
 test_restore_skips_open_and_missing() {
   setup
   two_workspace_fixture
@@ -537,6 +579,8 @@ test_save_leaves_out_every_workspace_a_team_close_closes
 test_closing_the_last_workspace_leaves_nothing_to_restore
 test_restore_replays_workspaces
 test_new_panels_are_saved_and_restored
+test_restore_does_not_open_a_second_editor
+test_closing_a_panel_saves_the_workspace
 test_restore_skips_open_and_missing
 test_restore_falls_back_to_default_agent
 test_restore_reopens_database_pane
