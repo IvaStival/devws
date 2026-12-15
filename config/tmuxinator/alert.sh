@@ -1,18 +1,42 @@
 #!/usr/bin/env bash
-# The macOS alerts of devws's agents (agent_status.sh, team_alert.sh), sourced.
+# devws's macOS alerts (agent_status.sh, team_alert.sh, job.sh), sourced.
 #
 #   notify_setting                 DEVWS_NOTIFY from .env (DEVWS_ENV_FILE for
 #                                  tests): 1 (default), waiting or 0
-#   post_alert <title> <subtitle> <message> <session> [pane]
-#                                  posts it in the background; a click goes to
-#                                  <session> (and <pane>) through focus_agent.sh
+#   alert_project <folder>         the project's name: its repo, also for a
+#                                  branch's worktree; else the folder's
+#   alert_place <session>          sets alert_title (the workspace's project)
+#                                  and alert_subtitle (its branch)
+#   post_alert <session> <pane> <message>
+#                                  an agent's alert; a click goes to <session>
+#                                  (and <pane>) through focus_agent.sh
+#   post_notification <title> <subtitle> <message> <group> <click> [hook args]
+#                                  posts it in the background, with Ghostty's
+#                                  icon; one per <group>; a click brings
+#                                  Ghostty forward and runs <click>
 #
-# Clickable needs terminal-notifier (DEVWS_TERMINAL_NOTIFIER replaces it, for
-# tests), else osascript shows it, not clickable. DEVWS_NOTIFY_COMMAND
-# replaces both, for tests: called with the title, the subtitle, the message,
-# the session and the pane.
+# Every alert reads: the project, its branch, then what happened and what
+# Show (a click) does. The icon and the click need terminal-notifier
+# (DEVWS_TERMINAL_NOTIFIER replaces it, DEVWS_ALERT_ICON the icon, for
+# tests), else osascript shows the text alone. DEVWS_NOTIFY_COMMAND replaces
+# both, for tests: called with the title, the subtitle, the message and the
+# hook args.
 
 alert_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+alert_icon="${DEVWS_ALERT_ICON:-/Applications/Ghostty.app/Contents/Resources/Ghostty.icns}"
+
+alert_project() {
+  local common
+  common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || {
+    basename "$1"
+    return 0
+  }
+  # A worktree's common folder is its repo's: <repo>/.git, or <repo>/.bare.
+  case "$common" in
+    */.git | */.bare) common="${common%/*}" ;;
+  esac
+  basename "$common"
+}
 
 notify_setting() (
   env_file="${DEVWS_ENV_FILE:-$alert_dir/.env}"
@@ -32,16 +56,35 @@ alert_click_command() {
     "$alert_dir/focus_agent.sh" "$1" "$2"
 }
 
+alert_place() {
+  local root
+  root="$(tmux show-option -qv -t "=$1:" @devws_root 2>/dev/null)"
+  alert_title="${1#dev-}"
+  alert_subtitle=""
+  [ -n "$root" ] || return 0
+  alert_title="$(alert_project "$root")"
+  alert_subtitle="$(git -C "$root" branch --show-current 2>/dev/null)"
+}
+
 post_alert() {
-  local title="$1" subtitle="$2" message="$3" session="$4" pane="${5:-}"
-  local notifier="${DEVWS_TERMINAL_NOTIFIER:-terminal-notifier}"
+  local session="$1" pane="$2" message="$3"
+  alert_place "$session"
+  post_notification "$alert_title" "$alert_subtitle" "$message" "devws-$session" \
+    "$(alert_click_command "$session" "$pane")" "$session" "$pane"
+}
+
+post_notification() {
+  local title="$1" subtitle="$2" message="$3" group="$4" click="$5"
+  local notifier="${DEVWS_TERMINAL_NOTIFIER:-terminal-notifier}" icon=()
+  shift 5
+  [ ! -r "$alert_icon" ] || icon=(-contentImage "$alert_icon")
   # In the background: whatever called this must not wait on it.
   if [ -n "${DEVWS_NOTIFY_COMMAND:-}" ]; then
-    "$DEVWS_NOTIFY_COMMAND" "$title" "$subtitle" "$message" "$session" "$pane" >/dev/null 2>&1 &
+    "$DEVWS_NOTIFY_COMMAND" "$title" "$subtitle" "$message" "$@" >/dev/null 2>&1 &
   elif command -v "$notifier" >/dev/null 2>&1; then
-    # A newer alert from the workspace replaces the older one.
-    "$notifier" -title "$title" -subtitle "$subtitle" -message "$message" -group "devws-$session" \
-      -activate com.googlecode.iterm2 -execute "$(alert_click_command "$session" "$pane")" >/dev/null 2>&1 &
+    # A newer alert in the group replaces the older one.
+    "$notifier" -title "$title" -subtitle "$subtitle" -message "$message" ${icon[@]+"${icon[@]}"} \
+      -group "$group" -activate com.mitchellh.ghostty -execute "$click" >/dev/null 2>&1 &
   else
     # Passed as arguments, so quotes in a name can't break the script.
     osascript -e 'on run argv' \

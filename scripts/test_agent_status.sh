@@ -401,15 +401,15 @@ notified() {
   notifications | grep -qxF "$1"
 }
 
-# The workspace's project: a repo on a known branch, for the alert's subtitle.
+# The workspace's project: a repo on a known branch, for the alert's text.
 git init -q -b feat/alerts "$TEST_ROOT/orbit"
 tmux set-option -t dev-work @devws_root "$TEST_ROOT/orbit"
 
-# An alert: title (workspace and state), subtitle (folder and branch),
-# message (the agent), and the session and pane a click goes to.
-test_notifications_name_the_workspace_and_agent() {
-  local needs_you="work ● needs you|orbit · feat/alerts|claude needs you|dev-work|$AGENT_PANE"
-  local done="work ✓ done|orbit · feat/alerts|claude is done|dev-work|$AGENT_PANE"
+# An alert: the project, its branch, what happened and what Show does, and
+# the session and pane a click goes to.
+test_notifications_name_the_project_and_branch() {
+  local needs_you="orbit|feat/alerts|claude needs you. Click Show to answer it.|dev-work|$AGENT_PANE"
+  local done="orbit|feat/alerts|claude is done. Click Show to see its work.|dev-work|$AGENT_PANE"
   "$SCRIPTS/agent_status.sh" dev-work idle
   rm -f "$TEST_ROOT/notifications"
   "$SCRIPTS/agent_status.sh" dev-work working
@@ -427,7 +427,7 @@ test_notifications_name_the_workspace_and_agent() {
   "$SCRIPTS/agent_status.sh" dev-work done
   wait_until notified "$needs_you" || fail "DEVWS_NOTIFY=waiting dropped waiting"
   sleep 0.3
-  ! notified "$done" || fail "DEVWS_NOTIFY=waiting notified done"
+  [ "$(notifications | wc -l | tr -d ' ')" = 1 ] || fail "DEVWS_NOTIFY=waiting notified done"
 
   rm -f "$TEST_ROOT/notifications"
   printf 'DEVWS_NOTIFY=0\n' > "$DEVWS_ENV_FILE"
@@ -442,7 +442,7 @@ test_notifications_name_the_workspace_and_agent() {
 # An agent team's agents turn done after every order: only needs-you alerts
 # (team_alert.sh tells when the whole team stops).
 test_a_team_agent_alerts_only_when_it_needs_you() {
-  local needs_you="work ● needs you|orbit · feat/alerts|claude needs you|dev-work|$AGENT_PANE"
+  local needs_you="orbit|feat/alerts|claude needs you. Click Show to answer it.|dev-work|$AGENT_PANE"
   "$SCRIPTS/agent_status.sh" dev-work idle
   tmux set-option -t dev-work @devws_task feat-alerts
   rm -f "$TEST_ROOT/notifications"
@@ -469,8 +469,7 @@ test_no_notification_for_the_workspace_on_screen() {
   "$SCRIPTS/agent_status.sh" dev-work idle
 }
 
-# An extra agent (New panel) that needs you is the one the alert names, and
-# the pane a click goes to.
+# An extra agent (New panel) that needs you is the pane a click goes to.
 test_an_extra_agent_alert_names_it() {
   local extra
   extra="$(tmux split-window -t dev-work: -P -F '#{pane_id}' 'sleep 600')"
@@ -478,14 +477,14 @@ test_an_extra_agent_alert_names_it() {
   tmux set-option -p -t "$extra" @devws_agent codex
   rm -f "$TEST_ROOT/notifications"
   "$SCRIPTS/agent_status.sh" dev-work waiting "$extra"
-  wait_until notified "work ● needs you|orbit · feat/alerts|codex in a new panel needs you|dev-work|$extra" ||
+  wait_until notified "orbit|feat/alerts|codex in a new panel needs you. Click Show to answer it.|dev-work|$extra" ||
     fail "the extra agent's alert is wrong: $(notifications)"
   "$SCRIPTS/agent_status.sh" dev-work idle "$extra"
   tmux kill-pane -t "$extra"
 }
 
-# Without the test hook the alert goes to terminal-notifier: one alert per
-# workspace, and a click that, run as Notification Center runs it (outside
+# Without the test hook the alert goes to terminal-notifier, with Ghostty's
+# icon: one alert per workspace, and a click that, run as Notification Center runs it (outside
 # tmux, a bare PATH), takes the client used last to the agent.
 test_terminal_notifier_posts_a_clickable_alert() {
   local click
@@ -501,15 +500,18 @@ EOF
   attached() { [ -n "$(tmux list-clients -t elsewhere)" ]; }
   wait_until attached || fail "the client did not attach"
 
+  : > "$TEST_ROOT/ghost.icns"
   DEVWS_NOTIFY_COMMAND="" DEVWS_TERMINAL_NOTIFIER="$TEST_ROOT/bin/terminal-notifier-stub" \
-    "$SCRIPTS/agent_status.sh" dev-work done
+    DEVWS_ALERT_ICON="$TEST_ROOT/ghost.icns" "$SCRIPTS/agent_status.sh" dev-work done
   posted() { [ -s "$TEST_ROOT/terminal-notifier.args" ]; }
   wait_until posted || fail "terminal-notifier was not called"
   argument() { awk -v flag="$1" 'found { print; exit } $0 == flag { found = 1 }' "$TEST_ROOT/terminal-notifier.args"; }
-  [ "$(argument -title)" = "work ✓ done" ] && [ "$(argument -subtitle)" = "orbit · feat/alerts" ] &&
-    [ "$(argument -message)" = "claude is done" ] || fail "the alert's text is wrong: $(cat "$TEST_ROOT/terminal-notifier.args")"
+  [ "$(argument -title)" = orbit ] && [ "$(argument -subtitle)" = feat/alerts ] &&
+    [ "$(argument -message)" = "claude is done. Click Show to see its work." ] ||
+    fail "the alert's text is wrong: $(cat "$TEST_ROOT/terminal-notifier.args")"
+  [ "$(argument -contentImage)" = "$TEST_ROOT/ghost.icns" ] || fail "the alert does not show Ghostty's icon"
   [ "$(argument -group)" = devws-dev-work ] || fail "the alert is not grouped by workspace: $(argument -group)"
-  [ "$(argument -activate)" = com.googlecode.iterm2 ] || fail "the click does not bring iTerm2 forward"
+  [ "$(argument -activate)" = com.mitchellh.ghostty ] || fail "the click does not bring Ghostty forward"
 
   click="$(argument -execute)"
   [ -n "$click" ] || fail "the alert has no click"
@@ -534,20 +536,33 @@ EOF
     "$SCRIPTS/agent_status.sh" dev-work waiting
   posted() { [ -s "$TEST_ROOT/osascript.args" ]; }
   wait_until posted || fail "osascript was not called"
-  [ "$(tail -n 3 "$TEST_ROOT/osascript.args")" = "work ● needs you
-orbit · feat/alerts
-claude needs you" ] || fail "osascript's alert is wrong: $(cat "$TEST_ROOT/osascript.args")"
+  [ "$(tail -n 3 "$TEST_ROOT/osascript.args")" = "orbit
+feat/alerts
+claude needs you. Click Show to answer it." ] || fail "osascript's alert is wrong: $(cat "$TEST_ROOT/osascript.args")"
   rm "$TEST_ROOT/bin/osascript"
   "$SCRIPTS/agent_status.sh" dev-work idle
 }
 
-# Outside a git repo the subtitle is the folder alone.
+# Outside a git repo the title is the folder, with no branch.
 test_an_alert_outside_a_repo_names_the_folder() {
   tmux set-option -t dev-work @devws_root "$TEST_ROOT/project"
   rm -f "$TEST_ROOT/notifications"
   "$SCRIPTS/agent_status.sh" dev-work done
-  wait_until notified "work ✓ done|project|claude is done|dev-work|$AGENT_PANE" ||
+  wait_until notified "project||claude is done. Click Show to see its work.|dev-work|$AGENT_PANE" ||
     fail "the alert outside a repo is wrong: $(notifications)"
+  "$SCRIPTS/agent_status.sh" dev-work idle
+  tmux set-option -t dev-work @devws_root "$TEST_ROOT/orbit"
+}
+
+# A branch's worktree (folder orbit-feat-x) is titled with its repo.
+test_a_worktree_alert_names_its_repo() {
+  git -C "$TEST_ROOT/orbit" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+  git -C "$TEST_ROOT/orbit" worktree add -q -b feat/x "$TEST_ROOT/orbit-feat-x"
+  tmux set-option -t dev-work @devws_root "$TEST_ROOT/orbit-feat-x"
+  rm -f "$TEST_ROOT/notifications"
+  "$SCRIPTS/agent_status.sh" dev-work done
+  wait_until notified "orbit|feat/x|claude is done. Click Show to see its work.|dev-work|$AGENT_PANE" ||
+    fail "the worktree's alert is wrong: $(notifications)"
   "$SCRIPTS/agent_status.sh" dev-work idle
   tmux set-option -t dev-work @devws_root "$TEST_ROOT/orbit"
 }
@@ -760,11 +775,12 @@ test_a_real_client_redraws_the_spinner
 test_the_sidebar_shows_each_workspace_state
 test_the_state_records_when_it_started
 test_an_agent_event_restarts_a_dead_header_ticker
-test_notifications_name_the_workspace_and_agent
+test_notifications_name_the_project_and_branch
 test_a_team_agent_alerts_only_when_it_needs_you
 test_no_notification_for_the_workspace_on_screen
 test_an_extra_agent_alert_names_it
 test_an_alert_outside_a_repo_names_the_folder
+test_a_worktree_alert_names_its_repo
 test_terminal_notifier_posts_a_clickable_alert
 test_osascript_without_terminal_notifier
 test_agents_start_with_the_state_hooks

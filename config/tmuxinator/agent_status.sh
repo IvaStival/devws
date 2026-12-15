@@ -70,17 +70,8 @@ alerting_pane() {
   printf '%s' "$pane"
 }
 
-# The workspace's project folder and branch: "orbit-back · feat/login".
-project_line() {
-  local root branch
-  root="$(tmux show-option -qv -t "=$session:" @devws_root)"
-  [ -n "$root" ] || return 0
-  branch="$(git -C "$root" branch --show-current 2>/dev/null)"
-  printf '%s%s' "$(basename "$root")" "${branch:+ · $branch}"
-}
-
 notify() {
-  local title subtitle message agent agent_pane where=""
+  local agent agent_pane where="" message
   case "$(notify_setting):$state" in
     0:*|waiting:done) return 0 ;;
   esac
@@ -99,17 +90,10 @@ notify() {
     agent="$(tmux show-option -qv -t "=$session:" @devws_agent)"
   fi
   case "$state" in
-    waiting)
-      title="${session#dev-} ● needs you"
-      message="${agent:-the agent}$where needs you"
-      ;;
-    done)
-      title="${session#dev-} ✓ done"
-      message="${agent:-the agent}$where is done"
-      ;;
+    waiting) message="${agent:-The agent}$where needs you. Click Show to answer it." ;;
+    done) message="${agent:-The agent}$where is done. Click Show to see its work." ;;
   esac
-  subtitle="$(project_line)"
-  post_alert "$title" "$subtitle" "$message" "$session" "$agent_pane"
+  post_alert "$session" "$agent_pane" "$message"
 }
 
 # The workspace's agent panes, also those hidden while minimized.

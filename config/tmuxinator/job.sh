@@ -34,15 +34,17 @@
 #
 # When a job ends it posts a macOS notification — a failure always, a success
 # when it ran over 30 s (DEVWS_JOB_NOTIFY_AFTER) — which opens its log when
-# clicked. DEVWS_NOTIFY=0 in .env turns them off, as for the agents
-# (agent_status.sh); DEVWS_NOTIFY_COMMAND replaces the notifier, for tests:
-# called with the title, the message and the job's id.
+# clicked: its workspace's project and branch, then what ended (alert.sh).
+# DEVWS_NOTIFY=0 in .env turns them off, as for the agents; with
+# DEVWS_NOTIFY_COMMAND (tests) its hook args are the job's id.
 
 set -u
 
 script="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 jobs_dir="${DEVWS_JOBS_DIR:-$HOME/.devws-state/jobs}"
 shown_after_end=10
+# shellcheck source=alert.sh
+. "$(dirname "$script")/alert.sh"
 kept_for=$((7 * 86400))
 
 die() {
@@ -234,37 +236,30 @@ follow() {
 }
 
 notify_end() {
-  local id="$1" setting state took title message click
-  setting="$(
-    env_file="${DEVWS_ENV_FILE:-$(dirname "$script")/.env}"
-    # shellcheck source=/dev/null
-    [ -r "$env_file" ] && . "$env_file"
-    printf '%s' "${DEVWS_NOTIFY:-1}"
-  )"
-  [ "$setting" != 0 ] || return 0
+  local id="$1" state took name message click session
+  [ "$(notify_setting)" != 0 ] || return 0
   state="$(field "$id" state)"
   took=$(($(field "$id" ended_at) - $(field "$id" started_at)))
+  name="$(field "$id" title)"
   if [ "$state" = failed ]; then
-    title="✗ $(field "$id" title)"
     message="$(field "$id" hint)"
-    message="${message:-failed after $(elapsed "$(field "$id" started_at)")} — click for the log"
+    if [ -n "$message" ]; then
+      message="$name failed: $message."
+    else
+      message="$name failed after $(elapsed "$(field "$id" started_at)")."
+    fi
   elif [ "$took" -gt "${DEVWS_JOB_NOTIFY_AFTER:-30}" ]; then
-    title="✓ $(field "$id" title)"
-    message="done in $(elapsed "$(field "$id" started_at)")"
+    message="$name finished in $(elapsed "$(field "$id" started_at)")."
   else
     return 0
   fi
-  if [ -n "${DEVWS_NOTIFY_COMMAND:-}" ]; then
-    "$DEVWS_NOTIFY_COMMAND" "$title" "$message" "$id" >/dev/null 2>&1
-  elif command -v terminal-notifier >/dev/null 2>&1; then
-    # Clicked, it opens the log on the tmux server the job ran under.
-    click="$(printf 'TMUX=%q PATH=%q %q open "" %q' "${TMUX:-}" "$PATH" "$script" "$id")"
-    terminal-notifier -title "$title" -message "$message" -group "devws-job-$id" \
-      -activate com.googlecode.iterm2 -execute "$click" >/dev/null 2>&1
-  else
-    osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' \
-      -e 'end run' "$title" "$message" >/dev/null 2>&1
-  fi
+  session="$(field "$id" session)"
+  alert_title=devws alert_subtitle=""
+  [ -z "$session" ] || alert_place "$session"
+  # Clicked, it opens the log on the tmux server the job ran under.
+  click="$(printf 'TMUX=%q PATH=%q %q open "" %q' "${TMUX:-}" "$PATH" "$script" "$id")"
+  post_notification "$alert_title" "$alert_subtitle" "$message Click Show to view the log." \
+    "devws-job-$id" "$click" "$id"
 }
 
 note() {
