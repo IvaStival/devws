@@ -277,7 +277,7 @@ test_agentic_opens_the_leader_and_the_board() {
   mkdir -p "$folder"
 
   output="$(devws agentic "$folder" </dev/null)" || fail "devws agentic failed: $output"
-  session=dev-team-app
+  session=dev-team-app-team
   case "$output" in *"$session"*) ;; *) fail "devws agentic did not name the session: $output" ;; esac
   tmux has-session -t "=$session" || fail "devws agentic did not start the workspace"
   [ "$(tmux show-option -qv -t "=$session:" @devws_template)" = agentic ] || fail "the workspace is not marked as an agent team"
@@ -315,7 +315,7 @@ test_agentic_gives_the_board_half_the_room_beside_the_sidebar() {
   folder="$TEST_ROOT/projects/team-wide"
   mkdir -p "$folder"
   COLUMNS=205 LINES=60 devws agentic "$folder" </dev/null >/dev/null || fail "devws agentic failed"
-  session=dev-team-wide
+  session=dev-team-wide-team
   leader="$(pane_with_role "$session" agent)"
   log="$(pane_with_role "$session" team-log)"
   [ "$(field "$session:" window_width)" = 205 ] || fail "the workspace is not the terminal's width: $(field "$session:" window_width)"
@@ -335,7 +335,7 @@ test_agentic_starts_the_team_with_the_leader_chosen() {
   devws agentic --leader codex "$folder" </dev/null >/dev/null || fail "devws agentic --leader failed"
   [ "$(started_args devagentics-task)" = "task${RS}start${RS}$folder${RS}--leader${RS}codex$RS" ] ||
     fail "task start got: $(started_args devagentics-task)"
-  tmux kill-session -t =dev-team-led
+  tmux kill-session -t =dev-team-led-team
 
   printf 'claude\n' > "$TEST_ROOT/fzf.answer"
   # A terminal (script), inside a tmux with no client: switching to the
@@ -346,7 +346,7 @@ test_agentic_starts_the_team_with_the_leader_chosen() {
     fail "task start after asking got: $(started_args devagentics-task)"
   [ "$(cat "$TEST_ROOT/fzf.input" 2>/dev/null | paste -sd ' ' -)" = "codex claude" ] ||
     fail "the leader was asked from: $(cat "$TEST_ROOT/fzf.input" 2>/dev/null)"
-  tmux kill-session -t =dev-team-led 2>/dev/null || true
+  tmux kill-session -t =dev-team-led-team 2>/dev/null || true
 }
 
 test_agentic_makes_a_worktree_for_a_repo_and_a_branch() {
@@ -362,8 +362,8 @@ test_agentic_makes_a_worktree_for_a_repo_and_a_branch() {
   output="$(devws agentic acme/app feat/x </dev/null 2>/dev/null)" || fail "devws agentic on a repo failed: $output"
   folder="$DEVWS_HOME/acme/app/app-feat-x"
   [ "$(git -C "$folder" symbolic-ref --short HEAD)" = feat/x ] || fail "the worktree is not on the branch"
-  tmux has-session -t =dev-app-feat-x || fail "the workspace is not on the worktree"
-  wait_until test "$(tmux show-option -qv -t =dev-app-feat-x: @devws_root)" = "$folder" ||
+  tmux has-session -t =dev-app-feat-x-team || fail "the workspace is not on the worktree"
+  wait_until test "$(tmux show-option -qv -t =dev-app-feat-x-team: @devws_root)" = "$folder" ||
     fail "the workspace's folder is not the worktree"
 }
 
@@ -372,7 +372,7 @@ test_agentic_needs_devagentics() {
   DEVWS_AGENTIC_COMMAND=no-such-devagentics devws agentic "$TEST_ROOT/projects" </dev/null >"$TEST_ROOT/out" 2>&1 || code=$?
   [ "$code" = 1 ] || fail "devws agentic without devagentics exited $code"
   grep -q 'no-such-devagentics' "$TEST_ROOT/out" || fail "it did not name the missing program: $(cat "$TEST_ROOT/out")"
-  ! tmux has-session -t =dev-projects 2>/dev/null || fail "a workspace opened without devagentics"
+  ! tmux has-session -t =dev-projects-team 2>/dev/null || fail "a workspace opened without devagentics"
   # Nothing is made before it is known to work: no clone, no worktree.
   DEVWS_AGENTIC_COMMAND=no-such-devagentics devws agentic acme/app feat/never </dev/null >/dev/null 2>&1 || true
   [ ! -e "$DEVWS_HOME/acme/app/app-feat-never" ] || fail "a worktree was made before devagentics was found"
@@ -408,13 +408,13 @@ EOF
   PATH="$path" devws agentic "$folder" </dev/null >"$TEST_ROOT/out" 2>&1 || code=$?
   [ "$code" = 1 ] || fail "devws agentic went on after the install failed ($code)"
   grep -q 'devagentics is not installed' "$TEST_ROOT/out" || fail "no explanation: $(cat "$TEST_ROOT/out")"
-  ! tmux has-session -t =dev-needs-install 2>/dev/null || fail "a workspace opened without devagentics"
+  ! tmux has-session -t =dev-needs-install-team 2>/dev/null || fail "a workspace opened without devagentics"
 
   rm "$TEST_ROOT/installer.fails"
   PATH="$path" devws agentic "$folder" </dev/null >"$TEST_ROOT/out" 2>&1 ||
     fail "devws agentic failed after installing: $(cat "$TEST_ROOT/out")"
   [ "$(tail -n 1 "$TEST_ROOT/installer.log")" = install ] || fail "the installer was not asked: $(cat "$TEST_ROOT/installer.log")"
-  wait_until tmux has-session -t =dev-needs-install || fail "the team did not open once devagentics was installed"
+  wait_until tmux has-session -t =dev-needs-install-team || fail "the team did not open once devagentics was installed"
 
   rm "$SCRIPTS/rust_tools.sh"
   ln -s "$SCRIPTS_SRC/rust_tools.sh" "$SCRIPTS/rust_tools.sh"
@@ -445,7 +445,7 @@ test_agentic_can_add_an_editor() {
   folder="$TEST_ROOT/projects/with-editor"
   mkdir -p "$folder"
   devws agentic --editor "$folder" </dev/null >/dev/null || fail "devws agentic --editor failed"
-  session=dev-with-editor
+  session=dev-with-editor-team
   wait_until test -n "$(pane_with_role "$session" extra-editor)" || fail "--editor did not add a Neovim panel"
   wait_until started_args nvim >/dev/null || fail "the Neovim panel did not start"
   [ -z "$(pane_with_role "$session" editor)" ] || fail "--editor made the panel the workspace's editor"

@@ -583,12 +583,14 @@ pub fn report(
         .iter()
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect();
-    let mut milestones_ready = Vec::new();
-    for id in state.application.milestones.keys() {
-        if crate::milestones::ready(task, id)? {
-            milestones_ready.push(id.clone());
-        }
-    }
+    let ready = crate::milestones::ready_ones(task, &state)?;
+    let milestones_ready: Vec<String> = state
+        .application
+        .milestones
+        .keys()
+        .filter(|id| ready.contains(*id))
+        .cloned()
+        .collect();
     let team_usage = crate::board_usage::UsageReader::new(std::time::Duration::ZERO)
         .of_team(task, devws)
         .ok();

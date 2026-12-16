@@ -748,8 +748,9 @@ impl Board {
             .collect();
         let done_specs = if state.workflow == crate::execution::Workflow::Reviewed {
             let mut milestones = Vec::new();
+            let ready = crate::milestones::ready_ones(task, &state)?;
             for (id, milestone) in &state.application.milestones {
-                if crate::milestones::ready(task, id)? {
+                if ready.contains(id) {
                     milestones.push(SpecRow {
                         id: id.clone(),
                         version: milestone.version.clone(),

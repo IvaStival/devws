@@ -213,6 +213,9 @@ pub trait Devws: Send + Sync {
     }
     /// The pane of a workspace with a devws role (`agent`, `team-log`…).
     fn pane_with_role(&self, session: &str, role: &str) -> Result<Option<String>>;
+    /// The template a workspace was opened from (`agentic` for a team, empty
+    /// for a folder's own); None when there is no such workspace.
+    fn session_template(&self, session: &str) -> Result<Option<String>>;
     /// devAgentics's own markers on a pane (`@devagentics_agent`).
     fn set_pane_option(&self, pane: &str, name: &str, value: &str) -> Result<()>;
 }
@@ -591,6 +594,26 @@ impl Devws for CommandDevws {
         }))
     }
 
+    fn session_template(&self, session: &str) -> Result<Option<String>> {
+        let target = format!("={session}:");
+        let open = Command::new(&self.tmux)
+            .args(["has-session", "-t", &target])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .with_context(|| format!("running {}", self.tmux))?
+            .success();
+        if !open {
+            return Ok(None);
+        }
+        let template = self.succeed(
+            &self.tmux,
+            &["show-option", "-qv", "-t", &target, "@devws_template"],
+            None,
+        )?;
+        Ok(Some(template.trim().to_string()))
+    }
+
     fn set_pane_option(&self, pane: &str, name: &str, value: &str) -> Result<()> {
         self.succeed(
             &self.tmux,
@@ -623,6 +646,7 @@ pub mod fake {
         usages: HashMap<String, Usage>,
         team_usage: Option<String>,
         roles: HashMap<(String, String), String>,
+        templates: HashMap<String, String>,
         options: HashMap<(String, String), String>,
         sent: Vec<(String, String)>,
         interrupt_failure: Option<String>,
@@ -795,6 +819,15 @@ pub mod fake {
                 .insert((session.to_string(), role.to_string()), pane.to_string());
         }
 
+        /// A workspace that is open, from `template` (empty: a folder's own).
+        pub fn set_template(&self, session: &str, template: &str) {
+            self.inner
+                .lock()
+                .unwrap()
+                .templates
+                .insert(session.to_string(), template.to_string());
+        }
+
         pub fn calls(&self) -> Vec<String> {
             self.inner.lock().unwrap().calls.clone()
         }
@@ -898,7 +931,7 @@ pub mod fake {
                 folder.display(),
                 args_file.display()
             ));
-            let session = format!("dev-{}", folder.file_name().unwrap().to_string_lossy());
+            let session = format!("dev-{}-team", folder.file_name().unwrap().to_string_lossy());
             let pane = Self::new_pane(&mut inner);
             inner
                 .roles
@@ -1044,6 +1077,11 @@ pub mod fake {
         fn usage(&self, pane: &str) -> Result<Option<Usage>> {
             let inner = self.record(format!("usage {pane}"));
             Ok(inner.usages.get(pane).copied())
+        }
+
+        fn session_template(&self, session: &str) -> Result<Option<String>> {
+            let inner = self.record(format!("template {session}"));
+            Ok(inner.templates.get(session).cloned())
         }
 
         fn pane_with_role(&self, session: &str, role: &str) -> Result<Option<String>> {

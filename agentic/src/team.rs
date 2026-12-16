@@ -2361,7 +2361,7 @@ mod tests {
         assert_eq!(
             agent.session,
             format!(
-                "dev-{}",
+                "dev-{}-team",
                 repo.worktree.file_name().unwrap().to_string_lossy()
             )
         );

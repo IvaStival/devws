@@ -7,7 +7,7 @@
 # Settings (devws open --template agentic): project_root, agent (the leader's),
 # agent_args (its arguments file), task, agentic_command (the program that
 # runs the board pane's `board`). Set up as dev.yml is.
-name: dev-<%= File.basename(@settings["project_root"] || Dir.pwd) %>
+name: dev-<%= File.basename(@settings["project_root"] || Dir.pwd) %>-team
 root: <%= @settings["project_root"] || Dir.pwd %>
 
 # The panes enter, and record, the absolute root rather than trusting their

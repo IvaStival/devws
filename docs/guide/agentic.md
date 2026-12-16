@@ -59,6 +59,8 @@ repos get their own worktrees the same way, as the leader opens them.
 └───────┴──────────────────┴──────────────────────────┘
 ```
 
+- **Its own workspace.** The team opens in `dev-<folder>-team`, beside the
+  folder's workspace (`dev-<folder>`): you can have both open at once.
 - **The leader** is where you work: the team's CTO. It is focused when the
   workspace opens. Its team has **seniors**, who plan and answer questions
   and never write the repo, and the **factory floor** (the hammers), who build

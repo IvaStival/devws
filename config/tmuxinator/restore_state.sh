@@ -108,6 +108,7 @@ pending_layout=""
 pending_panes=0
 pending_terminal_cwd=""
 pending_extras=""
+pending_saved_editor=0
 pending_task=""
 pending_template=""
 pending_skip=1
@@ -180,7 +181,7 @@ start_workspace() {
 }
 
 flush_workspace() {
-  local pane cwd picker count added role agent command
+  local pane cwd picker count added role agent command stand_in
 
   [ "$pending_skip" = 0 ] || return 0
 
@@ -189,12 +190,26 @@ flush_workspace() {
     [ -n "$picker" ] && tmux kill-pane -t "$picker" 2>/dev/null
   fi
 
+  # A workspace saved without its main editor, where New panel's Neovim had
+  # taken its place: the template opened its editor again, and that one
+  # stands in for the first saved Neovim. A second one beside it would also
+  # leave more panes than were saved, and the saved layout unapplied.
+  stand_in=0
+  if [ "$pending_saved_editor" = 0 ] &&
+      tmux list-panes -t "$pending_session:" -F '#{@devws_role}' 2>/dev/null | grep -qx editor; then
+    stand_in=1
+  fi
+
   # The extra panels go back beside the terminal: shells, and New panel's
   # agents (a new conversation, with the same agent) and Neovims.
   pane="$(terminal_pane "$pending_session")"
   if [ -n "$pane" ]; then
     printf '%s' "$pending_extras" | while IFS='|' read -r role cwd agent; do
       [ -n "$role" ] || continue
+      if [ "$role" = extra-editor ] && [ "$stand_in" = 1 ]; then
+        stand_in=0
+        continue
+      fi
       [ -d "$cwd" ] || cwd="$pending_root"
       command=""
       case "$role" in
@@ -253,6 +268,7 @@ while IFS="$tab" read -r -u 3 record field2 field3 field4 field5 field6 field7 f
       pending_terminal_cwd=""
       pending_extras=""
       pending_database=0
+      pending_saved_editor=0
       start_workspace
       ;;
     P)
@@ -266,6 +282,7 @@ while IFS="$tab" read -r -u 3 record field2 field3 field4 field5 field6 field7 f
           pending_extras="${pending_extras}${field4}|${field5}|${field6}"$'\n'
           ;;
         terminal) pending_terminal_cwd="$field5" ;;
+        editor) pending_saved_editor=1 ;;
         database) pending_database=1 ;;
       esac
       ;;

@@ -4249,7 +4249,11 @@ mod docker_tests {
                 .iter()
                 .all(|phase| phase.outcome == crate::check_profiles::Outcome::Passed)
         );
-        assert!(crate::milestones::ready(&task, "M01").unwrap());
+        assert!(
+            crate::milestones::ready_ones(&task, &task.state().unwrap())
+                .unwrap()
+                .contains("M01")
+        );
         assert_eq!(
             crate::workflow::milestones(&task).unwrap()[0]["status"],
             "ready"

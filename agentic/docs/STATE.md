@@ -321,7 +321,7 @@ but never written.
 ```toml
 id = "main-2"
 branch = "main"
-workspace = "dev-app"
+workspace = "dev-app-team"
 max_agents = 3
 max_attempts = 5
 max_seats = 2
