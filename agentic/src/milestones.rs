@@ -40,10 +40,13 @@ pub fn code(task: &Task) -> Result<BTreeMap<String, String>> {
     Ok(result)
 }
 fn configuration(task: &Task) -> Result<String> {
-    let config = task.config()?;
+    configuration_of(task, &task.state()?)
+}
+
+fn configuration_of(task: &Task, state: &State) -> Result<String> {
     Ok(serde_json::to_string(&(
-        config.check_profiles,
-        task.state()?.runner,
+        task.config()?.check_profiles,
+        &state.runner,
     ))?)
 }
 
@@ -229,30 +232,41 @@ fn diagnosis(state: &State, item: &str) -> Result<serde_json::Value> {
     }))
 }
 
-pub fn ready(task: &Task, id: &str) -> Result<bool> {
-    let state = task.state()?;
-    let Some(evidence) = state.milestone_evidence.get(id) else {
-        return Ok(false);
-    };
-    Ok(
-        state.application.milestones.get(id) == Some(&evidence.milestone)
+/// The milestones whose integrated validation still holds for the code and
+/// configuration now. One pass for them all: the tree listing and the
+/// configuration are read once, and only when some evidence could hold,
+/// since a team has dozens of milestones and the board asks every reading.
+pub fn ready_ones(task: &Task, state: &State) -> Result<BTreeSet<String>> {
+    let mut now: Option<(BTreeMap<String, String>, String)> = None;
+    let mut ready = BTreeSet::new();
+    for (id, evidence) in &state.milestone_evidence {
+        let holds = state.application.milestones.get(id) == Some(&evidence.milestone)
             && evidence
                 .milestone
                 .required
                 .iter()
-                .all(|item| validate_item(&state, item).is_ok())
+                .all(|item| validate_item(state, item).is_ok())
             && evidence
                 .contracts
                 .iter()
                 .all(|(id, contract)| state.application.items.get(id) == Some(contract))
-            && evidence.code == code(task)?
-            && evidence.configuration == configuration(task)?
             && !evidence.phases.is_empty()
             && evidence
                 .phases
                 .iter()
-                .all(|phase| phase.outcome == crate::check_profiles::Outcome::Passed),
-    )
+                .all(|phase| phase.outcome == crate::check_profiles::Outcome::Passed);
+        if !holds {
+            continue;
+        }
+        if now.is_none() {
+            now = Some((code(task)?, configuration_of(task, state)?));
+        }
+        let (code, configuration) = now.as_ref().expect("read just above");
+        if evidence.code == *code && evidence.configuration == *configuration {
+            ready.insert(id.clone());
+        }
+    }
+    Ok(ready)
 }
 /// The profiles a milestone runs, by repo: its items' own, and the check of
 /// every interface they provide, so the lanes are tested against what they
@@ -513,6 +527,56 @@ mod tests {
 
     // A milestone's checks take minutes; run inside the leader's call they
     // held its tools, one call at a time, so a preview waited behind them.
+    // One pass decides every milestone: the board asks it each reading, so
+    // the tree and configuration are read once, yet still compared.
+    #[test]
+    fn ready_milestones_are_those_whose_passing_evidence_matches_the_code_now() {
+        use crate::check_profiles::Outcome;
+        let directory = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, repo) = crate::board::tests::started(&directory);
+        let mut application = crate::execution::Application {
+            approved_revision: Some(1),
+            confirmed_revision: Some(1),
+            ..crate::execution::tests::baseline()
+        };
+        let mut milestone = application.milestones["M01"].clone();
+        milestone.required.clear();
+        application
+            .milestones
+            .insert("M01".into(), milestone.clone());
+        application
+            .milestones
+            .insert("M02".into(), milestone.clone());
+        let evidence = |outcome| Evidence {
+            baseline: 1,
+            version: "0.1.0".into(),
+            milestone: milestone.clone(),
+            contracts: BTreeMap::new(),
+            code: code(&task).unwrap(),
+            configuration: configuration(&task).unwrap(),
+            phases: vec![phase("backend", outcome)],
+        };
+        let (passed, failed) = (evidence(Outcome::Passed), evidence(Outcome::TestFailure));
+        task.transaction(|tx| {
+            tx.state.application = application;
+            tx.state.milestone_evidence.insert("M01".into(), passed);
+            tx.state.milestone_evidence.insert("M02".into(), failed);
+            Ok(())
+        })
+        .unwrap();
+
+        let ready = ready_ones(&task, &task.state().unwrap()).unwrap();
+        assert_eq!(ready.into_iter().collect::<Vec<_>>(), ["M01"]);
+
+        crate::checks::tests::commit_file(repo.path(), "src/later.rs", "later\n", "later");
+        assert!(
+            ready_ones(&task, &task.state().unwrap())
+                .unwrap()
+                .is_empty(),
+            "new code: its evidence no longer holds"
+        );
+    }
+
     #[test]
     fn a_milestone_validates_in_the_background_and_its_outcome_comes_to_the_leader() {
         use crate::check_profiles::Outcome;

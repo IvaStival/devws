@@ -367,9 +367,28 @@ fn query(request: &Request, name: &str) -> Option<String> {
     form_fields(query.as_bytes()).remove(name)
 }
 
+/// The installed devagentics this server runs, by its file's modification
+/// time: a reinstall replaces the file and the server runs the new one.
+fn build() -> &'static str {
+    static BUILD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    BUILD.get_or_init(|| {
+        std::env::current_exe()
+            .and_then(std::fs::metadata)
+            .and_then(|metadata| metadata.modified())
+            .map(|modified| format!("{modified:?}"))
+            .unwrap_or_default()
+    })
+}
+
 /// What changes when the page should show something new: the team's
 /// states, what waits, the user's images and the answers.
 fn stamp(home: &Home, devws: &dyn Devws, task: &Task) -> Result<String> {
+    stamp_of(home, devws, task, build())
+}
+
+/// The stamp, with the build that draws the page: an open page reloads
+/// after an install, or it keeps the old page's dialogs and links.
+fn stamp_of(home: &Home, devws: &dyn Devws, task: &Task, build: &str) -> Result<String> {
     let state = task.state()?;
     let team = members(home, task, devws)?;
     // Everything under Needs you, so a new question, permission, revision
@@ -399,7 +418,7 @@ fn stamp(home: &Home, devws: &dyn Devws, task: &Task) -> Result<String> {
         .collect();
     use sha2::Digest;
     let digest = sha2::Sha256::digest(
-        format!("{needs:?}{members:?}{rounds:?}{given:?}{previews:?}").as_bytes(),
+        format!("{build}{needs:?}{members:?}{rounds:?}{given:?}{previews:?}").as_bytes(),
     );
     Ok(digest
         .iter()
@@ -1378,6 +1397,22 @@ mod tests {
 
     // The open page reloads when its stamp changes: a new permission (or
     // question, revision, slice) must change it, or it would not show.
+    // An install changes what the page draws (a dialog's links): a page
+    // opened before it must reload, or the user clicks the old one.
+    #[test]
+    fn a_new_install_changes_the_pages_stamp() {
+        let f = waiting_team();
+        let before = stamp_of(&f.home, &f.devws, &f.task, "build 1").unwrap();
+        assert_eq!(
+            stamp_of(&f.home, &f.devws, &f.task, "build 1").unwrap(),
+            before
+        );
+        assert_ne!(
+            stamp_of(&f.home, &f.devws, &f.task, "build 2").unwrap(),
+            before
+        );
+    }
+
     #[test]
     fn what_newly_needs_you_changes_the_pages_stamp() {
         let f = waiting_team();

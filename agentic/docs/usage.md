@@ -26,7 +26,9 @@ devws agentic ~/Projects/my-app       # a folder as it is
 
 devws makes the worktree, calls `devagentics task start <folder>`, and opens
 the workspace: the leader on the left, the team board beside it, the agents
-under the board. Tell the leader your goal.
+under the board. Tell the leader your goal. The team's workspace is
+`dev-<folder>-team`, so the folder's own workspace (`devws <folder>`,
+`dev-<folder>`) can stay open beside it.
 
 ## The groups
 

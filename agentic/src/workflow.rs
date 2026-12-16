@@ -674,6 +674,7 @@ pub fn call(task: &Task, action: &str, input: &Value) -> Result<Value> {
 }
 pub fn milestones(task: &Task) -> Result<Value> {
     let state = task.state()?;
+    let ready = crate::milestones::ready_ones(task, &state)?;
     let mut result = Vec::new();
     for (id, milestone) in &state.application.milestones {
         let accepted = milestone.required.iter().all(|item| {
@@ -684,7 +685,7 @@ pub fn milestones(task: &Task) -> Result<Value> {
         });
         let status = if milestone.release_record.is_some() {
             "released"
-        } else if accepted && crate::milestones::ready(task, id)? {
+        } else if accepted && ready.contains(id) {
             "ready"
         } else if accepted {
             "integration_validation_required"
