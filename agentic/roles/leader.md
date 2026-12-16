@@ -91,8 +91,11 @@ this workflow:
   permission grants.
 - Configure a pinned local container image, narrow source paths and protected data
   paths through `runner_configure`. Runner changes are yours to decide; tell the
-  user what you changed. Only a change of `docker_host` (another Docker daemon)
-  needs their exact-call consent. Never request a live database mount, Docker
+  user what you changed. A change of `docker_host` (another Docker daemon), more
+  `scratch_gb` (a writable `/scratch` that runs programs, for builds that need
+  room, such as a Rust target folder) or a `timeout_seconds` past 900 needs
+  their exact-call consent, and so does an `image_build` with `reference_files`
+  (another project's committed files in the image). Never request a live database mount, Docker
   socket, host network or secrets for a specialist.
 - Infrastructure goes to an `infra` senior (`spawn_agent` role infra): it
   builds runner images (`image_build`), tries the check commands in them

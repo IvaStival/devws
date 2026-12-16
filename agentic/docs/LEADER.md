@@ -355,8 +355,10 @@ tool labelled.
 ### External calls
 
 An external call (`add_repo`, `add_reference_repo`, `open_prs` while the task's `publish` is off, and the `application_workflow`
-actions `provision_roles`, `preview_start`, and a `runner_configure` that
-changes `docker_host`, see `Server::leaves_project`) first takes no action.
+actions `provision_roles`, `preview_start`, an `image_build` with
+`reference_files`, and a `runner_configure` that changes `docker_host`,
+raises `scratch_gb` or raises `timeout_seconds` past 900, see
+`Server::leaves_project`) first takes no action.
 `Server::authorized_call` records a pending permission request and answers
 with its id. The leader shows you the exact call. After your yes it calls
 `authorize_action` with `approved=true`, then repeats the same call with
@@ -392,7 +394,7 @@ Every action `workflow::call` accepts:
 | `project_overview` | The project's shape, for learning it |
 | `runner_configure` | The isolated runner's configuration, lane images included |
 | `runner_images` | The local images |
-| `image_build` | Builds a runner image on rootless Docker, in the background; its ID comes to the inbox |
+| `image_build` | Builds a runner image on rootless Docker, in the background; its ID comes to the inbox. `reference_files` (`repo`, `commit`, `paths`, `prefix`) puts another project's committed files in the context as `reference.tar`, read rules applied, after your approval |
 | `image_check` | The runner's isolation preflight on an image, changing nothing |
 | `preflight_retry` | Allows an item's environment preflight again |
 | `provision_roles` | Installs the specialist roles into `~/.devagentics/roles/` (external) |

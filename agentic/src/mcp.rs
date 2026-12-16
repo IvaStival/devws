@@ -47,7 +47,7 @@ fn tools() -> Vec<Value> {
     let mut tools = vec![
         tool(
             "application_workflow",
-            &["Project application planning. Actions: status (an outline; input.section for one part in full, e.g. runner; section application or proposal with input.items [ids] for those full contracts; section reviews with input.items [review ids] for just those reviews), proposal_example (validated submission example), guide (input.topic: accounts, reviewed or legacy; a part of your role your prompt leaves out; skills lists the skills the user wrote for you, and their name reads one), propose (input.application: the whole next revision; input.reason required), amend (input.changes: only what changes in the next revision, by id, null removes; input.reason), answer, confirm, approve, milestones, preview_adoption, adopt, review_request (input: order, and reviewer or none: without one, an idle code-reviewer that is not the author takes it; answers at once: the merge check runs in the background and its outcome comes to your inbox; status running_in_background shows it), provision_roles, runner_configure (input.configuration; its lanes: {lane: {image, image_mounts}} give a lane its own image), image_build (input: name, dockerfile, context_files, repo; builds a runner image on the user's rootless Docker; answers at once: it builds in the background and its ID, or why it did not build, comes to your inbox), image_check (input: image sha256 ID, image_mounts: the runner's isolation preflight on that image, changing nothing: each rule, passed or why not), recover_turn, validate_milestone (input.milestone; answers at once: its checks run in the background and their outcome comes to your inbox, so your other calls keep answering meanwhile), slices (each validated slice: its check card, the user's start choice, your questions and their answers, verdicts, and why it waits), slice_grill (input.milestone, input.questions [{id, question, recommendation}], at most 7: after the user chose Grill me, ask them in your pane, one decision each with your recommendation, and record them), slice_answer (input.milestone, input.question, input.answer: the user's own words), delegation_report (per step: attempts, orders, agents, wall time and the workers' own tokens; use it to see which kinds of step small agents finish on the first try and which cost retries, and order those differently), milestone_unverified (input.milestone, input.notes: what its checks did not verify, such as not run on the target platform or a mock's limits; shown with it on the board and in its pull request; [] clears it; record it before you call a milestone done), diagnose (input.item: the records behind that item's milestone verdict: its step, plan role, merge record, orders with each agent's role and whether it writes, reviews, and the verdict with every reason; read it before asking the user about a refusal), leader_inbox (your messages and a line per live agent; input.ack [ids] acknowledges the ones you handled in the same call), inbox_ack, runner_images, project_overview, preflight_retry, preview_start (input: image sha256 ID, command [args], sockets {file in /run/preview: port}, hours 1-8, env, workdir: starts the image, no network, for the user to open at http://127.0.0.1:<port>), preview_stop, preview_status. provision_roles changes managed storage outside the project and requires exact-call external authorization; so do preview_start and a runner_configure that changes docker_host. Other runner changes and image builds are yours to decide. When status proposal_approval.needs_user is true, record confirm/approve only after the user's explicit answer for that exact revision; when false (it changes only how steps are carried out, adds steps, adds work to a milestone or adds checks), approve it yourself and tell the user what changed. When true, the board shows the user proposal_approval.changes; explain them in plain words when you ask. Material proposals never inherit approval. Preview is read-only; runner enforcement may block adoption.", " ", crate::runner::IMAGE_RULES].concat(),            json!({"action":text("Workflow action"),"input":{"type":"object"}}),
+            &["Project application planning. Actions: status (an outline; input.section for one part in full, e.g. runner; section application or proposal with input.items [ids] for those full contracts; section reviews with input.items [review ids] for just those reviews), proposal_example (validated submission example), guide (input.topic: accounts, reviewed or legacy; a part of your role your prompt leaves out; skills lists the skills the user wrote for you, and their name reads one), propose (input.application: the whole next revision; input.reason required), amend (input.changes: only what changes in the next revision, by id, null removes; input.reason), answer, confirm, approve, milestones, preview_adoption, adopt, review_request (input: order, and reviewer or none: without one, an idle code-reviewer that is not the author takes it; answers at once: the merge check runs in the background and its outcome comes to your inbox; status running_in_background shows it), provision_roles, runner_configure (input.configuration; its lanes: {lane: {image, image_mounts}} give a lane its own image), image_build (input: name, dockerfile, context_files, repo, and reference_files {repo: a reference repo or <team>/<repo>, commit (default its branch), paths, prefix}: those committed files, read rules applied, as reference.tar in the context for the Dockerfile to ADD; builds a runner image on the user's rootless Docker; answers at once: it builds in the background and its ID, or why it did not build, comes to your inbox), image_check (input: image sha256 ID, image_mounts: the runner's isolation preflight on that image, changing nothing: each rule, passed or why not), recover_turn, validate_milestone (input.milestone; answers at once: its checks run in the background and their outcome comes to your inbox, so your other calls keep answering meanwhile), slices (each validated slice: its check card, the user's start choice, your questions and their answers, verdicts, and why it waits), slice_grill (input.milestone, input.questions [{id, question, recommendation}], at most 7: after the user chose Grill me, ask them in your pane, one decision each with your recommendation, and record them), slice_answer (input.milestone, input.question, input.answer: the user's own words), delegation_report (per step: attempts, orders, agents, wall time and the workers' own tokens; use it to see which kinds of step small agents finish on the first try and which cost retries, and order those differently), milestone_unverified (input.milestone, input.notes: what its checks did not verify, such as not run on the target platform or a mock's limits; shown with it on the board and in its pull request; [] clears it; record it before you call a milestone done), diagnose (input.item: the records behind that item's milestone verdict: its step, plan role, merge record, orders with each agent's role and whether it writes, reviews, and the verdict with every reason; read it before asking the user about a refusal), leader_inbox (your messages and a line per live agent; input.ack [ids] acknowledges the ones you handled in the same call), inbox_ack, runner_images, project_overview, preflight_retry, preview_start (input: image sha256 ID, command [args], sockets {file in /run/preview: port}, hours 1-8, env, workdir: starts the image, no network, for the user to open at http://127.0.0.1:<port>), preview_stop, preview_status. provision_roles changes managed storage outside the project and requires exact-call external authorization; so do preview_start, an image_build with reference_files, and a runner_configure that changes docker_host, raises scratch_gb (1-64: every container gets a writable /scratch that runs programs, TMPDIR=/scratch, on the user's disk; a run past it is stopped) or raises timeout_seconds past 900 (at most 3600). Other runner changes and image builds are yours to decide. When status proposal_approval.needs_user is true, record confirm/approve only after the user's explicit answer for that exact revision; when false (it changes only how steps are carried out, adds steps, adds work to a milestone or adds checks), approve it yourself and tell the user what changed. When true, the board shows the user proposal_approval.changes; explain them in plain words when you ask. Material proposals never inherit approval. Preview is read-only; runner enforcement may block adoption.", " ", crate::runner::IMAGE_RULES].concat(),            json!({"action":text("Workflow action"),"input":{"type":"object"}}),
             &["action"],
         ),
         tool(
@@ -749,8 +749,11 @@ impl Server<'_> {
     }
 
     /// Whether an `application_workflow` call reaches outside the project:
-    /// provisioning roles writes devAgentics' home, and a runner change that
-    /// moves to another Docker daemon leaves the user's own. Every other
+    /// provisioning roles writes devAgentics' home; a runner change that
+    /// moves to another Docker daemon leaves the user's own, one that gives
+    /// containers more scratch takes the user's disk, and one that lets a
+    /// run go past `TIMEOUT_WITHOUT_USER` holds the machine longer; an image
+    /// built with another project's files copies them out of it. Every other
     /// runner change stays inside the bounds its validation keeps (local
     /// image IDs, capped memory and CPUs, image folders, no network): the
     /// leader decides it.
@@ -759,14 +762,29 @@ impl Server<'_> {
             // It opens ports on the user's machine (127.0.0.1 only).
             Some("provision_roles" | "preview_start") => true,
             Some("runner_configure") => {
-                let requested = arguments["input"]["configuration"]["docker_host"].as_str();
-                let current = self
-                    .task
-                    .state()?
-                    .runner
-                    .and_then(|runner| runner.docker_host);
-                requested != current.as_deref()
+                let requested = &arguments["input"]["configuration"];
+                let current = self.task.state()?.runner;
+                let moves_daemon = requested["docker_host"].as_str()
+                    != current
+                        .as_ref()
+                        .and_then(|runner| runner.docker_host.as_deref());
+                let scratch = current
+                    .as_ref()
+                    .and_then(|runner| runner.scratch_gb)
+                    .map_or(0, u64::from);
+                let more_scratch = requested["scratch_gb"]
+                    .as_u64()
+                    .is_some_and(|gigabytes| gigabytes > scratch);
+                let longest = current
+                    .as_ref()
+                    .map_or(0, |runner| runner.timeout_seconds)
+                    .max(crate::runner::TIMEOUT_WITHOUT_USER);
+                let longer = requested["timeout_seconds"]
+                    .as_u64()
+                    .is_some_and(|seconds| seconds > longest);
+                moves_daemon || more_scratch || longer
             }
+            Some("image_build") => !arguments["input"]["reference_files"].is_null(),
             _ => false,
         })
     }
@@ -2522,6 +2540,65 @@ mod tests {
         );
         assert!(!failed && text.contains("No action was taken"), "{text}");
         assert_eq!(f.task.state().unwrap().permissions.len(), 2);
+    }
+
+    #[test]
+    fn more_scratch_a_longer_run_and_another_projects_files_need_the_user() {
+        let f = fixture();
+        let configure = |scratch: Value, timeout: u64| {
+            json!({"action": "runner_configure", "input": {"configuration": {
+                "image": format!("sha256:{}", "a".repeat(64)),
+                "source_paths": ["src/**"], "protected_paths": [], "timeout_seconds": timeout,
+                "scratch_gb": scratch,
+            }}})
+        };
+        let asks = |arguments: Value| {
+            let before = f.task.state().unwrap().permissions.len();
+            let (_, text) = f.call("application_workflow", arguments);
+            let after = f.task.state().unwrap().permissions.len();
+            assert_eq!(
+                after > before,
+                text.contains("No action was taken"),
+                "{text}"
+            );
+            after > before
+        };
+        assert!(
+            !asks(configure(Value::Null, 900)),
+            "the leader decides up to 900 s"
+        );
+        assert!(
+            asks(configure(json!(16), 900)),
+            "scratch takes the user's disk"
+        );
+
+        f.task
+            .transaction(|tx| {
+                let mut runner = crate::runner::tests::configuration();
+                runner.scratch_gb = Some(16);
+                runner.timeout_seconds = 900;
+                tx.state.runner = Some(runner);
+                Ok(())
+            })
+            .unwrap();
+        assert!(!asks(configure(json!(16), 900)), "the same scratch");
+        assert!(!asks(configure(json!(8), 900)), "less scratch");
+        assert!(asks(configure(json!(32), 900)), "more scratch");
+        assert!(asks(configure(json!(8), 1800)), "past 900 s");
+
+        let build = |reference: Value| {
+            json!({"action": "image_build", "input": {
+                "name": "owl", "dockerfile": "FROM alpine:3.20\n",
+                "reference_files": reference,
+            }})
+        };
+        assert!(asks(build(
+            json!({"repo": "pp", "paths": ["web"], "prefix": "owl-reference"})
+        )));
+        assert!(
+            !asks(build(Value::Null)),
+            "an image of the project's own files"
+        );
     }
 
     #[test]
