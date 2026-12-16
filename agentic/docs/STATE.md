@@ -488,6 +488,8 @@ minutes.
 | Field | What it holds |
 | --- | --- |
 | `validated_slices` | `true` when the plan is worked in slices |
+| `publish` | `true` (a new task) when devAgentics pushes and updates the draft pull request itself: `open_prs` needs no approval and a slice's Yes publishes (`devagentics task publish`) |
+| `publish_again` | A Yes came during a background publish: it publishes once more when that one ends. Left out when `false` |
 | `slices` | Each slice's run (`slices::Record`): see below |
 
 | Slice field | What it holds |

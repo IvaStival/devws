@@ -14,9 +14,10 @@ SCRIPTS_SRC="$ROOT/config/tmuxinator"
 REAL_TMUX="$(command -v tmux)"
 SOCKET="devws-repo-groups-test-$$"
 
-HOLDER=""
+HOLDER="" FAKE_FZF=""
 cleanup() {
   [ -z "$HOLDER" ] || kill "$HOLDER" 2>/dev/null || true
+  [ -z "$FAKE_FZF" ] || kill "$FAKE_FZF" 2>/dev/null || true
   "$REAL_TMUX" -L "$SOCKET" kill-server 2>/dev/null || true
   rm -rf "$TEST_ROOT" 2>/dev/null || { sleep 0.5; rm -rf "$TEST_ROOT"; }
 }
@@ -133,6 +134,26 @@ test_a_search_finds_a_workspace_inside_a_closed_group() {
   DEVWS_PICKER_ROWS="$TEST_ROOT/rows" "$SIDEBAR" --search '' >/dev/null
 }
 
+# A search can match a workspace by what only its row shows (its editor),
+# not its heading: the heading stays, or the row reads as the group above's.
+test_a_workspace_matched_by_its_row_keeps_its_heading() {
+  local expected
+  export DEVWS_PICKER_CURRENT=dev-notes
+  "$SIDEBAR" --expand "$SHOP_KEY"
+  DEVWS_PICKER_ROWS="$TEST_ROOT/rows" "$SIDEBAR" --search nvim >/dev/null
+  expected="$NOTES_KEY
+workspace:dev-notes
+$PLAIN_KEY
+workspace:dev-plain
+$SHOP_KEY
+workspace:dev-shop
+workspace:dev-shop-feat-cart"
+  [ "$(keys | grep -v '^section:')" = "$expected" ] ||
+    fail "a workspace matched by its row lost its heading: $(keys | tr '\n' ' ')"
+  DEVWS_PICKER_ROWS="$TEST_ROOT/rows" "$SIDEBAR" --search '' >/dev/null
+  "$SIDEBAR" --collapse "$SHOP_KEY"
+}
+
 # Enter or a click on a heading (--go) opens it, and again closes it.
 test_enter_on_a_heading_opens_and_closes_it() {
   export DEVWS_PICKER_CURRENT=dev-notes
@@ -241,6 +262,88 @@ test_a_redraw_older_than_a_toggle_is_thrown_away() {
   rm -f "$TEST_ROOT/rows.again"
 }
 
+# A sidebar's cursor (fzf's) and its current workspace's row are one bar:
+# on going to a workspace, by any way, its sidebar puts the cursor on the
+# line fzf shows that workspace on, redrawing first when it was marked or
+# does not show it yet (its group closed). Counting rows apart from fzf
+# landed on the wrong line, a group opening as it counted. A fake fzf shows
+# the rows file and records what it is sent.
+test_going_to_a_workspace_puts_its_sidebar_cursor_on_it() {
+  local other other_rows="$TEST_ROOT/other-rows" socket="$TEST_ROOT/tmp/fzf.sock" attempt line
+  other="$(tmux display-message -p -t =dev-shop: '#{pane_id}')"
+  tmux select-pane -t "$other" -T devws-picker
+  tmux set-option -p -t "$other" @devws_picker_rows "$other_rows"
+  tmux set-option -p -t "$other" @devws_picker_socket "$socket"
+  rm -f "$socket" "$TEST_ROOT/fzf.log"
+  python3 -c '
+import json, socket, sys
+server = socket.socket(socket.AF_UNIX)
+server.bind(sys.argv[1])
+server.listen(8)
+while True:
+    connection, _ = server.accept()
+    request = connection.recv(65536).decode()
+    if request.startswith("GET"):
+        try:
+            rows = open(sys.argv[3]).read().split("\0")
+        except OSError:
+            rows = []
+        matches = [{"index": index, "text": row} for index, row in enumerate(row for row in rows if row)]
+        body = json.dumps({"matches": matches}).encode()
+    else:
+        sent = request.split("\r\n\r\n", 1)[-1]
+        with open(sys.argv[2], "a") as log:
+            log.write(sent.split("(", 1)[0] + "|" + sent + "\n")
+        body = b""
+    connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+    connection.close()
+' "$socket" "$TEST_ROOT/fzf.log" "$other_rows" >/dev/null 2>&1 &
+  FAKE_FZF=$!
+  for attempt in $(seq 1 30); do [ -S "$socket" ] && break; sleep 0.1; done
+  # The line fzf shows dev-shop on, once drawn.
+  shown_line() { tr '\0' '\n' < "$other_rows" | awk -F '\t' '/^[a-z]+:/ { line++ } $1 == "workspace:dev-shop" { print line; exit }'; }
+  logged() { cut -d '|' -f 1 "$TEST_ROOT/fzf.log" 2>/dev/null | tr '\n' ' '; }
+
+  # Its sidebar shows the group closed (drawn while you were elsewhere).
+  printf 'section:workspaces\tWORKSPACES\0%s\t▸ shop (2)\0' "$SHOP_KEY" > "$other_rows"
+  "$HOME/.tmuxinator/refresh_devws_pickers.sh" --marked dev-shop
+  for attempt in $(seq 1 50); do grep -q '^pos|' "$TEST_ROOT/fzf.log" 2>/dev/null && break; sleep 0.1; done
+  [ "$(logged)" = "reload-sync pos " ] ||
+    fail "a sidebar not showing the workspace did not redraw, then move its cursor: $(cat "$TEST_ROOT/fzf.log")"
+  line="$(shown_line)"
+  [ -n "$line" ] && [ "$(tail -n 1 "$TEST_ROOT/fzf.log")" = "pos|pos($line)" ] ||
+    fail "the cursor did not go to the line showing the workspace ($line): $(cat "$TEST_ROOT/fzf.log")"
+
+  # Showing it already: only the cursor moves, at once.
+  : > "$TEST_ROOT/fzf.log"
+  "$HOME/.tmuxinator/refresh_devws_pickers.sh" --marked dev-shop
+  for attempt in $(seq 1 50); do [ -s "$TEST_ROOT/fzf.log" ] && break; sleep 0.1; done
+  [ "$(cat "$TEST_ROOT/fzf.log")" = "pos|pos($line)" ] ||
+    fail "a sidebar showing the workspace did not just move its cursor: $(cat "$TEST_ROOT/fzf.log")"
+
+  # Marked while a group changed elsewhere: redrawn first, even showing it.
+  : > "$TEST_ROOT/fzf.log"
+  : > "$other_rows.groups"
+  "$HOME/.tmuxinator/refresh_devws_pickers.sh" --marked dev-shop
+  for attempt in $(seq 1 50); do grep -q '^pos|' "$TEST_ROOT/fzf.log" 2>/dev/null && break; sleep 0.1; done
+  [ "$(logged)" = "reload-sync pos " ] || fail "the marked sidebar did not redraw first: $(cat "$TEST_ROOT/fzf.log")"
+
+  # Leaving it (dev-notes shown now): its sidebar, hidden, goes back to its
+  # own row, from the one you clicked to leave; coming back, it is there.
+  : > "$TEST_ROOT/fzf.log"
+  "$HOME/.tmuxinator/refresh_devws_pickers.sh" --marked dev-notes dev-shop
+  for attempt in $(seq 1 50); do [ -s "$TEST_ROOT/fzf.log" ] && break; sleep 0.1; done
+  [ "$(cat "$TEST_ROOT/fzf.log")" = "pos|pos($line)" ] ||
+    fail "the sidebar of the workspace left did not go back to its own row: $(cat "$TEST_ROOT/fzf.log")"
+
+  kill "$FAKE_FZF"
+  FAKE_FZF=""
+  rm -f "$socket" "$other_rows" "$other_rows".*
+  tmux set-option -pu -t "$other" @devws_picker_rows
+  tmux set-option -pu -t "$other" @devws_picker_socket
+  tmux select-pane -t "$other" -T ''
+}
+
 # A repo with one workspace, and a folder outside git, get a heading too.
 test_a_lone_workspace_gets_a_heading_too() {
   export DEVWS_PICKER_CURRENT=dev-notes
@@ -254,11 +357,13 @@ test_a_repos_workspaces_are_listed_under_one_closed_heading
 test_opening_a_heading_lists_its_workspaces_by_branch
 test_the_group_you_are_in_starts_open
 test_a_search_finds_a_workspace_inside_a_closed_group
+test_a_workspace_matched_by_its_row_keeps_its_heading
 test_enter_on_a_heading_opens_and_closes_it
 test_an_opened_group_stays_open_in_every_sidebar
 test_opening_a_group_reuses_the_rows_just_drawn
 test_the_other_sidebars_redraw_when_you_go_there
 test_a_heading_click_does_not_wait_for_another_redraw
 test_a_redraw_older_than_a_toggle_is_thrown_away
+test_going_to_a_workspace_puts_its_sidebar_cursor_on_it
 test_a_lone_workspace_gets_a_heading_too
 printf 'Sidebar repo groups tests passed.\n'

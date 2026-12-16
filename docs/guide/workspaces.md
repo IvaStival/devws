@@ -186,7 +186,9 @@ The open workspaces are listed in sections, each shown only when it has one:
 
 Each dev workspace shows its folder, branch, agent and editor:
 
-- dark grey: the workspace you are in; lighter grey: the selected row;
+- dark grey: the workspace you are in; lighter grey: the selected row,
+  which starts on the workspace you are in each time you go to one (so
+  until you move it, there is one bar);
 - yellow `●`: uncommitted or untracked changes; green `✓`: clean;
 - `· PR draft`, `· PR open`, `· PR merged`, `· PR closed`: its pull request
   (checked every few minutes);

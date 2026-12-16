@@ -62,6 +62,9 @@ for workspace in dev-app-feat-x dev-app-feat-x-floor; do
 done
 tmux set-option -p -t dev-app-feat-x: @devws_role agent
 tmux set-option -p -t dev-app-feat-x-floor: @devws_role extra-agent
+# The leader's project, the alert's title.
+git init -q -b feat/x "$TEST_ROOT/app"
+tmux set-option -t dev-app-feat-x @devws_root "$TEST_ROOT/app"
 LEADER="$(tmux display-message -p -t dev-app-feat-x: '#{pane_id}')"
 HAMMER="$(tmux display-message -p -t dev-app-feat-x-floor: '#{pane_id}')"
 # A workspace without a task never takes part.
@@ -111,7 +114,7 @@ notifications() {
 }
 
 alerts() {
-  notifications | grep -c 'team stopped' || true
+  notifications | grep -c . || true
 }
 
 reset() {
@@ -131,7 +134,7 @@ test_a_team_quiet_for_20_seconds_alerts_once() {
   quiet_for 21
   sweep
   [ "$(alerts)" = 1 ] || fail "no alert after 20 s quiet: $(notifications)"
-  [ "$(notifications)" = "feat-x ✓ team stopped|feat/x|The team is idle: nobody working, nothing queued|dev-app-feat-x|$LEADER" ] ||
+  [ "$(notifications)" = "app|feat/x|The team feat-x stopped: nobody is working and nothing is queued. Click Show to go to the leader.|dev-app-feat-x|$LEADER" ] ||
     fail "alert: $(notifications)"
   sweep
   [ "$(alerts)" = 1 ] || fail "the same quiet spell alerted again: $(notifications)"
@@ -162,7 +165,7 @@ test_a_queued_order_counts_unless_paused() {
   sweep
   quiet_for 21
   sweep
-  notifications | grep -q '|The team is paused|' || fail "a paused team did not alert: $(notifications)"
+  notifications | grep -q 'stopped: it is paused\.' || fail "a paused team did not alert: $(notifications)"
 }
 
 test_work_then_quiet_again_alerts_again() {
@@ -179,7 +182,7 @@ test_work_then_quiet_again_alerts_again() {
   quiet_for 21
   sweep
   [ "$(alerts)" = 2 ] || fail "the second quiet spell did not alert: $(notifications)"
-  notifications | tail -n 1 | grep -q '|All steps accepted|' || fail "reason: $(notifications | tail -n 1)"
+  notifications | tail -n 1 | grep -q 'stopped: all steps are accepted\.' || fail "reason: $(notifications | tail -n 1)"
 }
 
 test_no_alert_while_a_team_workspace_is_on_screen_or_turned_off() {

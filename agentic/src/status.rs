@@ -38,6 +38,7 @@ pub fn progress(task: &Task) -> Result<Value> {
         "paused": state.paused,
         "approved": state.approved,
         "workflow": state.workflow,
+        "publish": state.publish,
         "application_revision": state.application.revision,
         "proposal_revision": state.application_proposal.as_ref().map(|proposal| proposal.revision),
         "pending": {

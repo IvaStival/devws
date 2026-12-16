@@ -9,8 +9,9 @@
 # the floor's) is quiet while none of its agents works or waits and no order
 # is queued for one; a paused task's queue does not count, since nothing will
 # be delivered. Quiet for 20 s, so the gap between two orders does not count,
-# it alerts once: "<task> ✓ team stopped", with why (all steps accepted,
-# paused, or idle). A click goes to the leader. The spell is kept on the
+# it alerts once: the leader's project and branch, then "The team <task>
+# stopped:" and why (all steps accepted, paused, or idle). A click goes to
+# the leader. The spell is kept on the
 # leader's workspace (@devws_team_quiet_since, @devws_team_alerted) and ends
 # when the team works again.
 #
@@ -79,16 +80,16 @@ check_task() {
   tmux set-option -t "=$leader:" @devws_team_alerted 1
   [ "$(notify_setting)" = 1 ] || return 0
   on_screen "$task" && return 0
-  if [ "$accepted" = true ]; then
-    reason="All steps accepted"
-  elif [ "$paused" = true ]; then
-    reason="The team is paused"
-  else
-    reason="The team is idle: nobody working, nothing queued"
-  fi
   leader_pane="$(tmux list-panes -s -t "=$leader" -F '#{pane_id} #{@devws_role}' 2>/dev/null |
     awk '$2 == "agent" { print $1; exit }')"
-  post_alert "$task ✓ team stopped" "$(toml_value "$dir/task.toml" branch)" "$reason" "$leader" "$leader_pane"
+  if [ "$accepted" = true ]; then
+    reason="all steps are accepted"
+  elif [ "$paused" = true ]; then
+    reason="it is paused"
+  else
+    reason="nobody is working and nothing is queued"
+  fi
+  post_alert "$leader" "$leader_pane" "The team $task stopped: $reason. Click Show to go to the leader."
 }
 
 sweep() {

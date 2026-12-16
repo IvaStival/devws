@@ -476,6 +476,8 @@ pub fn start_task_with_workflow(
                 };
                 let task = Task::create(home, &config)?;
                 task.transaction(|tx| {
+                    // A new task publishes its accepted work as it lands.
+                    tx.state.publish = true;
                     tx.log(
                         Kind::Start,
                         None,
@@ -948,6 +950,19 @@ mod tests {
                 .validated_slices,
             "a legacy task has no slices"
         );
+    }
+
+    #[test]
+    fn a_new_task_publishes_and_an_older_one_reads_it_as_off() {
+        let home_dir = TempDir::new().unwrap();
+        let home = Home::at(home_dir.path().to_path_buf());
+        let devws = FakeDevws::new(home_dir.path()).with_kind("claude", Program::Claude);
+        let repo = branch_repo("feat/published");
+        start_task(&home, &devws, repo.path(), "d", None).unwrap();
+        let task = Task::open(&home, "feat-published").unwrap();
+        assert!(task.state().unwrap().publish);
+        let older: crate::state::State = serde_json::from_str("{}").unwrap();
+        assert!(!older.publish, "a task from before keeps asking");
     }
 
     #[test]

@@ -350,11 +350,11 @@ tool labelled.
 | `authorize_action` | system | Records your yes or no on one pending external call | `Server::authorize_action` |
 | `escalate` | system | Puts a decision to you and marks the leader as waiting | `Server::escalate` |
 | `switch_leader` | system | Moves the leader to its other program, or to an `account`, after this turn | `leader::request_switch`, `leader::request_lead` |
-| `open_prs` | external | Pushes and opens one draft pull request per repo | `prs::open_prs` |
+| `open_prs` | external, system while `publish` is on | Pushes what is accepted and opens or updates one draft pull request per repo against main; ready when everything is done | `prs::publish` |
 
 ### External calls
 
-An external call (`add_repo`, `add_reference_repo`, `open_prs`, and the `application_workflow`
+An external call (`add_repo`, `add_reference_repo`, `open_prs` while the task's `publish` is off, and the `application_workflow`
 actions `provision_roles`, `preview_start`, an `image_build` with
 `reference_files`, and a `runner_configure` that changes `docker_host`,
 raises `scratch_gb` or raises `timeout_seconds` past 900, see

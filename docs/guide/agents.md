@@ -86,11 +86,13 @@ screen): within about 10 seconds the agent turns idle.
   waited longest and focuses it (restoring it when minimized); again for the
   next. With none waiting, it goes to one that is done.
 - When an agent in a workspace you are not looking at needs you or is done,
-  macOS notifies you (workspace, branch, agent). Clicking it goes there. An
+  macOS notifies you, with Ghostty's icon: the project, its branch, and what
+  happened (`claude needs you. Click Show to answer it.`). Show, or a click,
+  brings Ghostty forward and goes there. An
   agent team's agents only notify when they need you; the team notifies once
   when it stops ([Agent teams](agentic.md)).
-  `DEVWS_NOTIFY=waiting` keeps only needs-you, `0` none. Clicking needs
-  `terminal-notifier` (`./install.sh --deps`).
+  `DEVWS_NOTIFY=waiting` keeps only needs-you, `0` none. The icon and the
+  click need `terminal-notifier` (`./install.sh --deps`).
 - Codex asks once to review devws's hooks; approve them, or its state
   stays empty.
 

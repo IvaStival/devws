@@ -161,8 +161,10 @@ close the menu and carry on as a background job.
   | 130, 143 | interrupted |
 
 - **Notifications:** when a job ends while you are elsewhere, macOS tells
-  you: a failure always, a success when it took over 30 seconds. Clicking
-  opens its log. `DEVWS_NOTIFY=0` turns them off.
+  you: a failure always, a success when it took over 30 seconds. It names
+  the workspace's project and branch, then what ended (`Build failed:
+  killed — usually out of memory… Click Show to view the log.`). Show, or a
+  click, opens its log. `DEVWS_NOTIFY=0` turns them off.
 - **Errors in the background** (the log panel cannot open, the sidebar's
   refresh fails) show in the header as an error note instead of nothing
   happening.
