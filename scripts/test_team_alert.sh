@@ -43,6 +43,11 @@ cat > "$TEST_ROOT/bin/notify" <<EOF
 #!/usr/bin/env bash
 printf '%s|%s|%s|%s|%s\n' "\$1" "\$2" "\$3" "\$4" "\$5" >> "$TEST_ROOT/notifications"
 EOF
+# ntfy's server, faked: what each phone alert would post.
+cat > "$TEST_ROOT/bin/curl" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >> "$TEST_ROOT/phone"
+EOF
 chmod +x "$TEST_ROOT/bin/"*
 ln -s "$ROOT/config/tmuxinator" "$TEST_ROOT/home/.tmuxinator"
 : > "$TEST_ROOT/devws.env"
@@ -140,6 +145,35 @@ test_a_team_quiet_for_20_seconds_alerts_once() {
   [ "$(alerts)" = 1 ] || fail "the same quiet spell alerted again: $(notifications)"
 }
 
+test_the_alert_goes_to_the_phone_with_an_ntfy_topic() {
+  reset
+  rm -f "$TEST_ROOT/phone"
+  task_state false 0 s1:accepted s2:reported
+  pane_states done done
+  sweep
+  quiet_for 21
+  sweep
+  sleep 0.3
+  [ ! -e "$TEST_ROOT/phone" ] || fail "posted to a phone without a topic: $(cat "$TEST_ROOT/phone")"
+
+  reset
+  printf 'DEVWS_NTFY_TOPIC=devws-test\nDEVWS_NTFY_SERVER=https://ntfy.example\n' > "$DEVWS_ENV_FILE"
+  task_state false 0 s1:accepted s2:reported
+  pane_states done done
+  sweep
+  quiet_for 21
+  sweep
+  local waited=0
+  while [ ! -s "$TEST_ROOT/phone" ] && [ "$waited" -lt 50 ]; do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  grep -q "Title: app · feat/x" "$TEST_ROOT/phone" || fail "phone title: $(cat "$TEST_ROOT/phone" 2>/dev/null)"
+  grep -q "The team feat-x stopped" "$TEST_ROOT/phone" || fail "phone text: $(cat "$TEST_ROOT/phone")"
+  grep -q "https://ntfy.example/devws-test" "$TEST_ROOT/phone" || fail "phone address: $(cat "$TEST_ROOT/phone")"
+  [ "$(alerts)" = 1 ] || fail "the desktop alert still goes too: $(notifications)"
+}
+
 test_a_busy_team_does_not_alert() {
   local states
   for states in "working done" "done working" "waiting done" "done waiting"; do
@@ -214,6 +248,7 @@ test_no_alert_while_a_team_workspace_is_on_screen_or_turned_off() {
 }
 
 test_a_team_quiet_for_20_seconds_alerts_once
+test_the_alert_goes_to_the_phone_with_an_ntfy_topic
 test_a_busy_team_does_not_alert
 test_a_queued_order_counts_unless_paused
 test_work_then_quiet_again_alerts_again

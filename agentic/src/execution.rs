@@ -1595,6 +1595,22 @@ pub fn confirm(task: &Task, revision: u64, approve: bool) -> Result<()> {
                 "confirm shared understanding before approving baseline"
             );
             let approver = match &needs_user {
+                Some(why) if tx.state.leader_approves => {
+                    let id = crate::approvals::record(
+                        &mut tx.state,
+                        crate::approvals::Kind::Revision,
+                        crate::approvals::Decision {
+                            subject: revision.to_string(),
+                            title: format!("revision {revision}: {why}"),
+                            decision: "approved".into(),
+                            reason: "the plan's changes are listed on the plan tab".into(),
+                            evidence: Vec::new(),
+                            before: None,
+                        },
+                        crate::log::now(),
+                    );
+                    format!("the leader approved, in the user's place ({id}), revision")
+                }
                 Some(_) => "user approved exact baseline revision".to_string(),
                 None => "the leader approved revision".to_string(),
             };

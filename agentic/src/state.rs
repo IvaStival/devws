@@ -30,6 +30,17 @@ pub struct State {
     /// itself: `open_prs` needs no approval and a slice's Yes publishes
     /// (`prs.rs`). On for a new task; an older task reads it as off.
     pub publish: bool,
+    /// "Leader approves": the leader settles what would wait for the user,
+    /// and lists it for them to check (`approvals.rs`).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub leader_approves: bool,
+    /// Steps whose expert the leader gave more attempts itself, once each
+    /// (`orders::leader_allows_attempts`).
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub leader_expert_tries: std::collections::BTreeSet<String>,
+    /// What the leader decided in the user's place, checked or not.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub approvals: Vec<crate::approvals::Approval>,
     /// A slice's Yes came while a publish ran: it publishes once more when
     /// that one ends.
     #[serde(skip_serializing_if = "std::ops::Not::not")]

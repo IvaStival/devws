@@ -116,22 +116,42 @@ pub fn allow_one_more(task: &Task, step: &str) -> Result<u32> {
 pub fn leader_allows_attempts(task: &Task, step: &str, limit: u32, reason: &str) -> Result<()> {
     let reason = reason.trim();
     anyhow::ensure!(!reason.is_empty(), "say why the next attempt can succeed");
-    {
+    let expert = {
         let state = task.state()?;
         let failed = crate::failures::floor_failures(&state, step);
-        anyhow::ensure!(
-            failed < crate::failures::FLOOR_TRIES,
-            "the factory floor failed {step} {failed} times: only the user allows the expert more. \
-             Once its attempts are used, open pair programming with the user (pair, action story)"
-        );
-    }
+        let expert = failed >= crate::failures::FLOOR_TRIES;
+        if expert {
+            let used = crate::failures::work_failures(&state, step);
+            anyhow::ensure!(
+                !state.leader_expert_tries.contains(step)
+                    && limit <= used + EXPERT_TRIES_WITHOUT_USER,
+                "the factory floor failed {step} {failed} times: you may give the expert at most \
+                 {EXPERT_TRIES_WITHOUT_USER} more attempts once (a limit of at most {}); past that \
+                 only the user allows more. Once its attempts are used, open pair programming with \
+                 the user (pair, action story)",
+                used + EXPERT_TRIES_WITHOUT_USER
+            );
+        }
+        expert
+    };
     set_attempt_limit(
         task,
         step,
         limit,
         format!("the leader allowed {limit} attempts: {reason}"),
-    )
+    )?;
+    if expert {
+        task.transaction(|tx| {
+            tx.state.leader_expert_tries.insert(step.to_string());
+            Ok(())
+        })?;
+    }
+    Ok(())
 }
+
+/// Attempts the leader may give the expert once, after the floor failed a
+/// step, before only the user can.
+pub const EXPERT_TRIES_WITHOUT_USER: u32 = 2;
 
 fn set_attempt_limit(task: &Task, step: &str, limit: u32, what: String) -> Result<()> {
     task.transaction(|tx| {
@@ -2527,8 +2547,8 @@ pub(crate) mod tests {
             sent.forbidden
         );
 
-        // Reviewed: the floor failed three times; only the user gives the
-        // expert more.
+        // Reviewed: the floor failed three times; the leader gives the
+        // expert 2 more once, then only the user.
         f.task
             .transaction(|tx| {
                 tx.state.workflow = crate::execution::Workflow::Reviewed;
@@ -2552,9 +2572,16 @@ pub(crate) mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.contains("only the user allows the expert more"),
+            error.contains("past that only the user allows more"),
             "{error}"
         );
+        // The leader gives the expert 2 more itself, once.
+        let used = crate::failures::work_failures(&f.task.state().unwrap(), "s1");
+        leader_allows_attempts(&f.task, "s1", used + 2, "the cause is understood").unwrap();
+        let error = leader_allows_attempts(&f.task, "s1", used + 3, "again")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("only the user allows more"), "{error}");
         allow_attempts(&f.task, "s1", 9).unwrap();
         assert!(
             f.task
