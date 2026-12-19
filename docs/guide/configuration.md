@@ -68,7 +68,7 @@ These are read from the environment only (the installer, the checks and the pick
 | Menu | `devws_menu.sh` (tabs and items), `workspace_actions.sh` (what they do), `picker.sh` (the list look) |
 | Sidebar | `session_picker.sh` |
 | Header | `header_ticker.sh`, `header_layout.sh`, `header_*.sh` |
-| GitHub workspaces | `github_workspace.sh`, `github_repo.sh`, `worktree.sh`, `shared_files.sh`, `recent.sh`, `tidy.sh` |
+| GitHub workspaces | `github_workspace.sh`, `github_repo.sh`, `worktree.sh`, `shared_files.sh`, `recent.sh`, `tidy.sh`, `closed_folders.sh` |
 | Commit and push | `git_actions.sh` |
 | jungleforge | `jungleforge.sh` |
 | Background jobs | `job.sh`, `job_panel.sh` |

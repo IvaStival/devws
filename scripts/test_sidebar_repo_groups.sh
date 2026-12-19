@@ -75,7 +75,7 @@ rows() {
 }
 
 keys() {
-  rows | grep -E '^(section|workspace|task|group|agent|repo):' | cut -f1
+  rows | grep -E '^(section|workspace|task|group|agent|repo|closed):' | cut -f1
 }
 
 # The record whose key is <key>: its key and display, lines joined by "|".
@@ -152,6 +152,50 @@ workspace:dev-shop-feat-cart"
     fail "a workspace matched by its row lost its heading: $(keys | tr '\n' ' ')"
   DEVWS_PICKER_ROWS="$TEST_ROOT/rows" "$SIDEBAR" --search '' >/dev/null
   "$SIDEBAR" --collapse "$SHOP_KEY"
+}
+
+# The branch folders no workspace is open on (closed_folders.sh, cached by
+# the background refresh): one closed CLOSED APPS heading; inside,
+# Unfinished (open at first) and Clean (closed at first); found by a search.
+test_closed_apps_are_grouped_by_unfinished_and_clean() {
+  local cache="$TMPDIR/devws-picker-cache-$(id -u)/closed.tsv" expected
+  export DEVWS_PICKER_CURRENT=dev-notes
+  # The background refresh would write the real (empty) list over it.
+  tmux set-option -g @devws_states_checked 99999999999
+  mkdir -p "$(dirname "$cache")"
+  printf '%s\t%s\t%s\t%s\n' /work/shop-feat-old shop feat/old clean \
+    /work/shop-feat-wip shop feat/wip '1 not pushed · PR open' \
+    /work/shop-feat-new shop feat/new '2 changes' > "$cache"
+  closed_keys() { keys | grep -E '^(repo:@closed|closed:)' | tr '\n' ' '; }
+  [ "$(closed_keys)" = "repo:@closed " ] || fail "the closed heading shows: $(closed_keys)"
+  record 'repo:@closed' | grep -q '▸ CLOSED APPS (3)' || fail "the heading: $(record 'repo:@closed')"
+  "$SIDEBAR" --expand 'repo:@closed'
+  expected="repo:@closed repo:@closed-unfinished closed:/work/shop-feat-wip closed:/work/shop-feat-new repo:@closed-clean "
+  [ "$(closed_keys)" = "$expected" ] || fail "the opened heading shows: $(closed_keys)"
+  record 'repo:@closed-unfinished' | grep -q '▾ Unfinished (2)' || fail "Unfinished: $(record 'repo:@closed-unfinished')"
+  record 'repo:@closed-clean' | grep -q '▸ Clean (1)' || fail "Clean: $(record 'repo:@closed-clean')"
+  record closed:/work/shop-feat-new | grep -q '└ ● shop · feat/new|.*2 changes' ||
+    fail "a folder with work left: $(record closed:/work/shop-feat-new)"
+  "$SIDEBAR" --expand 'repo:@closed-clean'
+  "$SIDEBAR" --collapse 'repo:@closed-unfinished'
+  expected="repo:@closed repo:@closed-unfinished repo:@closed-clean closed:/work/shop-feat-old "
+  [ "$(closed_keys)" = "$expected" ] || fail "with Unfinished closed and Clean open: $(closed_keys)"
+  record closed:/work/shop-feat-old | grep -q '└ ✓ shop · feat/old|.*clean' ||
+    fail "a clean folder: $(record closed:/work/shop-feat-old)"
+  # Closing the outer heading hides the groups, whatever their state.
+  "$SIDEBAR" --collapse 'repo:@closed'
+  [ "$(closed_keys)" = "repo:@closed " ] || fail "the closed heading still shows: $(closed_keys)"
+  # Reopened, a folder leaves the list at once, before any refresh.
+  printf '%s\t%s\t%s\t%s\n' "$SHOP" shop main '1 change' >> "$cache"
+  record 'repo:@closed' | grep -q 'CLOSED APPS (3)' || fail "the count includes an open folder: $(record 'repo:@closed')"
+  DEVWS_PICKER_ROWS="$TEST_ROOT/rows" "$SIDEBAR" --search wip >/dev/null
+  [ "$(closed_keys)" = "repo:@closed repo:@closed-unfinished closed:/work/shop-feat-wip " ] ||
+    fail "a search for a folder's branch shows: $(closed_keys)"
+  DEVWS_PICKER_ROWS="$TEST_ROOT/rows" "$SIDEBAR" --search '' >/dev/null
+  "$SIDEBAR" --expand 'repo:@closed-unfinished'
+  "$SIDEBAR" --collapse 'repo:@closed-clean'
+  rm -f "$cache"
+  ! keys | grep -q 'repo:@closed' || fail "the heading stays with no closed folder"
 }
 
 # Enter or a click on a heading (--go) opens it, and again closes it.
@@ -358,6 +402,7 @@ test_opening_a_heading_lists_its_workspaces_by_branch
 test_the_group_you_are_in_starts_open
 test_a_search_finds_a_workspace_inside_a_closed_group
 test_a_workspace_matched_by_its_row_keeps_its_heading
+test_closed_apps_are_grouped_by_unfinished_and_clean
 test_enter_on_a_heading_opens_and_closes_it
 test_an_opened_group_stays_open_in_every_sidebar
 test_opening_a_group_reuses_the_rows_just_drawn
