@@ -92,6 +92,30 @@ builds left out).
   that already has one opens it again. Same as `devws worktree <branch>`.
 - **⌂ Open folder in…**: the workspace's folder in Finder, Zed or VS Code.
 
+## Workspaces of several apps
+
+One piece of work often needs several apps at once: an Orbit change touches
+orbit-back, orbitflow-front, ekko, pusherService and WhatsUp. A **workspace of
+several apps** puts them together under one name, such as
+`Orbit · ticket calls`. Each app keeps its own app session (its own branch,
+agent and editor), and one app session can be in several workspaces: for a
+change to orbit-back only, make a new workspace with a new orbit-back branch
+and add the ekko, pusherService and WhatsUp sessions already running.
+
+- **◫ New workspace of several apps…** (menu, Workspace tab) asks its name,
+  then its apps one at a time: the app (a repo devws manages, or a folder it
+  opened), then one of its open sessions, one of its branch folders, or
+  **＋ New branch…** (made from a base you choose, as ⑂ New worktree
+  workspace does). **✓ Done** ends it. Nothing is started: an app opens when
+  you go to it.
+- **◫ Add to a workspace…** (Space on a sidebar row) adds that app session to
+  a workspace, or to a new one.
+
+Each workspace is a folder, `~/.devws/workspaces/<name>/`, holding a link to
+each app's folder (`orbit-back-feat-cart → ~/.devws/UniglovesBR/orbit-back/orbit-back-feat-cart`).
+It is only for organization: removing a link or the whole folder never
+touches the apps.
+
 ## The system monitor
 
 **▤ System monitor** (Workspace tab of the menu) opens one workspace for the
@@ -180,7 +204,10 @@ The open workspaces are listed in sections, each shown only when it has one:
 
 - **SYSTEM**: the [system monitor](#the-system-monitor), with the log command
   it follows in place of an agent and editor;
-- **WORKSPACES**: your dev workspaces, and the tasks a program groups;
+- **WORKSPACES**: your [workspaces of several apps](#workspaces-of-several-apps),
+  each with its app sessions;
+- **APPS**: the dev workspaces in no workspace of several apps, and the tasks a
+  program groups;
 - **TEAMS**: the [agent teams](agentic.md), each with its task, groups and
   agents.
 
@@ -196,7 +223,19 @@ Each dev workspace shows its folder, branch, agent and editor:
 - the agent's state: `⠋` working, `● needs you`, `✓ done` ([Agents](agents.md));
 - `· paused`: frozen while unused (below).
 
-In **WORKSPACES** each dev workspace sits under its repo's heading, in bold
+In **WORKSPACES** each workspace of several apps is a heading, in bold cyan:
+`▸ Orbit · ticket calls (5)` with how many of its agents work, wait for you
+or are done. It opens and closes as a repo's heading does, and the ones
+holding the app session you are in start open. Inside, its open app
+sessions show as everywhere (branch, state, agent and editor), and its apps
+with no session open show dim: `○ ekko · main`, `not open` and what is left
+in the folder; `Enter` starts one with the agent and editor it had. One
+app session can be under several workspaces. `Space` on a workspace's
+heading adds an app, renames it or deletes it (only its folder of links);
+`Space` on one of its app sessions also offers **− Remove from this
+workspace** (the session keeps running).
+
+In **APPS** each dev workspace sits under its repo's heading, in bold
 green: `▸ orbitflow-front (3)` with how many of its agents work (`⠋2`), wait
 for you (`●1`) or are done (`✓3`). Every branch of a repo (its worktrees, or
 its main folder and a worktree) shares one heading; a folder outside git has
@@ -227,7 +266,7 @@ is kept). **⌫ Tidy up** removes the clean ones whose PR is merged or closed,
 all at once.
 
 Workspaces a program groups under a task (`devws open --task`, [Commands](commands.md#for-programs-agent-commands))
-come after the others in **WORKSPACES**, under a `▸ <task>` heading; `Enter` on
+come after the others in **APPS**, under a `▸ <task>` heading; `Enter` on
 the heading goes to the task's first workspace.
 
 **☰ Menu** at its top opens the devws menu. `devws menu toggle` (or

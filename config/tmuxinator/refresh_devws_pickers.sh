@@ -40,8 +40,11 @@ picker="$(cd "$(dirname "$0")" && pwd)/session_picker.sh"
 shown_line() {
   curl -s --max-time 2 --unix-socket "$1" 'http://localhost?limit=100000' 2>/dev/null |
     jq -r --arg workspace "$2" '
-      first(.matches[] | select(.text | startswith("workspace:" + $workspace + "\t")
-                                     or startswith("group:" + $workspace + "\t")) | .index + 1) // empty' 2>/dev/null
+      first(.matches[] | (.text | split("\t")[0]) as $key
+        | select($key == "workspace:" + $workspace or $key == "group:" + $workspace
+                 # Its row in a workspace of several apps (in:<slug>:<session>).
+                 or (($key | startswith("in:")) and ($key | endswith(":" + $workspace))))
+        | .index + 1) // empty' 2>/dev/null
 }
 
 if [ "${1:-}" = --mark-groups ]; then

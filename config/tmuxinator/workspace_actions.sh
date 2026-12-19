@@ -519,6 +519,29 @@ new_workspace() {
   start_workspace_at "$project_root"
 }
 
+# A workspace of several apps (contexts.sh): its name, then its apps.
+new_context() {
+  "$HOME/.tmuxinator/contexts.sh" new
+}
+
+# This app session's folder, into a workspace of several apps (or a new one).
+add_to_context() {
+  local root
+  root="$(tmux show-options -t "=$(current_workspace):" -v @devws_root 2>/dev/null)"
+  [ -d "$root" ] || { printf 'This workspace has no folder.\n'; pause; return; }
+  "$HOME/.tmuxinator/contexts.sh" add-to "$root"
+}
+
+# This app session out of the workspace of several apps its sidebar row was
+# in (DEVWS_ACTION_CONTEXT); the session keeps running.
+remove_from_context() {
+  local root
+  root="$(tmux show-options -t "=$(current_workspace):" -v @devws_root 2>/dev/null)"
+  [ -n "${DEVWS_ACTION_CONTEXT:-}" ] && [ -n "$root" ] || return 0
+  "$HOME/.tmuxinator/contexts.sh" drop "$DEVWS_ACTION_CONTEXT" "$root"
+  refresh_pickers
+}
+
 # The start screen (github_workspace.sh): reopens a folder with the agent and
 # editor it had, or opens a new branch of a GitHub repo, asking for them.
 new_github_workspace() {

@@ -140,19 +140,58 @@ repo_sessions() {
       print $1 "\t" $5 "\t" repo
     }' "$picker_cache/repos.tsv" -)
 }
+# "<slug><TAB><name><TAB><folder>" per app of each workspace of several apps
+# (contexts.sh), "<slug><TAB><name><TAB>" for one with none: read here, in
+# bash and one readlink a workspace, as it is asked on every redraw.
+context_rows() {
+  local root folder name link
+  local -a links
+  root="$(devws_home)/workspaces"
+  for folder in "$root"/*; do
+    [ -f "$folder/.devws-name" ] || continue
+    name="$(< "$folder/.devws-name")"
+    links=()
+    for link in "$folder"/*; do
+      [ -L "$link" ] && links+=("$link")
+    done
+    if [ "${#links[@]}" -eq 0 ]; then
+      printf '%s\t%s\t\n' "${folder##*/}" "$name"
+      continue
+    fi
+    readlink "${links[@]}" | while IFS= read -r link; do
+      printf '%s\t%s\t%s\n' "${folder##*/}" "$name" "$link"
+    done
+  done
+}
+
+# DEVWS_HOME as github_repo.sh home reads it, without a process a redraw.
+devws_home() {
+  local folder="${DEVWS_HOME:-~/.devws}"
+  case "$folder" in
+    "~") folder="$HOME" ;;
+    "~/"*) folder="$HOME/${folder#\~/}" ;;
+  esac
+  printf '%s' "${folder%/}"
+}
+
 prepare_expansion() {
-  local previous team repo
+  local previous team repo root slug
   session_snapshot="$(tmux list-sessions -F "#{session_name}${tab}#{@devws_task}${tab}#{@devws_team_of}${tab}#{@devws_group}${tab}#{@devws_root}${tab}#{@devws_template}${tab}#{@devws_editor}${tab}#{@devws_agent_state}${tab}#{@devws_frozen}${tab}#{@devws_agent}${tab}#{@devws_needs_reopen}" 2>/dev/null)"
   repo_snapshot="$(repo_sessions)"
   group_snapshot="$(group_order)"
   pane_snapshot="$(tmux list-panes -a -F "#{session_name}${tab}#{pane_id}${tab}#{@devagentics_agent}${tab}#{@devws_pane_state}${tab}#{@devws_role}${tab}#{@devws_model}${tab}#{@devws_model_configured}" 2>/dev/null)"
   team_snapshot="$(team_sessions)"
-  # The closed folders with work left, as the background refresh found them
-  # (refresh_states): git on each folder here made every redraw slow.
-  # A folder a workspace is open on again leaves it at once.
-  closed_snapshot="$(printf '%s\n' "$session_snapshot" | awk -F '\t' '
-    FILENAME == "-" { if ($5 != "") open[$5] = 1; next }
-    NF && !($1 in open)' - "$picker_cache/closed.tsv" 2>/dev/null)"
+  context_snapshot="$(context_rows)"
+  # The closed folders, as the background refresh found them (refresh_states):
+  # git on each folder here made every redraw slow. A folder a workspace is
+  # open on again leaves it at once, and one in a workspace of several apps
+  # is listed there instead.
+  closed_snapshot="$({
+    printf '%s\n' "$session_snapshot" | awk -F '\t' '$5 != "" { print $5 }'
+    printf '%s\n' "$context_snapshot" | awk -F '\t' '$3 != "" { print $3 }'
+  } | awk -F '\t' '
+    FILENAME == "-" { taken[$1] = 1; next }
+    NF && !($1 in taken)' - "$picker_cache/closed.tsv" 2>/dev/null)"
   previous="$(picker_option @devws_picker_current)"
   if [ "$previous" != "$picker_current" ]; then
     set_picker_option @devws_picker_current "$picker_current"
@@ -161,6 +200,13 @@ prepare_expansion() {
     [ -z "$team" ] || set_expanded "$team" open
     repo="$(printf '%s\n' "$repo_snapshot" | awk -F '\t' -v session="$picker_current" '$1 == session { print $2; exit }')"
     [ -z "$repo" ] || set_repo_expanded "repo:$repo" open
+    # And every workspace of several apps holding it.
+    root="$(printf '%s\n' "$session_snapshot" | awk -F '\t' -v session="$picker_current" '$1 == session { print $5; exit }')"
+    if [ -n "$root" ]; then
+      while IFS= read -r slug; do
+        [ -z "$slug" ] || set_repo_expanded "repo:@ctx:$slug" open
+      done < <(printf '%s\n' "$context_snapshot" | awk -F '\t' -v root="$root" '$3 == root { print $1 }')
+    fi
   fi
   repo_expansion="$(tmux show-option -gqv @devws_repo_expansion 2>/dev/null)"
   picker_query="$(picker_option @devws_picker_query)"
@@ -274,11 +320,22 @@ workspace_order() {
         for (row = 1; row <= NR; row++) {
           split(rows[row], field, "\t")
           if (field[3] != "" && (field[3] in open)) continue
-          print field[1] "\t" field[2] "\t" field[6]
+          print field[1] "\t" field[2] "\t" field[6] "\t" field[5]
         }
       }' |
-    teams="$team_snapshot" repos="$repo_snapshot" closed="$closed_snapshot" awk -F '\t' '
+    teams="$team_snapshot" repos="$repo_snapshot" closed="$closed_snapshot" contexts="$context_snapshot" awk -F '\t' '
       BEGIN {
+        # Workspaces of several apps: "<slug><TAB><name><TAB><folder>" a
+        # line, in order; a folder in one is listed there, not by repo.
+        count = split(ENVIRON["contexts"], context_list, "\n")
+        for (i = 1; i <= count; i++) {
+          split(context_list[i], context_fields, "\t")
+          if (context_fields[1] == "") continue
+          if (!(context_fields[1] in context_seen)) { context_seen[context_fields[1]] = 1; context_order[++contexts] = context_fields[1] }
+          if (context_fields[3] == "") continue
+          context_folders[context_fields[1]] = context_folders[context_fields[1]] context_fields[3] "\n"
+          in_context[context_fields[3]] = 1
+        }
         count = split(ENVIRON["teams"], team_list, "\n")
         for (i = 1; i <= count; i++) team[team_list[i]] = 1
         count = split(ENVIRON["repos"], repo_list, "\n")
@@ -290,6 +347,7 @@ workspace_order() {
       $1 !~ /^dev-/ { next }
       $3 == "system" { systems[++system_count] = $1; next }
       $2 == "" && ($1 in team) { lone_teams[++lone_team_count] = $1; next }
+      $2 == "" && $4 != "" && ($4 in in_context) { context_session[$4] = $1; next }
       $2 == "" { plain[++plains] = $1; next }
       {
         if (!seen[$2]++) order[++tasks] = $2
@@ -305,6 +363,17 @@ workspace_order() {
       END {
         if (system_count) print "section\tsystem"
         for (i = 1; i <= system_count; i++) print "workspace\t" systems[i]
+        if (contexts) print "section\tcontexts"
+        for (c = 1; c <= contexts; c++) {
+          slug = context_order[c]
+          print "repo\t@ctx:" slug
+          n = split(context_folders[slug], folder_list, "\n")
+          for (i = 1; i < n; i++) {
+            place = (i == n - 1 ? "repo-last" : "repo")
+            if (folder_list[i] in context_session) print "in\t" slug ":" context_session[folder_list[i]] "\t" place
+            else print "infolder\t" slug ":" folder_list[i] "\t" place
+          }
+        }
         for (t = 1; t <= tasks; t++) if (!(order[t] in leader)) led_by_program++
         if (plains || led_by_program) print "section\tworkspaces"
         # Each repo: a heading where its first one was, its workspaces under
@@ -525,11 +594,53 @@ closed_row() {
   printf '\t%s %s %s\0' "$repo" "$branch" "$why"
 }
 
+# A workspace of several apps (contexts.sh): ▸ Orbit · tickets (5) in bold,
+# with how many of its open app sessions' agents work (⠋), wait for you (●)
+# or are done (✓), as a repo's heading. Its search text lists its rows.
+context_row() {
+  local slug="$1" row_width="$2" name count disclosure="▸" marks="" sessions keys working waiting done
+  name="$(awk -F '\t' -v slug="$slug" '$1 == slug { print $2; exit }' <<<"$context_snapshot")"
+  count="$(awk -F '\t' -v slug="$slug" '$1 == slug && $3 != ""' <<<"$context_snapshot" | grep -c .)"
+  # Its open app sessions: those whose folder is one of its apps.
+  sessions="$(awk -F '\t' -v slug="$slug" '
+    FNR == NR { if ($1 == slug && $3 != "") app[$3] = 1; next }
+    $5 != "" && ($5 in app) { print $1 "\t" $8 }' <(printf '%s\n' "$context_snapshot") <(printf '%s\n' "$session_snapshot"))"
+  read -r working waiting done <<<"$(awk -F '\t' '{ count[$2]++ } END { print count["working"] + 0, count["waiting"] + 0, count["done"] + 0 }' <<<"$sessions")"
+  [ "$working" = 0 ] || marks="$marks ⠋$working"
+  [ "$waiting" = 0 ] || marks="$marks ●$waiting"
+  [ "$done" = 0 ] || marks="$marks ✓$done"
+  is_repo_expanded "@ctx:$slug" && disclosure="▾"
+  name="$(truncate_label "$name" "$((row_width - 6 - ${#count} - ${#marks}))")"
+  keys="$(awk -F '\t' -v slug="$slug" '
+    FNR == NR { if ($5 != "") session[$5] = $1; next }
+    $1 == slug && $3 != "" { print (($3 in session) ? "in:" slug ":" session[$3] : "infolder:" slug ":" $3) }' \
+    <(printf '%s\n' "$session_snapshot") <(printf '%s\n' "$context_snapshot") | tr '\n' ' ')"
+  printf 'repo:@ctx:%s\t\033[1;36m%s %s\033[0m \033[2m(%s)\033[0m%s' "$slug" "$disclosure" "$name" "$count" "$marks"
+  printf '\t%s %s\0' "$name" "$keys"
+}
+
+# An app of a workspace of several apps with no session open: dim ○ and its
+# repo and branch (from the closed folders' list, else its folder's name);
+# ✗ when its folder is gone.
+context_folder_row() {
+  local slug="$1" folder="$2" place="$3" tree="├" under="│" repo branch why label
+  [ "$place" = repo-last ] && { tree="└"; under=" "; }
+  IFS="$tab" read -r _ repo branch why < <(awk -F '\t' -v folder="$folder" '$1 == folder' "$picker_cache/closed.tsv" 2>/dev/null)
+  label="${repo:-${folder##*/}}${branch:+ · $branch}"
+  if [ ! -d "$folder" ]; then
+    printf 'infolder:%s:%s\t  \033[2m%s ✗ %s · folder missing\033[0m' "$slug" "$folder" "$tree" "${folder##*/}"
+  else
+    printf 'infolder:%s:%s\t  \033[2m%s ○ %s\n  %s   not open%s\033[0m' "$slug" "$folder" "$tree" "$label" "$under" "${why:+ · $why}"
+  fi
+  printf '\t%s %s\0' "$label" "${folder##*/}"
+}
+
 # Normal development workspaces retain their branch, repository state and
 # agent/editor details. Team trees use the compact renderer below.
 normal_workspace_row() {
   local session="$1" current="$2" row_width="$3" agent="$4" editor="$5" root="$6" agent_state="$7" frozen="$8" needs_reopen="$9"
-  local model="${10:-}" place="${11:-}"
+  # <key>: the row's own, for one in a workspace of several apps (in:…).
+  local model="${10:-}" place="${11:-}" key="${12:-}"
   local branch="—" state="  " state_plain="  " activity="" activity_plain="" pause_mark="" pr_file pr_state
   case "$agent_state" in
     working) activity=" ⠋"; activity_plain=" ⠋" ;;
@@ -552,6 +663,10 @@ normal_workspace_row() {
       case "${pr_state:-none}" in none) ;; *) branch="$branch · PR $pr_state" ;; esac
     fi
     grep -qxF "$root" "$running_file" 2>/dev/null && branch="$branch · ▶ running"
+    # In a workspace of several apps the rows are of several repos: named.
+    if [[ "$key" == in:* ]]; then
+      branch="$(awk -F '\t' -v session="$session" '$1 == session { n = split($2, part, "/"); print part[n]; exit }' <<<"$repo_snapshot") · $branch"
+    fi
     # A cancelled redraw must never leave Git holding the worktree index lock.
     if [ -n "$(git --no-optional-locks -C "$root" status --porcelain 2>/dev/null)" ]; then
       state="\033[33m●\033[0m "; state_plain="● "
@@ -559,7 +674,7 @@ normal_workspace_row() {
       state="\033[32m✓\033[0m "; state_plain="✓ "
     fi
   fi
-  printf 'workspace:%s\t' "$session"
+  printf '%s\t' "${key:-workspace:$session}"
   # Under its repo's heading, by its branch (the name repeats the repo):
   # ├ ✓ feat/cart, the agent below; └ for the last.
   if [ -n "$place" ]; then
@@ -608,7 +723,9 @@ section_row() {
   local section="$1" is_first="$2" title
   case "$section" in
     system) title=SYSTEM ;;
-    workspaces) title=WORKSPACES ;;
+    contexts) title=WORKSPACES ;;
+    # The app sessions in no workspace of several apps.
+    workspaces) title=APPS ;;
     teams) title=TEAMS ;;
     *) title="$(printf '%s' "$section" | tr '[:lower:]' '[:upper:]')" ;;
   esac
@@ -687,6 +804,21 @@ workspace_rows() {
       closed_heading_row
       continue
     fi
+    if [ "$kind" = repo ] && [[ "$session" == @ctx:* ]]; then
+      context_row "${session#@ctx:}" "$row_width"
+      continue
+    fi
+    if [ "$kind" = infolder ]; then
+      context_folder_row "${session%%:*}" "${session#*:}" "$place"
+      continue
+    fi
+    # An app session in a workspace of several apps: drawn as any, under its
+    # own key there, as it can be in two.
+    row_key=""
+    if [ "$kind" = in ]; then
+      row_key="in:$session"
+      session="${session#*:}"
+    fi
     if [ "$kind" = repo ] && [[ "$session" == @closed-* ]]; then
       closed_group_row "${session#@closed-}"
       continue
@@ -708,7 +840,7 @@ workspace_rows() {
       # is what the sidebar already shows, however old: whatever changes a
       # row (an agent's state, a PR, a running app) redraws in full, which
       # draws it afresh and keeps it.
-      cached="$picker_cache/rows/$session.$row_width.$place.$([ "$session" = "$current" ] && echo here)"
+      cached="$picker_cache/rows/$session.$row_width.$place.$([ "$session" = "$current" ] && echo here)${row_key:+.${row_key%%:"$session"}}"
       if [ -n "${DEVWS_PICKER_FAST:-}" ] && [ -f "$cached" ]; then
         cat "$cached"
         continue
@@ -716,7 +848,7 @@ workspace_rows() {
       model="$(printf '%s\n' "$pane_snapshot" | awk -F '\t' -v session="$session" '$1 == session && $5 == "agent" { print ($6 != "" ? $6 : $7); exit }')"
       mkdir -p "$picker_cache/rows"
       {
-        normal_workspace_row "$session" "$current" "$row_width" "$agent" "$editor" "$root" "$agent_state" "$frozen" "$needs_reopen" "$model" "$place"
+        normal_workspace_row "$session" "$current" "$row_width" "$agent" "$editor" "$root" "$agent_state" "$frozen" "$needs_reopen" "$model" "$place" "$row_key"
         printf '\t%s\0' "$(search_text "$session")"
       } | tee "$cached.$$"
       mv "$cached.$$" "$cached"
@@ -968,7 +1100,10 @@ fi
 
 if [ "${1:-}" = --position ]; then
   prepare_expansion
-  row_order | awk -F '\t' -v workspace="${2:-}" '($1 == "workspace" || $1 == "group") && $2 == workspace { print NR; exit }'
+  # In a workspace of several apps its row is "in", as "<slug>:<session>".
+  row_order | awk -F '\t' -v workspace="${2:-}" '
+    (($1 == "workspace" || $1 == "group") && $2 == workspace) ||
+    ($1 == "in" && substr($2, index($2, ":") + 1) == workspace) { print NR; exit }'
   exit 0
 fi
 
@@ -1011,6 +1146,14 @@ go_to() {
       ;;
     # A task's heading takes you to its first workspace.
     task:*) workspace="$(workspace_for_task "${key#task:}")" ;;
+    # An app session in a workspace of several apps: that session.
+    in:*) workspace="${key#in:*:}" ;;
+    # An app of one with no session open: started, as a closed folder is.
+    infolder:*)
+      tmux display-popup -E -w 70 -h 20 -T ' Open ' \
+        "$(printf '%q open %q' "$HOME/.tmuxinator/closed_folders.sh" "${key#infolder:*:}")"
+      return 0
+      ;;
     # A closed folder with work left: its workspace again, in a popup, which
     # asks for the agent and editor when they are not remembered.
     closed:*)
@@ -1056,9 +1199,23 @@ row_menu() {
     group:*) workspace="${key#group:}" ;;
     agent:*) workspace="$(tmux display-message -p -t "${key#agent:}" '#S' 2>/dev/null)" ;;
     task:*) workspace="$(workspace_for_task "${key#task:}")" ;;
-    closed:*)
+    closed:* | infolder:*)
+      key="${key#closed:}"
+      key="${key#infolder:*:}"
       tmux display-popup -E -w 100 -h 30 -T " ${key##*/} " \
-        "$(printf '%q menu %q' "$HOME/.tmuxinator/closed_folders.sh" "${key#closed:}")"
+        "$(printf '%q menu %q' "$HOME/.tmuxinator/closed_folders.sh" "$key")"
+      return 0
+      ;;
+    # A workspace of several apps: add an app, rename, delete.
+    repo:@ctx:*)
+      tmux display-popup -E -w 100 -h 30 -T ' Workspace ' \
+        "$(printf '%q menu %q' "$HOME/.tmuxinator/contexts.sh" "${key#repo:@ctx:}")"
+      return 0
+      ;;
+    # Its app session's menu, which can take it out of that workspace.
+    in:*)
+      key="${key#in:}"
+      DEVWS_ACTION_CONTEXT="${key%%:*}" "$HOME/.tmuxinator/devws_menu.sh" --row-popup "${key#*:}"
       return 0
       ;;
   esac
