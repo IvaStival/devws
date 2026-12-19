@@ -206,6 +206,26 @@ except the one of the workspace you are in; `→`, `←`, `Enter` or a click
 opens or closes one, and it stays so in every workspace's sidebar. Typing a
 search finds workspaces inside closed headings.
 
+After them, **▸ CLOSED APPS (N)** lists every branch folder under
+`~/.devws` that no workspace is open on, so you can close a workspace and
+still find its folder. Inside it they are in two groups:
+
+- **Unfinished**: a yellow `●` and what is left in it: `4 changes`,
+  `1 not pushed`, `PR open` or `PR draft`, `not merged` (pushed, with no PR,
+  and not on the default branch). Open at first.
+- **Clean**: a green `✓`, nothing left. Closed at first.
+
+Each row shows its repo and branch (`● orbit-back · feat/cart`), and below
+what is left. Closing a workspace adds its folder at once and reopening one
+takes it off; the whole list is checked again in the background every 10
+minutes, for PRs merged or branches pushed elsewhere. The headings open and
+close like a repo's. `Enter` or a click on a row reopens its workspace with
+the agent and editor it had; `Space` offers **▶ Reopen**, **≡ Show changes**
+(status, unpushed commits and diff) and **✕ Remove folder…** (asks first;
+the branch is kept, and a folder with uncommitted changes to tracked files
+is kept). **⌫ Tidy up** removes the clean ones whose PR is merged or closed,
+all at once.
+
 Workspaces a program groups under a task (`devws open --task`, [Commands](commands.md#for-programs-agent-commands))
 come after the others in **WORKSPACES**, under a `▸ <task>` heading; `Enter` on
 the heading goes to the task's first workspace.
