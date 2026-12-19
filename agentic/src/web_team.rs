@@ -301,6 +301,9 @@ pub fn respond(
     if let Some(response) = crate::web_needs::respond(task, &base, rest, request) {
         return response;
     }
+    if let Some(response) = crate::web_approvals::respond(task, &base, rest, request) {
+        return response;
+    }
     if let Some(response) = crate::web_files::respond(task, &base, rest, request) {
         return response;
     }
@@ -416,9 +419,14 @@ fn stamp_of(home: &Home, devws: &dyn Devws, task: &Task, build: &str) -> Result<
         .iter()
         .map(|set| format!("{}:{}", set.id, set.notes.len()))
         .collect();
+    let approvals: Vec<&str> = crate::approvals::to_check(&state)
+        .into_iter()
+        .map(|approval| approval.id.as_str())
+        .collect();
+    let leader_approves = state.leader_approves;
     use sha2::Digest;
     let digest = sha2::Sha256::digest(
-        format!("{build}{needs:?}{members:?}{rounds:?}{given:?}{previews:?}").as_bytes(),
+        format!("{build}{needs:?}{members:?}{rounds:?}{given:?}{previews:?}{approvals:?}{leader_approves}").as_bytes(),
     );
     Ok(digest
         .iter()
@@ -716,6 +724,11 @@ fn team_page(home: &Home, devws: &dyn Devws, task: &Task, banners: Banners) -> R
         })
         .collect();
     body.push_str(&crate::web_needs::section(&base, &needs, &files));
+    body.push_str(&crate::web_approvals::section(
+        &base,
+        state.leader_approves,
+        &crate::approvals::to_check(&state),
+    ));
     body.push_str(&crate::web_previews::section(&base, &state));
     body.push_str(&roster(&members));
     body.push_str(&reference_strip(&base, &state.user_references));

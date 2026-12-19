@@ -489,6 +489,9 @@ minutes.
 | --- | --- |
 | `validated_slices` | `true` when the plan is worked in slices |
 | `publish` | `true` (a new task) when devAgentics pushes and updates the draft pull request itself: `open_prs` needs no approval and a slice's Yes publishes (`devagentics task publish`) |
+| `leader_approves` | `true` while the leader settles in the user's place what would wait for them (`devagentics task leader-approves`). Left out when `false` |
+| `approvals` | What the leader decided in the user's place (`approvals::Approval`): `id` (`a1`…), `kind` (`slice`, `slice_start`, `permission`, `revision`, `question`), `title`, `decision`, `reason`, `evidence`, `at`, the value it replaced (`before`), and `checked` once the user said OK or Undo |
+| `leader_expert_tries` | Steps the leader already gave the expert's 2 extra attempts, past the floor's |
 | `publish_again` | A Yes came during a background publish: it publishes once more when that one ends. Left out when `false` |
 | `slices` | Each slice's run (`slices::Record`): see below |
 

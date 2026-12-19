@@ -192,6 +192,11 @@ pub struct Board {
     pub reviewed: bool,
     /// The user put this task's whole team on Codex (`task codex-team`).
     pub codex_team: bool,
+    /// "Leader approves" is on (`approvals.rs`).
+    pub leader_approves: bool,
+    /// What the leader approved in the user's place, not checked yet,
+    /// newest first.
+    pub approvals: Vec<crate::approvals::Approval>,
     /// OpenCode master and worker-group switches shown in the account panel.
     pub opencode: crate::opencode::OpencodeSettings,
     /// The models the user picked on the board for this task: group →
@@ -1013,6 +1018,11 @@ impl Board {
             slices: crate::slices::cards(&state),
             reviewed: state.workflow == crate::execution::Workflow::Reviewed,
             codex_team: state.codex_team,
+            leader_approves: state.leader_approves,
+            approvals: crate::approvals::to_check(&state)
+                .into_iter()
+                .cloned()
+                .collect(),
             opencode,
             group_models: state.group_models.clone(),
             default_models,

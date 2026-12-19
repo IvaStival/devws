@@ -528,14 +528,35 @@ baseline needs you. `application_workflow` status shows the answer in
 | The follow-up slice of your Change verdict | leader | `follows_change` with a dependency on the slice |
 | Sharpening a slice's check card before it starts | leader | `amend` |
 | More attempts while the factory floor has the step | leader | `allow_attempts` with the cause |
-| More attempts after the floor failed 3 times (the expert's) | you | `devagentics task attempts`; with every attempt used, you pair with the leader |
-| Starting a slice and its verdict | you | The board, the devws page or `devagentics slice` |
+| More attempts after the floor failed 3 times (the expert's) | leader for 2 more, then you | `allow_attempts` once a step; past that `devagentics task attempts`; with every attempt used, you pair with the leader |
+| Starting a slice and its verdict | you, or the leader with leader approves on | The board, the devws page or `devagentics slice`; the leader's `slice_start` and `slice_verdict` (Yes or Change, never No) |
 | Workers past the 95% usage guard | you | The leader records your answer with `set_usage_limit_approval` |
 | Anything outside the project (another repo, pull requests, role storage, a preview, another Docker daemon) | you | `authorize_action`, one exact call at a time |
 | Accounts on or off, models, OpenCode switches, Codex team | you | The board, `devagentics opencode`, `devagentics task codex-team` |
 | Orders, agents, reviews, accepting, resetting a seat | leader | Its own tools |
 | Sending a report whose checks passed to an idle reviewer | code, for the leader | The router (`router.rs`), with `[router] auto_review` (on by default); the leader when no reviewer is free |
 | Accepting an approval with nothing left to answer | leader, or code with `[router] auto_accept` | `accept_step`, or the router's `route_accept` (off by default) |
+
+### Leader approves
+
+With `devagentics task leader-approves <task> on` (or Space on the board's
+"Leader approves" row, or its button on the devws page), what would wait for
+you is settled by the leader, and each decision goes on your list
+(`approvals.rs`, the board's LEADER APPROVES card, `devagentics task
+approvals`):
+
+- a slice's start (`slice_start`) and check (`slice_verdict` Yes or Change,
+  with the screenshots it took as evidence);
+- a call that leaves the project: it runs at once, with no `authorize_action`;
+- a revision that needs you: `confirm` records it approved;
+- a question with a recommendation: `escalate` answers "go ahead", unless the
+  leader marks it `hard_to_undo`.
+
+Still yours: `open_prs`, `add_repo`, `provision_roles`, another Docker
+daemon, a No on a slice, and what the leader marks hard to undo. On the list,
+OK takes a decision off; Undo reverts a slice with the slices started on it,
+stops a preview or puts the runner back, or tells the leader you undid its
+decision, with your words.
 
 ### The rule in action
 

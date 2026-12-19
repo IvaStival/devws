@@ -21,6 +21,10 @@
 # tests), else osascript shows the text alone. DEVWS_NOTIFY_COMMAND replaces
 # both, for tests: called with the title, the subtitle, the message and the
 # hook args.
+#
+# With DEVWS_NTFY_TOPIC in .env, each alert also goes to that ntfy topic
+# (DEVWS_NTFY_SERVER, default https://ntfy.sh), for a phone: on Linux too,
+# where there is no macOS alert.
 
 alert_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 alert_icon="${DEVWS_ALERT_ICON:-/Applications/Ghostty.app/Contents/Resources/Ghostty.icns}"
@@ -44,6 +48,25 @@ notify_setting() (
   [ -r "$env_file" ] && . "$env_file"
   printf '%s' "${DEVWS_NOTIFY:-1}"
 )
+
+# A setting from .env, or the environment; empty when unset.
+alert_env() (
+  env_file="${DEVWS_ENV_FILE:-$alert_dir/.env}"
+  # shellcheck source=/dev/null
+  [ -r "$env_file" ] && . "$env_file"
+  printf '%s' "${!1:-}"
+)
+
+# The alert to the phone, in the background: a slow or unreachable server
+# never holds up the caller, and gives up after 10 s.
+post_phone() {
+  local title="$1" body="$2" topic server
+  topic="$(alert_env DEVWS_NTFY_TOPIC)"
+  [ -n "$topic" ] || return 0
+  server="$(alert_env DEVWS_NTFY_SERVER)"
+  curl -fsS --max-time 10 -H "Title: $title" --data-binary "$body" \
+    "${server:-https://ntfy.sh}/$topic" >/dev/null 2>&1 &
+}
 
 # What a click on the alert runs: Notification Center runs it with /bin/sh,
 # outside tmux and with a bare PATH, so it names the server by its socket in
@@ -78,6 +101,7 @@ post_notification() {
   local notifier="${DEVWS_TERMINAL_NOTIFIER:-terminal-notifier}" icon=()
   shift 5
   [ ! -r "$alert_icon" ] || icon=(-contentImage "$alert_icon")
+  post_phone "$title${subtitle:+ · $subtitle}" "$message"
   # In the background: whatever called this must not wait on it.
   if [ -n "${DEVWS_NOTIFY_COMMAND:-}" ]; then
     "$DEVWS_NOTIFY_COMMAND" "$title" "$subtitle" "$message" "$@" >/dev/null 2>&1 &
