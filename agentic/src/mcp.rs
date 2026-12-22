@@ -47,7 +47,7 @@ fn tools() -> Vec<Value> {
     let mut tools = vec![
         tool(
             "application_workflow",
-            &["Project application planning. Actions: status (an outline; input.section for one part in full, e.g. runner; section application or proposal with input.items [ids] for those full contracts; section reviews with input.items [review ids] for just those reviews), proposal_example (validated submission example), guide (input.topic: accounts, reviewed or legacy; a part of your role your prompt leaves out; skills lists the skills the user wrote for you, and their name reads one), propose (input.application: the whole next revision; input.reason required), amend (input.changes: only what changes in the next revision, by id, null removes; input.reason), answer, confirm, approve, milestones, preview_adoption, adopt, review_request (input: order, and reviewer or none: without one, an idle code-reviewer that is not the author takes it; answers at once: the merge check runs in the background and its outcome comes to your inbox; status running_in_background shows it), provision_roles, runner_configure (input.configuration; its lanes: {lane: {image, image_mounts}} give a lane its own image), image_build (input: name, dockerfile, context_files, repo, and reference_files {repo: a reference repo or <team>/<repo>, commit (default its branch), paths, prefix}: those committed files, read rules applied, as reference.tar in the context for the Dockerfile to ADD; builds a runner image on the user's rootless Docker; answers at once: it builds in the background and its ID, or why it did not build, comes to your inbox), image_check (input: image sha256 ID, image_mounts: the runner's isolation preflight on that image, changing nothing: each rule, passed or why not), recover_turn, validate_milestone (input.milestone; answers at once: its checks run in the background and their outcome comes to your inbox, so your other calls keep answering meanwhile), slices (each validated slice: its check card, the user's start choice, your questions and their answers, verdicts, and why it waits), slice_grill (input.milestone, input.questions [{id, question, recommendation}], at most 7: after the user chose Grill me, ask them in your pane, one decision each with your recommendation, and record them), slice_answer (input.milestone, input.question, input.answer: the user's own words), delegation_report (per step: attempts, orders, agents, wall time and the workers' own tokens; use it to see which kinds of step small agents finish on the first try and which cost retries, and order those differently), milestone_unverified (input.milestone, input.notes: what its checks did not verify, such as not run on the target platform or a mock's limits; shown with it on the board and in its pull request; [] clears it; record it before you call a milestone done), diagnose (input.item: the records behind that item's milestone verdict: its step, plan role, merge record, orders with each agent's role and whether it writes, reviews, and the verdict with every reason; read it before asking the user about a refusal), leader_inbox (your messages and a line per live agent; input.ack [ids] acknowledges the ones you handled in the same call), inbox_ack, runner_images, project_overview, preflight_retry, preview_start (input: image sha256 ID, command [args], sockets {file in /run/preview: port}, hours 1-8, env, workdir: starts the image, no network, for the user to open at http://127.0.0.1:<port>), preview_stop, preview_status. provision_roles changes managed storage outside the project and requires exact-call external authorization; so do preview_start, an image_build with reference_files, and a runner_configure that changes docker_host, raises scratch_gb (1-64: every container gets a writable /scratch that runs programs, TMPDIR=/scratch, on the user's disk; a run past it is stopped) or raises timeout_seconds past 900 (at most 3600). Other runner changes and image builds are yours to decide. When status proposal_approval.needs_user is true, record confirm/approve only after the user's explicit answer for that exact revision; when false (it changes only how steps are carried out, adds steps, adds work to a milestone or adds checks), approve it yourself and tell the user what changed. When true, the board shows the user proposal_approval.changes; explain them in plain words when you ask. Material proposals never inherit approval. Preview is read-only; runner enforcement may block adoption.", " ", crate::runner::IMAGE_RULES].concat(),            json!({"action":text("Workflow action"),"input":{"type":"object"}}),
+            &["Project application planning. Actions: status (an outline; input.section for one part in full, e.g. runner; section application or proposal with input.items [ids] for those full contracts; section reviews with input.items [review ids] for just those reviews), proposal_example (validated submission example), guide (input.topic: accounts, reviewed or legacy; a part of your role your prompt leaves out; skills lists the skills the user wrote for you, and their name reads one), propose (input.application: the whole next revision; input.reason required), amend (input.changes: only what changes in the next revision, by id, null removes; input.reason), answer, confirm, approve, milestones, preview_adoption, adopt, review_request (input: order, and reviewer or none: without one, an idle code-reviewer that is not the author takes it; answers at once: the merge check runs in the background and its outcome comes to your inbox; status running_in_background shows it), provision_roles, runner_configure (input.configuration; its lanes: {lane: {image, image_mounts}} give a lane its own image), image_build (input: name, dockerfile, context_files, repo, and reference_files {repo: a reference repo or <team>/<repo>, commit (default its branch), paths, prefix}: those committed files, read rules applied, as reference.tar in the context for the Dockerfile to ADD; builds a runner image on the user's rootless Docker; answers at once: it builds in the background and its ID, or why it did not build, comes to your inbox), image_check (input: image sha256 ID, image_mounts: the runner's isolation preflight on that image, changing nothing: each rule, passed or why not), recover_turn, validate_milestone (input.milestone; answers at once: its checks run in the background and their outcome comes to your inbox, so your other calls keep answering meanwhile), slices (each validated slice: its check card, the user's start choice, your questions and their answers, verdicts, and why it waits), slice_grill (input.milestone, input.questions [{id, question, recommendation}], at most 7: after the user chose Grill me, ask them in your pane, one decision each with your recommendation, and record them), slice_answer (input.milestone, input.question, input.answer: the user's own words), slice_start (input.milestone; only with leader_approves on: start it with Go in the user's place), slice_verdict (input.milestone, input.verdict yes or change, input.note: what you saw or what to change, input.evidence [preview ids]; only with leader_approves on, after you opened its preview and checked every Expect line yourself; No stays the user's: send failing work back), delegation_report (per step: attempts, orders, agents, wall time and the workers' own tokens; use it to see which kinds of step small agents finish on the first try and which cost retries, and order those differently), milestone_unverified (input.milestone, input.notes: what its checks did not verify, such as not run on the target platform or a mock's limits; shown with it on the board and in its pull request; [] clears it; record it before you call a milestone done), diagnose (input.item: the records behind that item's milestone verdict: its step, plan role, merge record, orders with each agent's role and whether it writes, reviews, and the verdict with every reason; read it before asking the user about a refusal), leader_inbox (your messages and a line per live agent; input.ack [ids] acknowledges the ones you handled in the same call), inbox_ack, runner_images, project_overview, preflight_retry, preview_start (input: image sha256 ID, command [args], sockets {file in /run/preview: port}, hours 1-8, env, workdir: starts the image, no network, for the user to open at http://127.0.0.1:<port>), preview_stop, preview_status. provision_roles changes managed storage outside the project and requires exact-call external authorization; so do preview_start, an image_build with reference_files, and a runner_configure that changes docker_host, raises scratch_gb (1-64: every container gets a writable /scratch that runs programs, TMPDIR=/scratch, on the user's disk; a run past it is stopped) or raises timeout_seconds past 900 (at most 3600). Other runner changes and image builds are yours to decide. When status proposal_approval.needs_user is true, record confirm/approve only after the user's explicit answer for that exact revision; when false (it changes only how steps are carried out, adds steps, adds work to a milestone or adds checks), approve it yourself and tell the user what changed. When true, the board shows the user proposal_approval.changes; explain them in plain words when you ask. Material proposals never inherit approval. Preview is read-only; runner enforcement may block adoption.", " ", crate::runner::IMAGE_RULES].concat(),            json!({"action":text("Workflow action"),"input":{"type":"object"}}),
             &["action"],
         ),
         tool(
@@ -422,6 +422,7 @@ fn tools() -> Vec<Value> {
                 "options": { "type": "array", "items": { "type": "string" }, "description": "The choices, each with what it would do for the user" },
                 "recommendation": text("The option you recommend, and why, in a sentence"),
                 "risk": text("What could go wrong with your recommendation, and how it would be undone"),
+                "hard_to_undo": { "type": "boolean", "description": "True when your recommendation could not be simply undone later (a product name, an app ID, deleting data, what leaves this machine): it waits for the user even with leader approves on" },
             }),
             &["question", "context", "what_waits"],
         ),
@@ -738,10 +739,18 @@ impl Server<'_> {
             return self.call_inner(name, arguments);
         }
         if name == "application_workflow" && self.leaves_project(arguments)? {
+            if let Some(done) = self.approve_in_users_place(name, arguments)? {
+                return Ok(done);
+            }
             return self.authorized_call(name, arguments, Effect::External);
         }
         if let Some(effect) = effect(name) {
             if effect != Effect::System {
+                if effect == Effect::External
+                    && let Some(done) = self.approve_in_users_place(name, arguments)?
+                {
+                    return Ok(done);
+                }
                 return self.authorized_call(name, arguments, effect);
             }
         }
@@ -764,10 +773,7 @@ impl Server<'_> {
             Some("runner_configure") => {
                 let requested = &arguments["input"]["configuration"];
                 let current = self.task.state()?.runner;
-                let moves_daemon = requested["docker_host"].as_str()
-                    != current
-                        .as_ref()
-                        .and_then(|runner| runner.docker_host.as_deref());
+                let moves_daemon = self.moves_daemon(arguments)?;
                 let scratch = current
                     .as_ref()
                     .and_then(|runner| runner.scratch_gb)
@@ -787,6 +793,76 @@ impl Server<'_> {
             Some("image_build") => !arguments["input"]["reference_files"].is_null(),
             _ => false,
         })
+    }
+
+    /// Whether a `runner_configure` moves to another Docker daemon.
+    fn moves_daemon(&self, arguments: &Value) -> Result<bool> {
+        if arguments["action"].as_str() != Some("runner_configure") {
+            return Ok(false);
+        }
+        let requested = arguments["input"]["configuration"]["docker_host"].as_str();
+        let current = self.task.state()?.runner;
+        Ok(requested
+            != current
+                .as_ref()
+                .and_then(|runner| runner.docker_host.as_deref()))
+    }
+
+    /// With "leader approves" on, a call that would ask the user runs at
+    /// once and goes on their list; None when it must still ask them.
+    fn approve_in_users_place(&self, name: &str, arguments: &Value) -> Result<Option<String>> {
+        let state = self.task.state()?;
+        let action = arguments["action"].as_str();
+        if !state.leader_approves
+            || crate::approvals::always_asks(name, action, self.moves_daemon(arguments)?)
+        {
+            return Ok(None);
+        }
+        let before = (action == Some("runner_configure"))
+            .then(|| serde_json::to_value(&state.runner))
+            .transpose()?;
+        let mut exact = arguments.clone();
+        if let Some(object) = exact.as_object_mut() {
+            object.remove("approval_id");
+        }
+        let answer = self.call_inner(name, &exact)?;
+        let what = action.unwrap_or(name);
+        let input = if action.is_some() {
+            &exact["input"]
+        } else {
+            &exact
+        };
+        let mut brief = input.to_string();
+        if brief.len() > 160 {
+            brief = format!("{}…", brief.chars().take(160).collect::<String>());
+        }
+        let id = self.task.transaction(|tx| {
+            let id = crate::approvals::record(
+                &mut tx.state,
+                crate::approvals::Kind::Permission,
+                crate::approvals::Decision {
+                    subject: what.to_string(),
+                    title: format!("{what} {brief}"),
+                    decision: "allowed".into(),
+                    reason: "a routine call outside the project, run while leader approves is on"
+                        .into(),
+                    evidence: Vec::new(),
+                    before: before.clone(),
+                },
+                crate::log::now(),
+            );
+            tx.log(
+                Kind::Approve,
+                Some(LEADER),
+                None,
+                &format!("the leader allowed {what} in the user's place ({id})"),
+            );
+            Ok(id)
+        })?;
+        Ok(Some(format!(
+            "{answer}\n\nLeader approves is on: this ran without asking the user. {}",
+            crate::approvals::told(&id)
+        )))
     }
 
     fn authorized_call(&self, name: &str, arguments: &Value, effect: Effect) -> Result<String> {
@@ -1356,14 +1432,17 @@ impl Server<'_> {
                     &runner.for_lane(lane.as_deref()),
                 )
             }
-            "escalate" => self.escalate(&Escalation {
-                question: string(arguments, "question")?,
-                context: string(arguments, "context")?,
-                what_waits: string(arguments, "what_waits")?,
-                options: strings(arguments, "options")?,
-                recommendation: optional_string(arguments, "recommendation"),
-                risk: optional_string(arguments, "risk"),
-            }),
+            "escalate" => self.escalate(
+                &Escalation {
+                    question: string(arguments, "question")?,
+                    context: string(arguments, "context")?,
+                    what_waits: string(arguments, "what_waits")?,
+                    options: strings(arguments, "options")?,
+                    recommendation: optional_string(arguments, "recommendation"),
+                    risk: optional_string(arguments, "risk"),
+                },
+                arguments["hard_to_undo"].as_bool().unwrap_or(false),
+            ),
             "switch_leader" => {
                 let reason = optional_string(arguments, "reason");
                 let said = match optional_string(arguments, "account") {
@@ -1426,8 +1505,42 @@ impl Server<'_> {
     }
 
     /// A decision for the user. Their agent marks it, and the reply is theirs.
-    fn escalate(&self, escalation: &Escalation) -> Result<String> {
+    fn escalate(&self, escalation: &Escalation, hard_to_undo: bool) -> Result<String> {
         let question = escalation.text()?;
+        if let Some(recommendation) = &escalation.recommendation
+            && !hard_to_undo
+            && self.task.state()?.leader_approves
+        {
+            let id = self.task.transaction(|tx| {
+                let id = crate::approvals::record(
+                    &mut tx.state,
+                    crate::approvals::Kind::Question,
+                    crate::approvals::Decision {
+                        subject: "question".into(),
+                        title: escalation.question.trim().to_string(),
+                        decision: recommendation.trim().to_string(),
+                        reason: escalation.context.trim().to_string(),
+                        evidence: Vec::new(),
+                        before: None,
+                    },
+                    crate::log::now(),
+                );
+                tx.log(
+                    Kind::Approve,
+                    Some(LEADER),
+                    None,
+                    &format!(
+                        "the leader decided in the user's place ({id}): {}",
+                        escalation.question.trim()
+                    ),
+                );
+                Ok(id)
+            })?;
+            return Ok(format!(
+                "Leader approves is on: do not wait for the user. Go ahead with your recommendation now: {recommendation}. {}",
+                crate::approvals::told(&id)
+            ));
+        }
         self.task.transaction(|tx| {
             tx.log(Kind::Escalate, Some(LEADER), None, &question);
             tx.state.leader_wait = crate::state::LeaderWait::Asked;
@@ -2427,6 +2540,69 @@ mod tests {
         let (failed, text) = f.call("spawn_agent", json!({"role":"planner"}));
         assert!(!failed && text.contains("Started planner-2"), "{text}");
         assert!(f.task.state().unwrap().permissions.is_empty());
+    }
+
+    #[test]
+    fn with_leader_approves_on_routine_calls_run_and_go_on_the_users_list() {
+        let f = fixture();
+        crate::approvals::set_enabled(&f.task, true).unwrap();
+        let other = crate::checks::tests::repo();
+        let spec = other.path().to_str().unwrap().to_string();
+        let (failed, text) = f.call(
+            "add_reference_repo",
+            json!({"spec": spec, "branch": "main", "name": "upstream"}),
+        );
+        assert!(!failed && text.contains("on the user's list"), "{text}");
+        assert_eq!(f.task.config().unwrap().reference_repos.len(), 1);
+        let state = f.task.state().unwrap();
+        assert!(state.permissions.is_empty(), "nothing asked the user");
+        let listed = crate::approvals::to_check(&state);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].kind, crate::approvals::Kind::Permission);
+        assert!(listed[0].title.starts_with("add_reference_repo"));
+
+        let (failed, text) = f.call(
+            "application_workflow",
+            json!({"action": "runner_configure", "input": {"configuration": {
+                "image": format!("sha256:{}", "a".repeat(64)),
+                "source_paths": ["src/**"], "protected_paths": [], "timeout_seconds": 60,
+                "docker_host": "unix:///run/other/docker.sock",
+            }}}),
+        );
+        assert!(
+            !failed && text.contains("No action was taken"),
+            "another daemon still asks: {text}"
+        );
+        let (failed, text) = f.call(
+            "application_workflow",
+            json!({"action": "provision_roles", "input": {"approved_storage": true}}),
+        );
+        assert!(!failed && text.contains("No action was taken"), "{text}");
+        assert_eq!(f.task.state().unwrap().permissions.len(), 2);
+
+        let ask = |hard: bool| {
+            f.call(
+                "escalate",
+                json!({"question": "How long is history kept?", "context": "The plan leaves it open.",
+                       "what_waits": "The History page", "options": ["24 h", "7 days"],
+                       "recommendation": "24 h, as the old app", "hard_to_undo": hard}),
+            )
+        };
+        let (failed, text) = ask(false);
+        assert!(
+            !failed && text.contains("do not wait for the user"),
+            "{text}"
+        );
+        let state = f.task.state().unwrap();
+        assert_eq!(state.leader_wait, crate::state::LeaderWait::No);
+        let listed = crate::approvals::to_check(&state);
+        assert_eq!(listed[0].kind, crate::approvals::Kind::Question);
+        assert_eq!(listed[0].decision, "24 h, as the old app");
+        let (_, text) = ask(true);
+        assert!(
+            text.contains("Show them this message"),
+            "hard to undo waits: {text}"
+        );
     }
 
     #[test]

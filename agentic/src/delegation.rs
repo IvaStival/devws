@@ -501,6 +501,7 @@ mod tests {
             round,
             waited,
             reverted: vec!["c".into(); reverted],
+            by_leader: false,
         };
         state.slices.insert(
             "M01".into(),

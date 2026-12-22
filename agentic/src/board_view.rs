@@ -245,6 +245,9 @@ pub struct Navigation {
     pub expanded: bool,
     /// What the user is writing to the leader in the open details.
     pub compose: Option<String>,
+    /// The leader's approval the user is undoing: what they write is their
+    /// note with it, and Enter undoes it, even with nothing written.
+    pub undoing: Option<String>,
     /// The last one was sent: the details say so until the next key.
     pub sent: bool,
 }
@@ -259,6 +262,7 @@ impl Navigation {
             detail_scroll: 0,
             expanded: false,
             compose: None,
+            undoing: None,
             sent: false,
         }
     }
@@ -1005,6 +1009,79 @@ fn codex_needs_team_entry(account: &str) -> Entry {
     .with_tail("space: allow")
 }
 
+/// The "leader approves" switch: Space turns it on or off.
+fn leader_approves_entry(on: bool, to_check: usize) -> Entry {
+    let (pill, tone) = switch_pill(on);
+    let status = match (on, to_check) {
+        (true, 0) => "on · the leader settles what would wait for you".to_string(),
+        (true, count) => format!("on · {count} to check below"),
+        (false, 0) => "off · the leader asks you".to_string(),
+        (false, count) => format!("off · {count} still to check below"),
+    };
+    Entry::text(
+        "leader-approves".into(),
+        String::new(),
+        format!(
+            "Leader approves is {}.\n\nWhile it is on, the leader settles itself, without waiting for you:\n- slice starts (Go) and checks (it opens the preview and checks each Expect line itself)\n- routine permissions: previews, scratch disk and longer runs, image builds with another team's files, reference repos\n- plan revisions that need your approval\n- questions it has a recommendation for\n\nIt still asks you for pushes and pull requests, another Docker daemon, provisioning roles and anything hard to undo.\n\nEach decision goes on the list below: y marks it OK, x undoes it.\nSpace turns it {} (like `devagentics task leader-approves <task> {}`).",
+            if on { "on" } else { "off" },
+            if on { "off" } else { "on" },
+            if on { "off" } else { "on" },
+        ),
+        false,
+    )
+    .toned(vec![
+        (format!("{pill}  "), tone),
+        (
+            format!("{:<16}", "Leader approves"),
+            if on { Tone::Strong } else { Tone::Muted },
+        ),
+        (status, Tone::Muted),
+    ])
+    .with_tail("space")
+}
+
+/// A decision the leader made in the user's place, to check.
+fn approval_row(approval: &crate::approvals::Approval) -> Entry {
+    let evidence = if approval.evidence.is_empty() {
+        String::new()
+    } else {
+        format!("\nWhat it looked at: {}", approval.evidence.join(", "))
+    };
+    let reason = if approval.reason.is_empty() {
+        String::new()
+    } else {
+        format!("\nWhy: {}", approval.reason)
+    };
+    let undo = match approval.kind {
+        crate::approvals::Kind::Slice => {
+            "the slice is reverted, with the slices that started on it, and done again"
+        }
+        crate::approvals::Kind::Permission => {
+            "a preview stops, a runner change goes back, anything else the leader takes back"
+        }
+        _ => "it goes back to the leader with your words",
+    };
+    Entry::text(
+        format!("approval:{}", approval.id),
+        String::new(),
+        format!(
+            "{} {} · {}\n\nThe leader decided: {}{reason}{evidence}\nAt {}\n\ny: OK, it leaves the list\nx: Undo ({undo}), with your words for the leader if you like",
+            approval.id,
+            approval.kind.label(),
+            approval.title,
+            approval.decision,
+            crate::watch::clock(approval.at),
+        ),
+        true,
+    )
+    .toned(vec![
+        (format!("{:<11}", approval.kind.label()), Tone::Mark),
+        (approval.title.clone(), Tone::Plain),
+        (format!("  → {}", approval.decision), Tone::Muted),
+    ])
+    .with_tail("y ok · x undo")
+}
+
 /// The Codex team switch under LEADER ACCOUNTS: in a reviewed task Codex
 /// leads and writes only with it on (`devagentics task codex-team`).
 fn codex_team_entry(on: bool) -> Entry {
@@ -1689,6 +1766,15 @@ fn overview(board: &Board, problem: Option<&str>) -> Vec<Entry> {
         entries.push(Entry::section("NEEDS YOU", Some(needs_you.len())));
         entries.append(&mut needs_you);
     }
+    entries.push(Entry::section(
+        "LEADER APPROVES",
+        (!board.approvals.is_empty()).then_some(board.approvals.len()),
+    ));
+    entries.push(leader_approves_entry(
+        board.leader_approves,
+        board.approvals.len(),
+    ));
+    entries.extend(board.approvals.iter().map(approval_row));
     if let Some(reason) = &board.host_busy {
         entries.push(Entry::section("HOST", None));
         entries.push(Entry::text(
@@ -3025,6 +3111,10 @@ pub fn screen_map(
                 .flatten()
                 .map(|(y, _)| *y);
             let message = match (&nav.compose, crate::leader::About::from_id(&entry.id)) {
+                (Some(text), _) if nav.undoing.is_some() => Message::Field {
+                    title: "Undo: your words for the leader (Enter undoes · Esc cancels)",
+                    text,
+                },
                 (Some(text), Some(_)) => Message::Writing(text),
                 (None, Some(_)) if nav.sent => Message::Sent,
                 (None, Some(_)) => Message::Offered,
