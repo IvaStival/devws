@@ -102,28 +102,67 @@ sub open_log {
     return $source;
 }
 
+# The compact records of the complete lines from byte $start on, and the
+# offset just past the last of them: an unfinished last line is left for the
+# next read, once the agent has written the rest.
 sub parse_records {
-    my ($path) = @_;
-    my $source = open_log($path) or return undef;
-    my ($records, $bytes) = ('', 0);
+    my ($path, $start) = @_;
+    my $source = open_log($path) or return;
+    if ($start) {
+        seek $source, $start, 0 or return;
+    }
+    my $is_finished = $path =~ /\.zst\z/;
+    my ($records, $bytes, $complete) = ('', 0, 0);
     while (my $line = <$source>) {
         $bytes += length $line;
+        last unless $is_finished || $line =~ /\n\z/;
+        $complete = $bytes;
         # Avoid decoding tool output and prompts, which make up most logs.
         next unless $line =~ /"(?:model|output_tokens|turn_context|token_usage_record|token_count|rate_limits)"/;
         my $record = eval { $json->decode($line) };
-        next if $@;  # An incomplete JSONL tail is retried when the file changes.
+        next if $@;
         my $compact = compact_record($record);
         $records .= $json->encode($compact) . "\n" if $compact;
     }
     # A failed decompression is not cached as a log without usage.
-    close $source or $path !~ /\.zst\z/ or return undef;
+    close $source or $path !~ /\.zst\z/ or return;
     if (my $metrics = $ENV{DEVWS_TOKEN_CACHE_METRICS}) {
         if (open my $output, '>>', $metrics) {
             print {$output} "parse $bytes\n";
             close $output;
         }
     }
-    return $records;
+    return ($records, $start + $complete);
+}
+
+# What a resume relies on to still be there: the first and the last 4 KiB
+# before $offset. An append leaves both alone; a rewrite or a replacement
+# almost always changes one of them, and then the log is parsed whole.
+sub window_checksum {
+    my ($path, $offset) = @_;
+    open my $source, '<:raw', $path or return undef;
+    my $size = $offset < 4096 ? $offset : 4096;
+    my ($head, $tail) = ('', '');
+    read $source, $head, $size;
+    seek $source, $offset - $size, 0 or return undef;
+    read $source, $tail, $size;
+    close $source;
+    return sha256_hex("$head\0$tail");
+}
+
+# The cached records of a log that only grew since, and where they stop;
+# nothing when the log is another one now, or compressed (finished, whole).
+sub resumable {
+    my ($path, $stored) = @_;
+    return if $path =~ /\.zst\z/ || ref $stored ne 'HASH';
+    my ($offset, $records) = @$stored{qw(offset records)};
+    return unless defined $offset && $offset =~ /\A\d+\z/ && defined $records && !ref $records;
+    my @metadata = stat $path;
+    return unless @metadata && $metadata[7] >= $offset
+        && ($stored->{file} || '') eq "$metadata[0]:$metadata[1]";
+    my $checksum = window_checksum($path, $offset);
+    return unless defined $checksum && $checksum eq ($stored->{checksum} || '');
+    return ($records, $offset);
 }
 
 sub records_for {
@@ -133,7 +172,8 @@ sub records_for {
     my $before = fingerprint($path);
     return '' unless defined $before;
     # Bump the schema when the retained fields or parser semantics change.
-    my $entry = $cache_directory . '/' . sha256_hex("v4\0$path") . '.json';
+    my $entry = $cache_directory . '/' . sha256_hex("v5\0$path") . '.json';
+    my ($cached_records, $start) = ('', 0);
     if ($can_cache && !-l $entry && open my $cached, '<:raw', $entry) {
         my $contents = do { local $/; <$cached> };
         close $cached;
@@ -142,16 +182,23 @@ sub records_for {
             && defined $stored->{records} && !ref $stored->{records}) {
             return $stored->{records};
         }
+        # A live transcript changes on every response: read only what it grew.
+        ($cached_records, $start) = resumable($path, $stored) unless $@;
+        ($cached_records, $start) = ('', 0) unless defined $start;
     }
-    my $records = parse_records($path);
-    return '' unless defined $records;
+    my ($new_records, $offset) = parse_records($path, $start);
+    return '' unless defined $new_records;
+    my $records = $cached_records . $new_records;
     my $after = fingerprint($path);
     if ($can_cache && defined $after && $after eq $before) {
+        my @metadata = stat $path;
+        my $checksum = window_checksum($path, $offset);
         # Readers see either complete generation; competing writers are safe.
         my ($temporary, $filename) = eval { tempfile('write-XXXXXXXX', DIR => $cache_directory, UNLINK => 0) };
         if ($temporary) {
             binmode $temporary;
-            my $written = print {$temporary} $json->encode({fingerprint => $before, records => $records});
+            my $written = print {$temporary} $json->encode({fingerprint => $before, records => $records,
+                offset => $offset, checksum => $checksum, file => "$metadata[0]:$metadata[1]"});
             my $closed = close $temporary;
             unlink $filename unless $written && $closed && rename $filename, $entry;
         }

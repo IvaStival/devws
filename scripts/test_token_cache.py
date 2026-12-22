@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 
@@ -60,6 +61,56 @@ class TokenCacheTests(unittest.TestCase):
 
     def parses(self):
         return self.metrics.read_text().splitlines() if self.metrics.exists() else []
+
+    def bytes_read(self):
+        return [int(line.split()[1]) for line in self.parses()]
+
+    def append(self, text):
+        with self.log.open("a") as output:
+            output.write(text)
+        return len(text.encode())
+
+    def uncached(self, mode="session"):
+        return self.run_tokens(mode, {"DEVWS_TOKEN_CACHE_DISABLE": "1",
+                                      "DEVWS_TOKEN_CACHE_METRICS": str(self.root / "uncached-metrics")})
+
+    def test_append_reads_only_new_bytes(self):
+        self.run_tokens()
+        appended = self.append(json.dumps(self.tokens(total=2000)) + "\n")
+        for mode in ["session", "usage", "limits"]:
+            self.assertEqual(self.run_tokens(mode), self.uncached(mode))
+        self.assertEqual(self.bytes_read()[1:], [appended], "a grown log must be read from where the cache stopped")
+        self.assertEqual(self.run_tokens(), "conv 2k · ctx 1%")
+
+    def test_incomplete_tail_is_read_once_completed(self):
+        self.run_tokens()
+        record = json.dumps(self.tokens(total=2000)) + "\n"
+        first = self.append(record[:30])
+        self.assertEqual(self.run_tokens(), "conv 1k · ctx 1%")
+        self.append(record[30:])
+        self.assertEqual(self.run_tokens(), "conv 2k · ctx 1%")
+        # The half line is not consumed: the next read starts before it again.
+        self.assertEqual(self.bytes_read()[1:], [first, len(record.encode())])
+
+    def test_prefix_rewrite_forces_full_parse(self):
+        self.run_tokens()
+        self.write([self.context(), self.tokens(total=5000), self.tokens(total=6000, percent=40)])
+        self.assertEqual(self.run_tokens(), self.uncached())
+        self.assertEqual(self.bytes_read()[-1], self.log.stat().st_size, "a rewritten log must be parsed whole")
+
+    def test_resume_is_fast_on_large_log(self):
+        # Mostly tool output without usage, as a real transcript is.
+        filler = json.dumps({"type": "user", "message": {"content": "x" * 4000}}) + "\n"
+        with self.log.open("a") as output:
+            for _ in range(12500):
+                output.write(filler)
+        self.run_tokens()
+        appended = self.append(json.dumps(self.tokens(total=9000)) + "\n")
+        started = time.monotonic()
+        self.assertEqual(self.run_tokens(), "conv 9k · ctx 1%")
+        elapsed = time.monotonic() - started
+        self.assertEqual(self.bytes_read()[-1], appended)
+        self.assertLess(elapsed, 1.0, "a resumed read of a 50 MB log must not re-parse it")
 
     def test_all_modes_reuse_compact_records(self):
         self.assertEqual(self.run_tokens(), "conv 1k · ctx 1%")
