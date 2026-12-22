@@ -75,7 +75,7 @@ rows() {
 }
 
 keys() {
-  rows | grep -E '^(section|workspace|task|group|agent|repo|closed):' | cut -f1
+  rows | grep -E '^(section|workspace|task|group|agent|repo|closed|in|infolder):' | cut -f1
 }
 
 # The record whose key is <key>: its key and display, lines joined by "|".
@@ -196,6 +196,62 @@ test_closed_apps_are_grouped_by_unfinished_and_clean() {
   "$SIDEBAR" --collapse 'repo:@closed-clean'
   rm -f "$cache"
   ! keys | grep -q 'repo:@closed' || fail "the heading stays with no closed folder"
+}
+
+# Workspaces of several apps (contexts.sh): a heading each, under
+# WORKSPACES; inside, its open app sessions (in:<slug>:<session>, one key per
+# workspace, as a session can be in two) and the folders not open
+# (infolder:<slug>:<folder>). A session in one is no longer listed by repo.
+test_workspaces_of_several_apps_hold_their_app_sessions() {
+  local workspaces="$HOME/.devws/workspaces" idle="$TEST_ROOT/projects/idle" expected
+  mkdir -p "$workspaces/orbit" "$workspaces/support" "$idle"
+  printf 'Orbit · tickets\n' > "$workspaces/orbit/.devws-name"
+  printf 'Support\n' > "$workspaces/support/.devws-name"
+  ln -s "$idle" "$workspaces/orbit/idle"
+  ln -s "$TEST_ROOT/projects/notes" "$workspaces/orbit/notes"
+  ln -s "$SHOP" "$workspaces/orbit/shop"
+  ln -s "$TEST_ROOT/projects/notes" "$workspaces/support/notes"
+  export DEVWS_PICKER_CURRENT=dev-plain
+  # Let the sidebar take dev-plain for one you just went to.
+  tmux set-option -pu -t "$TMUX_PANE" @devws_picker_current
+  expected="section:contexts
+repo:@ctx:orbit
+repo:@ctx:support
+section:workspaces
+$PLAIN_KEY
+workspace:dev-plain
+$SHOP_KEY"
+  [ "$(keys | grep -v '^closed:\|^repo:@closed')" = "$expected" ] ||
+    fail "the workspaces and the apps in none: $(keys | tr '\n' ' ')"
+  record 'repo:@ctx:orbit' | grep -q '▸ Orbit · tickets (3)' || fail "the heading: $(record 'repo:@ctx:orbit')"
+  record 'section:contexts' | grep -q 'WORKSPACES' || fail "the section: $(record 'section:contexts')"
+  record 'section:workspaces' | grep -q 'APPS' || fail "the apps' section: $(record 'section:workspaces')"
+  "$SIDEBAR" --expand 'repo:@ctx:orbit'
+  "$SIDEBAR" --expand 'repo:@ctx:support'
+  expected="repo:@ctx:orbit
+infolder:orbit:$idle
+in:orbit:dev-notes
+in:orbit:dev-shop
+repo:@ctx:support
+in:support:dev-notes"
+  [ "$(keys | grep -E '^(repo:@ctx|in:|infolder:)')" = "$expected" ] ||
+    fail "the opened workspaces: $(keys | tr '\n' ' ')"
+  record "infolder:orbit:$idle" | grep -q '├ ○ idle' || fail "a folder not open: $(record "infolder:orbit:$idle")"
+  # Unlike under a repo's heading, the app is named: the rows are of several.
+  record in:orbit:dev-shop | grep -q '└ .*shop · main' || fail "an open app session: $(record in:orbit:dev-shop)"
+  "$SIDEBAR" --collapse 'repo:@ctx:orbit'
+  "$SIDEBAR" --collapse 'repo:@ctx:support'
+  # Going to an app session opens the workspaces holding it.
+  export DEVWS_PICKER_CURRENT=dev-shop
+  keys | grep -qx in:orbit:dev-shop || fail "the workspace of the session you are in is closed: $(keys | tr '\n' ' ')"
+  ! keys | grep -q '^in:support:' || fail "a workspace without it opened"
+  "$SIDEBAR" --collapse 'repo:@ctx:orbit'
+  DEVWS_PICKER_ROWS="$TEST_ROOT/rows" "$SIDEBAR" --search idle >/dev/null
+  [ "$(keys | grep -E '^(repo:@ctx|in:|infolder:)' | tr '\n' ' ')" = "repo:@ctx:orbit infolder:orbit:$idle " ] ||
+    fail "a search for an app in a closed workspace: $(keys | tr '\n' ' ')"
+  DEVWS_PICKER_ROWS="$TEST_ROOT/rows" "$SIDEBAR" --search '' >/dev/null
+  rm -rf "$workspaces"
+  tmux set-option -gu @devws_repo_expansion
 }
 
 # Enter or a click on a heading (--go) opens it, and again closes it.
@@ -365,6 +421,16 @@ while True:
   [ "$(cat "$TEST_ROOT/fzf.log")" = "pos|pos($line)" ] ||
     fail "a sidebar showing the workspace did not just move its cursor: $(cat "$TEST_ROOT/fzf.log")"
 
+  # In a workspace of several apps, the session's row there (in:…) is it.
+  cp "$other_rows" "$other_rows.saved"
+  printf 'section:contexts\tWORKSPACES\0repo:@ctx:orbit\t▾ Orbit (1)\0in:orbit:dev-shop\t└ main\0' > "$other_rows"
+  : > "$TEST_ROOT/fzf.log"
+  "$HOME/.tmuxinator/refresh_devws_pickers.sh" --marked dev-shop
+  for attempt in $(seq 1 50); do [ -s "$TEST_ROOT/fzf.log" ] && break; sleep 0.1; done
+  [ "$(cat "$TEST_ROOT/fzf.log")" = "pos|pos(3)" ] ||
+    fail "the cursor did not go to the session's row in its workspace: $(cat "$TEST_ROOT/fzf.log")"
+  mv "$other_rows.saved" "$other_rows"
+
   # Marked while a group changed elsewhere: redrawn first, even showing it.
   : > "$TEST_ROOT/fzf.log"
   : > "$other_rows.groups"
@@ -403,6 +469,7 @@ test_the_group_you_are_in_starts_open
 test_a_search_finds_a_workspace_inside_a_closed_group
 test_a_workspace_matched_by_its_row_keeps_its_heading
 test_closed_apps_are_grouped_by_unfinished_and_clean
+test_workspaces_of_several_apps_hold_their_app_sessions
 test_enter_on_a_heading_opens_and_closes_it
 test_an_opened_group_stays_open_in_every_sidebar
 test_opening_a_group_reuses_the_rows_just_drawn

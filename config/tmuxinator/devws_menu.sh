@@ -38,6 +38,7 @@ actions='workspace|github|⎇ Open or start a workspace||new_github_workspace
 workspace|agentic|◈ Open an agent team||open_agentic_team
 workspace|system|▤ System monitor||open_system_workspace
 workspace|new|+ New folder workspace||new_workspace
+workspace|new-context|◫ New workspace of several apps…||new_context
 workspace|worktree|⑂ New worktree workspace||new_worktree_workspace
 workspace|open-folder|⌂ Open folder in…||open_folder
 workspace|close|× Close workspace||close_workspace
@@ -428,6 +429,8 @@ push|↑ Push / PR|push_branch|
 restart-agent|↻ Restart agent|restart_agent|
 jump|! Go to waiting agent|jump_agent|
 open-folder|⌂ Open folder in…|open_folder|
+add-to-context|◫ Add to a workspace…|add_to_context|
+remove-from-context|− Remove from this workspace|remove_from_context|context
 github|⎇ Open or start a branch|new_github_workspace|
 worktree|⑂ New worktree workspace|new_worktree_workspace|
 new|+ New folder workspace|new_workspace|
@@ -463,6 +466,7 @@ row_items() {
     case "$when" in
       '') ;;
       configured) [ "$state" = stopped ] || [ "$state" = running ] || continue ;;
+      context) [ -n "${DEVWS_ACTION_CONTEXT:-}" ] || continue ;;
       *) [ "$when" = "$state" ] || continue ;;
     esac
     printf '%s\t%s\n' "$action" "$label"
@@ -509,6 +513,9 @@ row_popup() {
   local workspace="$1" client="${2:-}" command
   [ -n "$workspace" ] || { printf 'devws menu: no workspace given\n' >&2; return 2; }
   printf -v command '%q --row-menu %q' "$script" "$workspace"
+  # Opened on its row in a workspace of several apps (the sidebar's in:…):
+  # the popup's actions know which, to take it out of it.
+  [ -z "${DEVWS_ACTION_CONTEXT:-}" ] || printf -v command 'DEVWS_ACTION_CONTEXT=%q %s' "$DEVWS_ACTION_CONTEXT" "$command"
   tmux display-popup ${client:+-c "$client"} -E -w 60 -h 24 -T " $workspace " "$command"
 }
 
