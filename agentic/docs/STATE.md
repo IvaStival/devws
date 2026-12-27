@@ -745,6 +745,7 @@ only appended to.
 | `memory` | A note is saved in ai-memory, or saving fails |
 | `budget` | The team nears or reaches its budget |
 | `team` | A leader messages another team's leader (`reference_repos::message`) |
+| `user` | The leader's words for the user (`tell_user`), which Telegram sends to their phone |
 
 ```json
 {"at": 1796258923, "kind": "spawn", "agent": "planner-1", "text": "planner in app on claude / default model"}

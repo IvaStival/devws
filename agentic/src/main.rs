@@ -66,6 +66,8 @@ mod state;
 mod status;
 mod task;
 mod team;
+mod telegram;
+mod telegram_view;
 mod telemetry;
 mod terminal_image;
 mod usage_ledger;
@@ -270,6 +272,13 @@ enum Command {
     /// approve and its reference images; one for the machine, which a board
     /// starts when it does not run
     Web,
+    /// The teams in Telegram, for your phone: what needs you, with buttons,
+    /// in each team's topic of your group; your words go to its leader. With
+    /// no action, the service itself (a board starts it once paired)
+    Telegram {
+        #[command(subcommand)]
+        action: Option<TelegramAction>,
+    },
     /// The dispatcher and the log of a task, as plain lines
     Watch {
         task: String,
@@ -396,6 +405,37 @@ enum ReferenceAction {
     List,
     /// Remove one (a clone the task made goes with it)
     Remove { name: String },
+}
+
+#[derive(Subcommand)]
+enum TelegramAction {
+    /// Checks your bot's token (typed, never shown) and pairs your Telegram
+    /// group with `/pair <code>`
+    Setup,
+    /// Whether it is set up and paired
+    Status,
+    /// Deletes its settings and token on this machine
+    Off,
+}
+
+/// A line from the terminal without echoing it (a token); a plain line when
+/// stdin is not a terminal.
+fn read_hidden_line() -> Result<String> {
+    // SAFETY: termios is read, changed and put back on stdin only.
+    let mut terminal: libc::termios = unsafe { std::mem::zeroed() };
+    let is_terminal = unsafe { libc::tcgetattr(0, &mut terminal) } == 0;
+    if is_terminal {
+        let mut hidden = terminal;
+        hidden.c_lflag &= !libc::ECHO;
+        unsafe { libc::tcsetattr(0, libc::TCSANOW, &hidden) };
+    }
+    let mut line = String::new();
+    let read = std::io::stdin().read_line(&mut line);
+    if is_terminal {
+        unsafe { libc::tcsetattr(0, libc::TCSANOW, &terminal) };
+    }
+    read.context("reading the token")?;
+    Ok(line.trim().to_string())
 }
 
 #[derive(Subcommand)]
@@ -1675,9 +1715,41 @@ fn run() -> Result<()> {
         }
         Command::References { action } => references_command(&home, action)?,
         Command::Web => web::run(&home)?,
+        Command::Telegram { action } => match action {
+            None => telegram::run(&home)?,
+            Some(TelegramAction::Setup) => {
+                eprint!("The bot's token from @BotFather (it is not shown): ");
+                let token = read_hidden_line()?;
+                eprintln!();
+                telegram::setup(&home, &token)?;
+            }
+            Some(TelegramAction::Status) => match telegram::Settings::load(&home)? {
+                None => println!("Telegram is not set up: `devagentics telegram setup`."),
+                Some(settings) if settings.chat_id.is_none() => {
+                    println!("Set up, not paired yet: `devagentics telegram setup` again.")
+                }
+                Some(settings) => println!(
+                    "Paired with group {}; {} team topics.",
+                    settings.chat_id.unwrap_or_default(),
+                    settings.topics.len()
+                ),
+            },
+            Some(TelegramAction::Off) => {
+                let path = home.root().join("telegram.toml");
+                if path.exists() {
+                    std::fs::remove_file(&path)?;
+                }
+                println!(
+                    "Telegram is off: its settings and token are deleted here. Stop a running service with its pane or `pkill -f 'devagentics telegram'`; the bot stays yours in Telegram."
+                );
+            }
+        },
         Command::Watch { task, once } => {
             let task = open(&task)?;
             if !once && let Err(error) = web::start_in_background(&home) {
+                eprintln!("devagentics: {error:#}");
+            }
+            if !once && let Err(error) = telegram::start_in_background(&home) {
                 eprintln!("devagentics: {error:#}");
             }
             let mut dispatcher = watch::Dispatcher::new(&task, &devws, &home, watch::STALL_GRACE);

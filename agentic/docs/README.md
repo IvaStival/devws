@@ -39,6 +39,7 @@ rules. Here is the **why** and the **how** of each piece.
 | Validation | [`VALIDATION.md`](VALIDATION.md) | Milestones, the slices you check, previews, pull requests |
 | State | [`STATE.md`](STATE.md) | Where everything is kept, and how writers never collide |
 | Screens | [`BOARD_AND_WEB.md`](BOARD_AND_WEB.md) | What the board and the devws page show, and where it comes from |
+| Phone | [`TELEGRAM.md`](TELEGRAM.md) | Answering and following the teams from Telegram |
 | Integration | [`INTEGRATION.md`](INTEGRATION.md) | How devAgentics drives devws and each AI program |
 | Reference | [`CONFIGURATION.md`](CONFIGURATION.md), [`CLI.md`](CLI.md) | Every setting, every command |
 | Development | [`TESTING.md`](TESTING.md), [`EXTENDING.md`](EXTENDING.md) | How it's tested; how to add a role, a program, a tool |
