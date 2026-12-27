@@ -185,6 +185,14 @@ fn tools() -> Vec<Value> {
             &["team", "text"],
         ),
         tool(
+            "tell_user",
+            "What you would tell the user at the end of a turn (your summary: what was done, what comes next, anything they should know), for them to read away from the terminal, on their phone. Plain words for the user, as in your summaries. Not for what needs their answer: escalate does that.",
+            json!({
+                "text": text("The message, a few short paragraphs at most"),
+            }),
+            &["text"],
+        ),
+        tool(
             "memory_save",
             "Save a note in the team's memory for whoever comes after you (the next leader, a replacing agent): a decision and why, a gotcha, a handoff (what you were doing, what you decided, what comes next), a finding, or knowledge of an area of the code (how it works, its key files, conventions, traps, how to test it), which goes with every order there so workers do not read it all again. Keep it short; the task's state is already exact in task_status.",
             json!({
@@ -495,6 +503,7 @@ fn effect(name: &str) -> Option<Effect> {
         | "pair"
         | "reset_seat"
         | "message_team"
+        | "tell_user"
         | "authorize_action" => Some(Effect::System),
         _ => None,
     }
@@ -1072,6 +1081,21 @@ impl Server<'_> {
                     "Added the reference repo {} at {}, read-only: pass repo \"{}\" to read_file, search_code, git_log and git_diff, and give workers that name for reference_read and reference_search.",
                     added.name, added.branch, added.name
                 ))
+            }
+            "tell_user" => {
+                let text = string(arguments, "text")?;
+                let text = text.trim();
+                anyhow::ensure!(!text.is_empty(), "tell_user needs the text to tell");
+                self.task.transaction(|tx| {
+                    tx.log(
+                        crate::log::Kind::User,
+                        Some(crate::state::LEADER),
+                        None,
+                        text,
+                    );
+                    Ok(())
+                })?;
+                Ok("Told the user: it goes to their phone when Telegram is set up.".into())
             }
             "message_team" => {
                 let team = string(arguments, "team")?;
@@ -2158,6 +2182,7 @@ mod tests {
                 "add_repo",
                 "add_reference_repo",
                 "message_team",
+                "tell_user",
                 "memory_save",
                 "memory_search",
                 "probe_worker",
@@ -2603,6 +2628,25 @@ mod tests {
             text.contains("Show them this message"),
             "hard to undo waits: {text}"
         );
+    }
+
+    #[test]
+    fn tell_user_logs_the_leaders_words_for_the_users_phone() {
+        let f = fixture();
+        let (failed, text) = f.call("tell_user", json!({"text": "  SL2 is done; SL3 next  "}));
+        assert!(!failed, "{text}");
+        let logged: Vec<crate::log::Entry> = f
+            .task
+            .log_lines()
+            .unwrap()
+            .iter()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .filter(|entry: &crate::log::Entry| entry.kind == crate::log::Kind::User)
+            .collect();
+        assert_eq!(logged.len(), 1);
+        assert_eq!(logged[0].text, "SL2 is done; SL3 next");
+        let (failed, _) = f.call("tell_user", json!({"text": "  "}));
+        assert!(failed, "nothing to tell is refused");
     }
 
     #[test]

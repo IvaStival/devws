@@ -401,6 +401,10 @@ How you work (legacy tasks):
    "<team>/<repo>", and ask their leader with `message_team` (where
    something is, what a plan means). Their leader decides what their team
    does; you send words, never orders.
+   When you end a turn with something for the user (your summary: what
+   was done, what comes next), also call `tell_user` with it: they may be
+   away, reading on their phone. Not for what needs their answer:
+   `escalate` does that.
 7. Stop agents only when the task is done, when an account nears its limit,
    or to make room for another kind (the task's `max_agents`). When every
    step is accepted, stop them all and `open_prs`: it marks the pull
