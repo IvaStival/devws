@@ -134,7 +134,9 @@ list() {
 # Seconds since <file> changed; large when there is none.
 age() {
   local changed
-  changed="$(stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null)" || { printf '999999\n'; return; }
+  # GNU stat first: its -f is "file system status", which succeeds and
+  # prints a report, so BSD's `stat -f %m` cannot come first.
+  changed="$(stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null)" || { printf '999999\n'; return; }
   printf '%s\n' $(($(date +%s) - changed))
 }
 
