@@ -338,7 +338,7 @@ moved the leader on its own, because an account neared its limit.
 {"at":1796414751,"kind":"leader","text":"the leader was asked for its handoff before it moves"}
 {"at":1796415353,"kind":"leader","text":"the leader moved to codex (gpt-6.1-sol): The user asked to move the leader to Codex (Claude is at 95% of its week). (without a handoff: none was saved in time)"}
 {"at":1796440254,"kind":"leader","text":"the leader was asked for its handoff before it moves"}
-{"at":1796440316,"kind":"leader","text":"the leader moved to claude (claude-opus-5-5): codex has used 97% of its 5-hour window (with its handoff)"}
+{"at":1796440316,"kind":"leader","text":"the leader moved to claude (claude-opus-5-6): codex has used 97% of its 5-hour window (with its handoff)"}
 ```
 
 ---

@@ -141,7 +141,7 @@ Nothing waits for you, so there is no NEEDS YOU card:
 ╭─ DEVWS PAGE ─────────────────────────────────────────────────────────────────╮
 │   ◆ http://127.0.0.1:13100/team/main-2/ · no images of yours yet · y: copy … │
 ╭─ CTO ────────────────────────────────────────────────────────────────────────╮
-│   L  leader           claude · claude-opus-5-5 · medium               ✓ done │
+│   L  leader           claude · claude-opus-5-6 · medium               ✓ done │
 ╭─ ACCOUNTS ──────────────────────────────────────────────────── space on/off ─╮
 │   [━━● on ]  claude       5h 35%  wk 51%                                     │
 │   [○━━ off]  codex        5h  0%  wk 95%                                     │
@@ -186,7 +186,7 @@ over four periods, cost and tokens side by side (figures hidden here):
 │     code-reviewer-29 ·               $— —            $— —            $— —     │
 │     …                                                                         │
 │   per model                                                                   │
-│     claude-opus-5-5  $— —            $— —            $— —            $— —     │
+│     claude-opus-5-6  $— —            $— —            $— —            $— —     │
 │     gpt-6.1-sol      ·               $— —            $— —            $— —     │
 │   every log of the leader and the workers, at API prices (+: a model without… │
 │   claude        5 h 35%   week 51%                                            │
