@@ -1105,7 +1105,7 @@ fn local_time(seconds: i64, format: &str) -> Option<String> {
 }
 
 /// When a retry is due, for the leader: `14:05`.
-fn clock(at: u64) -> String {
+pub(crate) fn clock(at: u64) -> String {
     local_time(at as i64, "%H:%M").unwrap_or_else(|| format!("{at}"))
 }
 

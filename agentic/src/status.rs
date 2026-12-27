@@ -39,6 +39,11 @@ pub fn progress(task: &Task) -> Result<Value> {
         "approved": state.approved,
         "workflow": state.workflow,
         "publish": state.publish,
+        "leader_approves": if state.leader_approves {
+            json!({"on": true, "settle_yourself": "slice starts (slice_start) and checks (slice_verdict, after you checked its preview yourself), routine permissions (they run at once), plan revisions that need the user (confirm and approve), and questions you have a recommendation for (escalate answers at once)", "still_ask": "what leaves this machine (pushes, pull requests), another Docker daemon, provisioning roles, and anything hard to undo (escalate with hard_to_undo)", "to_check": crate::approvals::to_check(&state).len()})
+        } else {
+            json!({"on": false})
+        },
         "application_revision": state.application.revision,
         "proposal_revision": state.application_proposal.as_ref().map(|proposal| proposal.revision),
         "pending": {

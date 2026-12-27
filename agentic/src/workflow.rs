@@ -660,6 +660,37 @@ pub fn call(task: &Task, action: &str, input: &Value) -> Result<Value> {
             )?;
             Ok(crate::slices::overview(&task.state()?))
         }
+        "slice_verdict" => {
+            let verdict = match input["verdict"].as_str() {
+                Some("yes") => crate::slices::Verdict::Yes,
+                Some("change") => crate::slices::Verdict::Change,
+                _ => anyhow::bail!("verdict must be yes or change: No is the user's"),
+            };
+            let evidence = input["evidence"]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let told = crate::slices::leader_verdict(
+                task,
+                input["milestone"].as_str().context("milestone required")?,
+                verdict,
+                input["note"].as_str().map(str::to_string),
+                evidence,
+            )?;
+            Ok(json!({"recorded": true, "next": told}))
+        }
+        "slice_start" => {
+            let told = crate::slices::leader_start(
+                task,
+                input["milestone"].as_str().context("milestone required")?,
+            )?;
+            Ok(json!({"started": true, "next": told}))
+        }
         "delegation_report" => Ok(serde_json::to_value(crate::delegation::report_for(task)?)?),
         "milestone_unverified" => {
             let notes: Vec<String> = input["notes"]
@@ -1564,6 +1595,21 @@ mod tests {
         assert!(
             crate::execution::confirm(&task, 3, true).is_err(),
             "the user confirms and approves a plan change"
+        );
+
+        crate::approvals::set_enabled(&task, true).unwrap();
+        crate::execution::confirm(&task, 3, false).unwrap();
+        crate::execution::confirm(&task, 3, true).unwrap();
+        let state = task.state().unwrap();
+        assert!(state.application.approved(), "the leader approved it");
+        let listed = crate::approvals::to_check(&state);
+        assert_eq!(listed[0].kind, crate::approvals::Kind::Revision);
+        assert_eq!(listed[0].subject, "3");
+        assert!(
+            task.log_lines()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains("in the user's place"))
         );
     }
 

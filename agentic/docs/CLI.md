@@ -32,6 +32,8 @@ Commands that name no task and say "this pane" find their task from
 | `devagentics task codex-reviewers` | `<task> on\|off` | Lets Codex run the read-only code reviewers |
 | `devagentics task codex-team` | `<task> on\|off` | Puts the whole reviewed team, leader included, on Codex (`accounts::set_codex_team`) |
 | `devagentics task slices` | `<task> on\|off` | Works the task in validated slices, or in milestones (`slices::set_enabled`) |
+| `devagentics task leader-approves` | `<task> on\|off` | The leader settles what would wait for you (slice starts and checks, routine permissions, plan revisions, questions it recommends an answer for) and lists each to check after; pushes, another Docker daemon and what is hard to undo still ask (`approvals::set_enabled`) |
+| `devagentics task approvals` | `<task> [--ok ID \| --undo ID [--note TEXT]]` | What the leader approved in your place, to check: OK takes it off the list; Undo reverts a slice with what started on it, revokes a permission, or sends a decision back to the leader (`approvals.rs`) |
 | `devagentics task publish` | `<task> on\|off` | Pushes each slice's Yes to the draft pull request by itself and lets `open_prs` run without approval, or asks first (`prs::set_publish`) |
 | `devagentics task leader-cli` | `<task> on\|off` | A reviewed leader reads status with `devagentics leader-read`; refused on a legacy task |
 | `devagentics task compact-at` | `<task> <10-90>\|off` | Agents compact at that share of the model's context (`context_limit::parse`) |
