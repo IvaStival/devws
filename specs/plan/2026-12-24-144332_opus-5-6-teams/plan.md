@@ -3,6 +3,7 @@
 - **Date:** 24-12-2026
 - **Branch:** feat/opus-5-6-teams
 - **Status:** Executed (27-12-2026; running leaders move when restarted after the install)
+- **Commits:** `6b09590`
 
 ## Context
 
