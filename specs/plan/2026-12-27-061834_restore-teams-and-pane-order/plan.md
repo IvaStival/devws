@@ -3,6 +3,7 @@
 - **Date:** 27-12-2026
 - **Branch:** fix/restore-teams-and-pane-order
 - **Status:** Executed (steps 1-7; step 8, the real restart check, waits for the merge and install)
+- **Commits:** `8197c37`
 
 ## Context
 
