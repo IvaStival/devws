@@ -317,6 +317,7 @@ tool labelled.
 | `add_lane` | system | A new lane worktree and branch | `lanes::add` |
 | `add_repo` | external | Another repo on the task branch | `Team::add_repo` |
 | `add_reference_repo` | external | Another project to read, never write: a folder, `owner/repo` or a URL at a branch; the read tools take its name as `repo` | `reference_repos::add` |
+| `tell_user` | system | Its summary for the user, to read on their phone; logged as `user`, sent by the Telegram service ([`TELEGRAM.md`](TELEGRAM.md)) | `log::Kind::User` |
 | `message_team` | system | Words to another team's leader on this machine (`task_status` lists `other_teams`), in its inbox; logged in both tasks as `team`. Its repos read as `<team>/<repo>` | `reference_repos::message`, `reference_repos::teams` |
 | `send_order` | system | One order to one agent, with the step's and area's knowledge appended; after a failure, a `diagnosis` | `orders::send_order` |
 | `amend_order` | system | Widens an open order's allowed files, keeping its id | `orders::amend` |
@@ -355,8 +356,10 @@ tool labelled.
 ### External calls
 
 An external call (`add_repo`, `add_reference_repo`, `open_prs` while the task's `publish` is off, and the `application_workflow`
-actions `provision_roles`, `preview_start`, and a `runner_configure` that
-changes `docker_host`, see `Server::leaves_project`) first takes no action.
+actions `provision_roles`, `preview_start`, an `image_build` with
+`reference_files`, and a `runner_configure` that changes `docker_host`,
+raises `scratch_gb` or raises `timeout_seconds` past 900, see
+`Server::leaves_project`) first takes no action.
 `Server::authorized_call` records a pending permission request and answers
 with its id. The leader shows you the exact call. After your yes it calls
 `authorize_action` with `approved=true`, then repeats the same call with
@@ -392,7 +395,7 @@ Every action `workflow::call` accepts:
 | `project_overview` | The project's shape, for learning it |
 | `runner_configure` | The isolated runner's configuration, lane images included |
 | `runner_images` | The local images |
-| `image_build` | Builds a runner image on rootless Docker, in the background; its ID comes to the inbox |
+| `image_build` | Builds a runner image on rootless Docker, in the background; its ID comes to the inbox. `reference_files` (`repo`, `commit`, `paths`, `prefix`) puts another project's committed files in the context as `reference.tar`, read rules applied, after your approval |
 | `image_check` | The runner's isolation preflight on an image, changing nothing |
 | `preflight_retry` | Allows an item's environment preflight again |
 | `provision_roles` | Installs the specialist roles into `~/.devagentics/roles/` (external) |
@@ -526,14 +529,35 @@ baseline needs you. `application_workflow` status shows the answer in
 | The follow-up slice of your Change verdict | leader | `follows_change` with a dependency on the slice |
 | Sharpening a slice's check card before it starts | leader | `amend` |
 | More attempts while the factory floor has the step | leader | `allow_attempts` with the cause |
-| More attempts after the floor failed 3 times (the expert's) | you | `devagentics task attempts`; with every attempt used, you pair with the leader |
-| Starting a slice and its verdict | you | The board, the devws page or `devagentics slice` |
+| More attempts after the floor failed 3 times (the expert's) | leader for 2 more, then you | `allow_attempts` once a step; past that `devagentics task attempts`; with every attempt used, you pair with the leader |
+| Starting a slice and its verdict | you, or the leader with leader approves on | The board, the devws page or `devagentics slice`; the leader's `slice_start` and `slice_verdict` (Yes or Change, never No) |
 | Workers past the 95% usage guard | you | The leader records your answer with `set_usage_limit_approval` |
 | Anything outside the project (another repo, pull requests, role storage, a preview, another Docker daemon) | you | `authorize_action`, one exact call at a time |
 | Accounts on or off, models, OpenCode switches, Codex team | you | The board, `devagentics opencode`, `devagentics task codex-team` |
 | Orders, agents, reviews, accepting, resetting a seat | leader | Its own tools |
 | Sending a report whose checks passed to an idle reviewer | code, for the leader | The router (`router.rs`), with `[router] auto_review` (on by default); the leader when no reviewer is free |
 | Accepting an approval with nothing left to answer | leader, or code with `[router] auto_accept` | `accept_step`, or the router's `route_accept` (off by default) |
+
+### Leader approves
+
+With `devagentics task leader-approves <task> on` (or Space on the board's
+"Leader approves" row, or its button on the devws page), what would wait for
+you is settled by the leader, and each decision goes on your list
+(`approvals.rs`, the board's LEADER APPROVES card, `devagentics task
+approvals`):
+
+- a slice's start (`slice_start`) and check (`slice_verdict` Yes or Change,
+  with the screenshots it took as evidence);
+- a call that leaves the project: it runs at once, with no `authorize_action`;
+- a revision that needs you: `confirm` records it approved;
+- a question with a recommendation: `escalate` answers "go ahead", unless the
+  leader marks it `hard_to_undo`.
+
+Still yours: `open_prs`, `add_repo`, `provision_roles`, another Docker
+daemon, a No on a slice, and what the leader marks hard to undo. On the list,
+OK takes a decision off; Undo reverts a slice with the slices started on it,
+stops a preview or puts the runner back, or tells the leader you undid its
+decision, with your words.
 
 ### The rule in action
 

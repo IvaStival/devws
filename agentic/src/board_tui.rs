@@ -165,6 +165,12 @@ enum Action {
     ToggleGroupAccount(Group, String),
     /// Put this task's whole team on Codex, or take it off.
     ToggleCodexTeam,
+    /// Turn "leader approves" on or off.
+    ToggleLeaderApproves,
+    /// The user agrees with the leader's approval.
+    ApprovalOk(String),
+    /// The user undoes the leader's approval, with their words.
+    ApprovalUndo(String, Option<String>),
     ToggleOpenCode(String),
     /// Open the model picker of a group's agents on an account.
     ChooseModel(Group, String),
@@ -1209,7 +1215,7 @@ struct Interaction {
     map: ScreenMap,
 }
 
-const HELP: &str = "Board navigation\n\nTab / Shift-Tab: next / previous view\nj/k or arrows: select row; scroll details\nPgUp/PgDn: move a page\ng/G or Home/End: first / last\nOn a references line (DESIGN REFERENCES, or one in NEEDS YOU): y copies the page's address to your clipboard (over SSH too); i lists every image, Enter draws one in this terminal\nIn a dialog (details, help) the mouse selects text, as anywhere in tmux, and copies it; y copies all of it\nEnter: full details (JSON laid out, lists one item per line); a NEEDS YOU row you opened turns grey, one you answered shows ✉\nIn the details of a NEEDS YOU row, a step or the leader: Enter, m, a click in its box or a paste starts a message to the leader (Enter sends it, nothing when empty; Esc cancels)\n+ on a step: allow it one more attempt (the expert gets it once the floor failed 3 times); the leader is told\nSpace on an account: turn it on/off for this task (ACCOUNTS) or for a group (SENIOR/FLOOR ACCOUNTS); on Codex team (LEADER ACCOUNTS): put the whole team on Codex or take it off\nEnter on an account under SENIOR/FLOOR ACCOUNTS (opencode too): choose the model the group runs on it for this task, or type one\nClick: select a row; click it again for details\nClick a view's name: show that view\nEsc or q: close details\nEsc: close details or cancel peek\no: go to selected agent\nv: peek selected agent\n1–9: go to numbered agent\np then 1–9: peek numbered agent\nL: return to leader\nl: toggle Activity\nc: toggle completed steps or inactive role catalog\nr: refresh\nz: zoom\n?: help\nq: close details, or quit board (dispatcher stops)";
+const HELP: &str = "Board navigation\n\nTab / Shift-Tab: next / previous view\nj/k or arrows: select row; scroll details\nPgUp/PgDn: move a page\ng/G or Home/End: first / last\nOn a references line (DESIGN REFERENCES, or one in NEEDS YOU): y copies the page's address to your clipboard (over SSH too); i lists every image, Enter draws one in this terminal\nIn a dialog (details, help) the mouse selects text, as anywhere in tmux, and copies it; y copies all of it\nEnter: full details (JSON laid out, lists one item per line); a NEEDS YOU row you opened turns grey, one you answered shows ✉\nIn the details of a NEEDS YOU row, a step or the leader: Enter, m, a click in its box or a paste starts a message to the leader (Enter sends it, nothing when empty; Esc cancels)\n+ on a step: allow it one more attempt (the expert gets it once the floor failed 3 times); the leader is told\nSpace on an account: turn it on/off for this task (ACCOUNTS) or for a group (SENIOR/FLOOR ACCOUNTS); on Codex team (LEADER ACCOUNTS): put the whole team on Codex or take it off\nSpace on Leader approves (overview): the leader settles what would wait for you, and lists it; on a row of that list, y: OK, x: Undo (Enter undoes, with your words if any)\nEnter on an account under SENIOR/FLOOR ACCOUNTS (opencode too): choose the model the group runs on it for this task, or type one\nClick: select a row; click it again for details\nClick a view's name: show that view\nEsc or q: close details\nEsc: close details or cancel peek\no: go to selected agent\nv: peek selected agent\n1–9: go to numbered agent\np then 1–9: peek numbered agent\nL: return to leader\nl: toggle Activity\nc: toggle completed steps or inactive role catalog\nr: refresh\nz: zoom\n?: help\nq: close details, or quit board (dispatcher stops)";
 
 impl Interaction {
     /// One event from the terminal: a key, or the wheel, which moves `WHEEL`
@@ -1557,7 +1563,17 @@ impl Interaction {
                 KeyCode::Backspace => {
                     text.pop();
                 }
-                KeyCode::Esc => self.nav.compose = None,
+                KeyCode::Esc => {
+                    self.nav.compose = None;
+                    self.nav.undoing = None;
+                }
+                // Undoing takes Enter with nothing written too.
+                KeyCode::Enter if self.nav.undoing.is_some() => {
+                    let note = text.trim().to_string();
+                    self.nav.compose = None;
+                    let id = self.nav.undoing.take().expect("checked above");
+                    return Action::ApprovalUndo(id, (!note.is_empty()).then_some(note));
+                }
                 KeyCode::Enter if !text.trim().is_empty() => {
                     let text = text.trim().to_string();
                     self.nav.compose = None;
@@ -1617,8 +1633,18 @@ impl Interaction {
                 }
             }
             KeyCode::Char('y') if !self.help => {
+                if let Some(id) = approval_row(self.nav.selected.as_deref()) {
+                    return Action::ApprovalOk(id);
+                }
                 if let Some(step) = references_row(self.nav.selected.as_deref()) {
                     return Action::CopyPageAddress(step);
+                }
+            }
+            KeyCode::Char('x') if !self.help => {
+                if let Some(id) = approval_row(self.nav.selected.as_deref()) {
+                    self.nav.detail = true;
+                    self.nav.undoing = Some(id);
+                    self.nav.compose = Some(String::new());
                 }
             }
             KeyCode::Char('i') if !self.help => {
@@ -1707,6 +1733,9 @@ impl Interaction {
                 }
                 if self.nav.selected.as_deref() == Some("codex-team") {
                     return Action::ToggleCodexTeam;
+                }
+                if self.nav.selected.as_deref() == Some("leader-approves") {
+                    return Action::ToggleLeaderApproves;
                 }
                 if let Some(setting) = self
                     .nav
@@ -2094,6 +2123,27 @@ fn screen_loop(
                         loader.refresh();
                         refreshed = Instant::now() - REFRESH;
                     }),
+                    Action::ToggleLeaderApproves => {
+                        crate::approvals::set_enabled(task, !board.leader_approves).map(|()| {
+                            board.leader_approves = !board.leader_approves;
+                            entries_dirty = true;
+                            loader.refresh();
+                            refreshed = Instant::now() - REFRESH;
+                        })
+                    }
+                    Action::ApprovalOk(id) => crate::approvals::ok(task, &id).map(|()| {
+                        board.approvals.retain(|approval| approval.id != id);
+                        entries_dirty = true;
+                        loader.refresh();
+                    }),
+                    Action::ApprovalUndo(id, note) => {
+                        crate::approvals::undo(task, &id, note).map(|_| {
+                            board.approvals.retain(|approval| approval.id != id);
+                            ui.nav.detail = false;
+                            entries_dirty = true;
+                            loader.refresh();
+                        })
+                    }
                     Action::OpenSlice(id) => match board.slices.iter().find(|card| card.id == id) {
                         Some(card)
                             if !matches!(card.kind, crate::slices::CardKind::Questions(_)) =>
@@ -2390,6 +2440,11 @@ fn shown_accounts(board: &Board) -> Vec<String> {
 /// reload after it asks every account for its limits; a switch that waited
 /// for it got pressed twice.
 /// Space on the Codex team row, shown at once.
+/// The leader's approval a row is of (`approval:<id>`).
+fn approval_row(selected: Option<&str>) -> Option<String> {
+    selected?.strip_prefix("approval:").map(str::to_string)
+}
+
 fn toggle_codex_team(task: &Task, board: &mut Board) -> Result<()> {
     crate::accounts::set_codex_team(task, !board.codex_team)?;
     board.codex_team = !board.codex_team;
@@ -2874,6 +2929,75 @@ mod tests {
         toggle_codex_team(&task, &mut board).unwrap();
         assert!(!board.codex_team);
         assert!(!task.state().unwrap().codex_team);
+    }
+
+    #[test]
+    fn the_overview_has_the_leader_approves_switch_and_its_list_with_ok_and_undo() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (home, devws, task, _repo) = crate::board::tests::started(&dir);
+        crate::approvals::set_enabled(&task, true).unwrap();
+        let id = task
+            .transaction(|tx| {
+                Ok(crate::approvals::record(
+                    &mut tx.state,
+                    crate::approvals::Kind::Question,
+                    crate::approvals::Decision {
+                        subject: "question".into(),
+                        title: "How long is history kept?".into(),
+                        decision: "24 h".into(),
+                        reason: "as the old app".into(),
+                        evidence: vec![],
+                        before: None,
+                    },
+                    1,
+                ))
+            })
+            .unwrap();
+        let board = load(&task, &devws, &home, &mut UsageReader::new(Duration::ZERO)).unwrap();
+        assert!(board.leader_approves);
+        let entries = board_view::entries(&board, View::Overview, false, &[], None);
+        let row = |id: &str| entries.iter().position(|entry| entry.id == id);
+        let switch = row("leader-approves").expect("the switch is on the overview");
+        let listed = row(&format!("approval:{id}")).expect("its decision is listed");
+        assert!(listed > switch);
+        assert!(
+            entries[switch].label.contains("1 to check"),
+            "{}",
+            entries[switch].label
+        );
+
+        let mut ui = Interaction::new(View::Overview);
+        ui.nav.reconcile(&entries);
+        ui.nav.selected = Some("leader-approves".into());
+        ui.nav.index = switch;
+        assert_eq!(
+            ui.key(KeyCode::Char(' '), &board, &entries, 10),
+            Action::ToggleLeaderApproves
+        );
+        ui.nav.selected = Some(format!("approval:{id}"));
+        ui.nav.index = listed;
+        assert_eq!(
+            ui.key(KeyCode::Char('y'), &board, &entries, 10),
+            Action::ApprovalOk(id.clone())
+        );
+        assert_eq!(
+            ui.key(KeyCode::Char('x'), &board, &entries, 10),
+            Action::None
+        );
+        assert!(ui.nav.detail, "its details open with the box for the note");
+        for character in "7 days".chars() {
+            ui.key(KeyCode::Char(character), &board, &entries, 10);
+        }
+        assert_eq!(
+            ui.key(KeyCode::Enter, &board, &entries, 10),
+            Action::ApprovalUndo(id.clone(), Some("7 days".into()))
+        );
+        ui.key(KeyCode::Char('x'), &board, &entries, 10);
+        assert_eq!(
+            ui.key(KeyCode::Enter, &board, &entries, 10),
+            Action::ApprovalUndo(id, None),
+            "Enter undoes with nothing written"
+        );
     }
 
     #[test]

@@ -172,9 +172,19 @@ commands yourself.
 
 ## After a restart
 
-An agent team is saved but not rebuilt by `devws restore`: its leader and
-agents are `devagentics`'s to restart, and restore says so. Bring the task back
-with it (`devagentics task resume <task>`).
+An agent team comes back with the other workspaces (`devws restore`). Its
+workspace opens as `devws agentic` opens it, without moving your screen,
+then `devagentics task resume <task>` starts its agents again. A paused team
+gets its workspace back and stays paused. The floor workspace comes back
+when its agents start.
+
+Every team needs Docker. When it does not answer, the team waits: on macOS
+the restore starts Docker Desktop, and a retry in the background brings the
+team back once Docker answers, within 5 minutes (`DEVWS_RESTORE_DOCKER_WAIT`,
+in seconds; `0` turns the retry off). On Linux nothing is started for it.
+The restore says which teams wait and why. A waiting team stays saved until
+it is back, you close it, or its task is archived; `devws restore` tries
+again.
 
 ## Settings
 

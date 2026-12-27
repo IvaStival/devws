@@ -40,6 +40,8 @@ pub(crate) fn board() -> Board {
         team_history: None,
         reviewed: false,
         codex_team: false,
+        leader_approves: false,
+        approvals: vec![],
         opencode: Default::default(),
         group_models: Default::default(),
         default_models: Default::default(),
@@ -289,6 +291,7 @@ fn the_overview_groups_the_team_with_what_each_agent_costs() {
         headings,
         [
             "NEEDS YOU · 1",
+            "LEADER APPROVES",
             "CTO",
             "QUESTIONS FOR THE LEADER · 1",
             "LEADER BACKLOG · 1",
@@ -454,7 +457,7 @@ fn the_done_card_scrolls_with_a_bar_and_too_short_a_pane_scrolls_its_cards() {
     assert!(!short.contains("▌NEEDS YOU"), "{short}");
     assert_eq!(
         list_rows(&rows),
-        rows.iter().filter(|row| row.kind != Kind::Gap).count() + 8 - (99 - DONE_ROWS),
+        rows.iter().filter(|row| row.kind != Kind::Gap).count() + 9 - (99 - DONE_ROWS),
         "DONE counts its fixed height"
     );
 }

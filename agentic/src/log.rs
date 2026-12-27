@@ -33,6 +33,9 @@ pub enum Kind {
     Skill,
     /// Linked teams: a link made or undone, a message between their leaders.
     Team,
+    /// What the leader told the user (`tell_user`): its summary at the end of
+    /// a turn; the Telegram service sends it to the user's phone.
+    User,
 }
 
 /// One line of `log.jsonl`: what happened in the team, written by devAgentics

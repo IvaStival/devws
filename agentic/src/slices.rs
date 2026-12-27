@@ -68,6 +68,10 @@ pub struct VerdictRecord {
     /// The merge commits a No reverted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reverted: Vec<String>,
+    /// The leader gave it in the user's place ("leader approves"): the
+    /// user's own verdict may still follow in the same round.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_leader: bool,
 }
 
 /// One slice's run. A No starts a new round: its start and questions again.
@@ -125,19 +129,26 @@ pub fn in_flight(state: &State, app: &Application) -> Vec<String> {
 }
 
 /// Why `item` may not be ordered yet because of its slice; None when it may.
-/// Every slice waits for the slices it builds on; a visible one also for the
-/// user's start choice, their answers when they chose to be grilled, and a
-/// free place among the slices waiting for their check.
+/// A slice does not wait for the check of the slices it builds on: the team
+/// works ahead, and a No on one undoes the slices built on it too
+/// (`built_on`). A visible one waits for the user's start choice, their
+/// answers when they chose to be grilled, and a free place among the slices
+/// waiting for their check, so it is never far ahead of the user.
 pub fn hold(state: &State, app: &Application, item: &str) -> Option<String> {
     let (id, milestone) = slice_of(app, item)?;
     let slice = milestone.slice.as_ref()?;
     for ancestor in app.milestone_ancestors(id) {
+        let started = state
+            .slices
+            .get(&ancestor)
+            .is_some_and(|record| record.start.is_some());
         if let Some(earlier) = app.milestones.get(&ancestor)
             && visible(earlier)
+            && !started
             && !validated(state, &ancestor)
         {
             return Some(format!(
-                "{item} waits for the user's check of slice {ancestor} ({}), which slice {id} builds on",
+                "{item} waits for slice {ancestor} ({}), which slice {id} builds on, to start",
                 earlier.title
             ));
         }
@@ -692,8 +703,24 @@ fn no(task: &Task, id: &str, note: Option<String>) -> Result<()> {
     if let Some(why) = revert_blocker(&state, &items) {
         bail!("slice {id} cannot be reverted yet: {why}");
     }
+    // What started on it goes too: its open orders close with the reset.
+    let ahead = built_on(&state, id);
+    let ahead_items: BTreeSet<String> = ahead
+        .iter()
+        .flat_map(|other| state.application.milestones[other].required.iter().cloned())
+        .collect();
+    if let Some((step, _)) = state
+        .integrations
+        .iter()
+        .find(|(step, journal)| ahead_items.contains(*step) && !journal.accepted)
+    {
+        bail!(
+            "slice {id} cannot be reverted yet: {step}, of a slice built on it, is being merged: wait until it is done"
+        );
+    }
+    let all: BTreeSet<String> = items.union(&ahead_items).cloned().collect();
     let mut repos = Vec::new();
-    for (name, commits) in slice_merges(&state, &items) {
+    for (name, commits) in slice_merges(&state, &all) {
         let repo = config
             .repos
             .iter()
@@ -709,9 +736,21 @@ fn no(task: &Task, id: &str, note: Option<String>) -> Result<()> {
         &format!("Revert slice {id} ({}): the user said No", milestone.title),
     )?;
     task.transaction(|tx| {
-        record_no(&mut tx.state, id, note.clone(), reverted.clone(), crate::log::now())?;
+        let now = crate::log::now();
+        record_no(&mut tx.state, id, note.clone(), reverted.clone(), now)?;
+        for other in &ahead {
+            undo_built_on(&mut tx.state, other, id, now);
+        }
+        let with = if ahead.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " The slices that started on it are undone with it: {} (steps reset, no attempt used); they start again once {id} is redone.",
+                ahead.join(", ")
+            )
+        };
         tx.state.say_routed(format!(
-                "The user said No to slice {id}{}. Its {} merge(s) are reverted on the task branch, its steps reset (no attempt used). Wait for the user's new start choice (Grill me, Add a note or Go) before you order it again: it was wrong, so look at the requirements again.",
+                "The user said No to slice {id}{}. Its {} merge(s) are reverted on the task branch, its steps reset (no attempt used). Wait for the user's new start choice (Grill me, Add a note or Go) before you order it again: it was wrong, so look at the requirements again.{with}",
                 note.as_deref().map(|note| format!(": {note}")).unwrap_or_default(),
                 reverted.len()
             ), crate::state::Route::Urgent);
@@ -723,6 +762,49 @@ fn no(task: &Task, id: &str, note: Option<String>) -> Result<()> {
         );
         Ok(())
     })
+}
+
+/// The slices that started on slice `id` (it is among what they build on):
+/// a No on `id` undoes them too. What the No's confirmation names.
+pub fn built_on(state: &State, id: &str) -> Vec<String> {
+    let app = &state.application;
+    app.milestones
+        .keys()
+        .filter(|other| {
+            app.milestone_ancestors(other)
+                .into_iter()
+                .any(|ancestor| ancestor == id)
+                && state
+                    .slices
+                    .get(*other)
+                    .is_some_and(|record| record.first_order_at.is_some())
+        })
+        .cloned()
+        .collect()
+}
+
+/// Slice `other` started on `cause`, which got a No: its steps reset, its
+/// evidence dropped, and it waits to be ordered again, its start kept.
+fn undo_built_on(state: &mut State, other: &str, cause: &str, now: u64) {
+    let items: BTreeSet<String> = state.application.milestones[other]
+        .required
+        .iter()
+        .cloned()
+        .collect();
+    crate::execution::reset_steps(
+        state,
+        &items,
+        &BTreeSet::new(),
+        crate::failures::FailureKind::SliceRejected,
+        &format!("slice {cause}, which {other} builds on, got a No: its work was reverted"),
+        now,
+    );
+    state.milestone_evidence.remove(other);
+    if let Some(record) = state.slices.get_mut(other) {
+        record.round += 1;
+        record.first_order_at = None;
+        record.card_at = None;
+    }
 }
 
 /// What the board and the devws page show the user for a slice.
@@ -844,6 +926,18 @@ pub fn record_verdict(
     note: Option<String>,
     now: u64,
 ) -> Result<()> {
+    record_verdict_as(state, id, verdict, note, now, false)
+}
+
+/// `record_verdict`, the leader's in the user's place when `by_leader`.
+fn record_verdict_as(
+    state: &mut State,
+    id: &str,
+    verdict: Verdict,
+    note: Option<String>,
+    now: u64,
+    by_leader: bool,
+) -> Result<()> {
     visible_slice(&state.application, id)?;
     let note = note
         .map(|note| note.trim().to_string())
@@ -856,10 +950,13 @@ pub fn record_verdict(
     let shown = record.card_at.with_context(|| {
         format!("slice {id} is not ready for your check yet: its work and checks come first")
     })?;
-    ensure!(
-        !answered(record),
-        "slice {id} has your verdict already this round"
-    );
+    // The leader answers once a round; the user may still answer after it.
+    let taken = if by_leader {
+        answered(record)
+    } else {
+        answered(record) && !record.verdicts.last().is_some_and(|last| last.by_leader)
+    };
+    ensure!(!taken, "slice {id} has your verdict already this round");
     let round = record.round;
     record.verdicts.push(VerdictRecord {
         verdict,
@@ -868,6 +965,7 @@ pub fn record_verdict(
         round,
         waited: now.saturating_sub(shown),
         reverted: Vec::new(),
+        by_leader,
     });
     Ok(())
 }
@@ -901,7 +999,81 @@ pub fn asked_changes(state: &State) -> BTreeSet<String> {
 /// The user's verdict on slice `id` (board, devws page, CLI); the leader is
 /// told what follows.
 pub fn verdict(task: &Task, id: &str, verdict: Verdict, note: Option<String>) -> Result<()> {
-    verdict_publishing(task, id, verdict, note, crate::executable::own)
+    verdict_publishing(task, id, verdict, note, false, crate::executable::own)
+}
+
+/// The leader's Yes or Change on slice `id` in the user's place ("leader
+/// approves"), with what it looked at; it goes on the user's list.
+pub fn leader_verdict(
+    task: &Task,
+    id: &str,
+    verdict: Verdict,
+    note: Option<String>,
+    evidence: Vec<String>,
+) -> Result<String> {
+    crate::approvals::ensure_on(&task.state()?, "a slice's check")?;
+    ensure!(
+        verdict != Verdict::No,
+        "a slice that does not pass your check goes back to work (reject_step): No is the user's"
+    );
+    let title = visible_slice(&task.state()?.application, id)?.title.clone();
+    verdict_publishing(
+        task,
+        id,
+        verdict,
+        note.clone(),
+        true,
+        crate::executable::own,
+    )?;
+    let approval = task.transaction(|tx| {
+        Ok(crate::approvals::record(
+            &mut tx.state,
+            crate::approvals::Kind::Slice,
+            crate::approvals::Decision {
+                subject: id.to_string(),
+                title: format!("{id} · {title}"),
+                decision: format!("{verdict:?}"),
+                reason: note.clone().unwrap_or_default(),
+                evidence: evidence.clone(),
+                before: None,
+            },
+            crate::log::now(),
+        ))
+    })?;
+    Ok(crate::approvals::told(&approval))
+}
+
+/// The leader starts slice `id` on its recommendations (Go) in the user's
+/// place ("leader approves"); it goes on the user's list.
+pub fn leader_start(task: &Task, id: &str) -> Result<String> {
+    crate::approvals::ensure_on(&task.state()?, "a slice's start")?;
+    let approval = task.transaction(|tx| {
+        let title = visible_slice(&tx.state.application, id)?.title.clone();
+        record_start(&mut tx.state, id, Choice::Go, None, crate::log::now())?;
+        tx.log(
+            Kind::Answer,
+            Some(crate::state::LEADER),
+            None,
+            &format!("the leader started slice {id} in the user's place: Go"),
+        );
+        Ok(crate::approvals::record(
+            &mut tx.state,
+            crate::approvals::Kind::SliceStart,
+            crate::approvals::Decision {
+                subject: id.to_string(),
+                title: format!("{id} · {title}"),
+                decision: "Go".into(),
+                reason: "started on your recommendations".into(),
+                evidence: Vec::new(),
+                before: None,
+            },
+            crate::log::now(),
+        ))
+    })?;
+    Ok(format!(
+        "Slice {id} is started (Go): record your recommendations with slice_grill as answered assumptions if you have any, then order it. {}",
+        crate::approvals::told(&approval)
+    ))
 }
 
 /// `verdict`, with the program a Yes publishes through (`command`, asked
@@ -911,28 +1083,44 @@ fn verdict_publishing(
     id: &str,
     verdict: Verdict,
     note: Option<String>,
+    by_leader: bool,
     command: impl FnOnce() -> Result<std::path::PathBuf>,
 ) -> Result<()> {
     if verdict == Verdict::No {
         return no(task, id, note);
     }
+    let who = if by_leader {
+        "You (leader approves) said"
+    } else {
+        "The user said"
+    };
     let publishes = task.transaction(|tx| {
-        record_verdict(&mut tx.state, id, verdict, note.clone(), crate::log::now())?;
+        record_verdict_as(&mut tx.state, id, verdict, note.clone(), crate::log::now(), by_leader)?;
         let publishes = verdict == Verdict::Yes && tx.state.publish;
         let told = match verdict {
-            Verdict::Yes if publishes => format!("The user said Yes to slice {id}: what builds on it may start. devAgentics is publishing it to the pull request; its link comes to your inbox: do not call open_prs for it."),
-            Verdict::Yes => format!("The user said Yes to slice {id}: what builds on it may start."),
+            Verdict::Yes if publishes => format!("{who} Yes to slice {id}: what builds on it may start. devAgentics is publishing it to the pull request; its link comes to your inbox: do not call open_prs for it."),
+            Verdict::Yes => format!("{who} Yes to slice {id}: what builds on it may start."),
             _ => format!(
-                "The user said Change to slice {id}: {}. Add one small follow-up slice for it right after {id} (amend: a milestone with slice.follows_change {id} that depends on {id}); it is yours to approve, and nothing done is reset.",
+                "{who} Change to slice {id}: {}. Add one small follow-up slice for it right after {id} (amend: a milestone with slice.follows_change {id} that depends on {id}); it is yours to approve, and nothing done is reset.",
                 note.as_deref().unwrap_or_default()
             ),
         };
-        tx.state.say_routed(told, crate::state::Route::Urgent);
+        tx.state.say_routed(
+            told,
+            if by_leader {
+                crate::state::Route::Notice
+            } else {
+                crate::state::Route::Urgent
+            },
+        );
         tx.log(
             Kind::Review,
+            by_leader.then_some(crate::state::LEADER),
             None,
-            None,
-            &format!("the user said {verdict:?} to slice {id}"),
+            &format!(
+                "{} said {verdict:?} to slice {id}",
+                if by_leader { "the leader, in the user's place," } else { "the user" }
+            ),
         );
         Ok(publishes)
     })?;
@@ -1041,6 +1229,7 @@ pub(crate) mod tests {
             round,
             waited: 0,
             reverted: vec![],
+            by_leader: false,
         });
     }
 
@@ -1114,18 +1303,21 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn work_built_on_a_slice_waits_for_the_users_yes() {
+    fn work_built_on_a_slice_starts_before_its_check() {
         let mut state = state();
+        let why = hold_of(&state, "S01-B02").unwrap();
+        assert!(
+            why.contains("waits for slice M01") && why.contains("to start"),
+            "{why}"
+        );
         for id in ["M01", "M02"] {
             record_start(&mut state, id, Choice::Go, None, 1).unwrap();
         }
-        let why = hold_of(&state, "S01-B02").unwrap();
-        assert!(
-            why.contains("waits for the user's check of slice M01"),
-            "{why}"
+        assert_eq!(
+            hold_of(&state, "S01-B02"),
+            None,
+            "it does not wait for the user's check of M01"
         );
-        say(&mut state, "M01", Verdict::Yes);
-        assert_eq!(hold_of(&state, "S01-B02"), None);
     }
 
     #[test]
@@ -1458,10 +1650,81 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_leader_checks_and_starts_slices_only_with_leader_approves_on() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let task = checked_task(&directory, false);
+        task.transaction(|tx| record_start(&mut tx.state, "M01", Choice::Go, None, 1))
+            .unwrap();
+        assert!(leader_verdict(&task, "M01", Verdict::Yes, None, vec![]).is_err());
+        assert!(leader_start(&task, "M03").is_err());
+        crate::approvals::set_enabled(&task, true).unwrap();
+        assert!(
+            leader_verdict(&task, "M01", Verdict::No, None, vec![]).is_err(),
+            "No is the user's"
+        );
+        let told = leader_verdict(
+            &task,
+            "M01",
+            Verdict::Yes,
+            Some("all 4 Expect lines seen".into()),
+            vec!["v3".into()],
+        )
+        .unwrap();
+        assert!(told.contains("on the user's list"), "{told}");
+        let told = leader_start(&task, "M03").unwrap();
+        assert!(told.contains("is started (Go)"), "{told}");
+
+        let state = task.state().unwrap();
+        assert!(validated(&state, "M01"), "what builds on it may go on");
+        assert!(
+            cards(&state).iter().all(|card| card.id != "M01"),
+            "the user sees it on their list, not as a check card"
+        );
+        let listed = crate::approvals::to_check(&state);
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[1].kind, crate::approvals::Kind::Slice);
+        assert_eq!(listed[1].evidence, ["v3"]);
+        assert_eq!(listed[0].kind, crate::approvals::Kind::SliceStart);
+
+        // The user may still answer after the leader, once.
+        verdict(&task, "M01", Verdict::Change, Some("bigger dots".into())).unwrap();
+        assert!(verdict(&task, "M01", Verdict::Yes, None).is_err());
+    }
+
+    #[test]
+    fn a_no_undoes_the_slices_started_on_it() {
+        let mut state = state();
+        for id in ["M01", "M02"] {
+            record_start(&mut state, id, Choice::Go, None, 1).unwrap();
+        }
+        assert!(
+            built_on(&state, "M01").is_empty(),
+            "nothing ordered on it yet"
+        );
+        stamp_first_order(&mut state, "S01-B01", 2);
+        stamp_first_order(&mut state, "S01-B02", 3);
+        assert_eq!(built_on(&state, "M01"), ["M02"]);
+
+        undo_built_on(&mut state, "M02", "M01", 5);
+        let record = &state.slices["M02"];
+        assert_eq!(record.first_order_at, None);
+        assert!(record.start.is_some(), "it starts again by itself");
+        assert!(built_on(&state, "M01").is_empty());
+    }
+
+    #[test]
     fn a_yes_publishes_in_the_background_when_the_task_publishes() {
         let directory = tempfile::TempDir::new().unwrap();
         let task = checked_task(&directory, true);
-        verdict_publishing(&task, "M01", Verdict::Yes, None, || Ok("true".into())).unwrap();
+        verdict_publishing(
+            &task,
+            "M01",
+            Verdict::Yes,
+            None,
+            false,
+            || Ok("true".into()),
+        )
+        .unwrap();
         assert!(
             task.state()
                 .unwrap()
@@ -1476,7 +1739,7 @@ pub(crate) mod tests {
 
         let directory = tempfile::TempDir::new().unwrap();
         let quiet = checked_task(&directory, false);
-        verdict_publishing(&quiet, "M01", Verdict::Yes, None, || {
+        verdict_publishing(&quiet, "M01", Verdict::Yes, None, false, || {
             panic!("a task that does not publish never asks for the program")
         })
         .unwrap();
@@ -1488,7 +1751,7 @@ pub(crate) mod tests {
     fn a_yes_is_kept_when_its_publish_cannot_start() {
         let directory = tempfile::TempDir::new().unwrap();
         let task = checked_task(&directory, true);
-        verdict_publishing(&task, "M01", Verdict::Yes, None, || {
+        verdict_publishing(&task, "M01", Verdict::Yes, None, false, || {
             Err(anyhow::anyhow!("no program"))
         })
         .unwrap();

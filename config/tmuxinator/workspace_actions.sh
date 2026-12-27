@@ -1460,7 +1460,7 @@ close_workspace() {
 # about its worktree's folder and the apps running from it.
 close_workspace_named() {
   local target="${1:-$(current_workspace)}" quoted_target root quoted_root remove_worktree="" move_apps="" move_clients
-  local group closing="" kill_groups=""
+  local group closing="" kill_groups="" update_closed=""
   # Set by ask_to_remove_worktree when the untracked files go too.
   local remove_untracked=""
   tmux has-session -t "=$target" 2>/dev/null || { printf 'No workspace %s\n' "$target" >&2; return 1; }
@@ -1489,8 +1489,13 @@ close_workspace_named() {
     fi
   fi
   move_clients="$(move_clients_off "$target")"
+  # Its folder shows in the sidebar's CLOSED APPS at once. The cache's path from here: tmux's own TMPDIR may differ.
+  if [ -d "$root" ]; then
+    printf -v update_closed "'%s' update %q %q 2>/dev/null;" "$HOME/.tmuxinator/closed_folders.sh" \
+      "$("$HOME/.tmuxinator/closed_folders.sh" cache)" "$root"
+  fi
   # Run through the tmux server so closing the workspace containing this
   # sidebar does not terminate the refresh command along with the pane.
   tmux run-shell -b \
-    "$move_clients '$HOME/.tmuxinator/save_state.sh' --closing $quoted_target$closing;$kill_groups tmux kill-session -t $quoted_target; $move_apps $remove_worktree '$HOME/.tmuxinator/save_state.sh'; '$HOME/.tmuxinator/refresh_devws_pickers.sh'"
+    "$move_clients '$HOME/.tmuxinator/save_state.sh' --closing $quoted_target$closing;$kill_groups tmux kill-session -t $quoted_target; $move_apps $remove_worktree '$HOME/.tmuxinator/save_state.sh'; $update_closed '$HOME/.tmuxinator/refresh_devws_pickers.sh'"
 }

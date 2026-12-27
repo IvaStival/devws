@@ -92,18 +92,20 @@ changes the daemon.
 
 `Configuration` in `runner.rs`, stored in `state.json` as `runner`. It is
 set by `runner_configure` (`runner::configure`), which the leader decides on
-its own unless `docker_host` changes.
+its own unless `docker_host` changes, `scratch_gb` rises, or
+`timeout_seconds` rises past 900: those need your exact-call approval.
 
 | Field | Rule | Default |
 | --- | --- | --- |
 | `image` | A local immutable ID, `sha256:` and 64 hex characters | required |
 | `source_paths` | Globs of what enters a snapshot. Not empty, not `*`, `**` or `**/*`: narrow roots | required |
 | `protected_paths` | Globs kept out of every snapshot, on top of the built-in rules | none |
-| `timeout_seconds` | 1 to 900, the longest a container runs | required |
+| `timeout_seconds` | 1 to 3600, the longest a container runs. Past 900 needs your approval | required |
 | `docker_host` | A `unix://` socket | your own (see above) |
 | `image_mounts` | `{path, target}`: a folder of the image mounted read-only inside the workspace (`/node_modules` at `web/node_modules`), for dependencies the snapshot lacks. A mount may not hide tracked source | none |
 | `memory_mb` | 128 to 4096 MiB per container, swap included | 4096 (`MEMORY_LIMIT_MB`) |
 | `cpus` | 1 to 4 per container | 1 |
+| `scratch_gb` | 1 to 64: every container gets a writable `/scratch` that can run programs, on this machine's disk, with `TMPDIR=/scratch`. A worker keeps its own across commands (builds stay incremental); a check's goes with its run. A run whose scratch passes this size is stopped, and one is refused when the disk has less free. Raising it needs your approval | none: only read-only workers keep a `/scratch`, unbounded |
 | `lanes` | `{lane: {image, image_mounts}}`: a lane's own image | none |
 
 This is a real runner configuration as `state.json` stores it, for a repo

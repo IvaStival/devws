@@ -29,9 +29,12 @@ the agent lines for you.
 | `DEVWS_TEAM_GROUP_SIZE` | `4` | How many agents an [agent team](agentic.md)'s group workspace holds before the next one opens (`Floor 2`) |
 | `DEVWS_JUNGLEFORGE_REPO` | `https://github.com/IvaStival/jungleForge.git` | The repo **Set up JungleForge** clones. Set it to use your own fork |
 | `DEVWS_AUTO_RESTORE` | `1` | `0`: the first `devws` after a restart does not reopen the saved workspaces (`devws restore` still does) |
+| `DEVWS_RESTORE_DOCKER_WAIT` | `300` | Seconds the restore's background retry waits for Docker for the [agent teams](agentic.md#after-a-restart) that wait on it; `0` turns the retry off |
 | `DEVWS_SUSPEND_AFTER` | `15` | Minutes a workspace stays unseen, its agent idle or done, before it is paused; `0` never pauses |
 | `DEVWS_SEND_SECONDS` | `10` | Seconds a message typed into an agent (a devAgentics delivery or nudge) may take before devws gives up and the sender tries again |
 | `DEVWS_NOTIFY` | `1` | macOS notifications: `1` all (an agent team's once when it stops, not after each order), `waiting` only agents that need you, `0` none (agents and jobs) |
+| `DEVWS_NTFY_TOPIC` | (none) | Every devws alert also goes to this [ntfy](https://ntfy.sh) topic, for your phone (Linux too). Pick a long, hard-to-guess name: anyone who knows it can read the alerts |
+| `DEVWS_NTFY_SERVER` | `https://ntfy.sh` | The ntfy server, for one you run yourself |
 | `DEVWS_JOB_NOTIFY_AFTER` | `30` | Seconds a job must run before its success is notified (a failure always is) |
 | `DEVWS_JOB_PANEL_AFTER` | `3` | Seconds a job runs before its log panel opens |
 | `DEVWS_JOB_PANEL_LINGER` | `5` | Seconds the log panel stays after a success (a failure stays until `q`) |
@@ -68,7 +71,7 @@ These are read from the environment only (the installer, the checks and the pick
 | Menu | `devws_menu.sh` (tabs and items), `workspace_actions.sh` (what they do), `picker.sh` (the list look) |
 | Sidebar | `session_picker.sh` |
 | Header | `header_ticker.sh`, `header_layout.sh`, `header_*.sh` |
-| GitHub workspaces | `github_workspace.sh`, `github_repo.sh`, `worktree.sh`, `shared_files.sh`, `recent.sh`, `tidy.sh` |
+| GitHub workspaces | `github_workspace.sh`, `github_repo.sh`, `worktree.sh`, `shared_files.sh`, `recent.sh`, `tidy.sh`, `closed_folders.sh` |
 | Commit and push | `git_actions.sh` |
 | jungleforge | `jungleforge.sh` |
 | Background jobs | `job.sh`, `job_panel.sh` |

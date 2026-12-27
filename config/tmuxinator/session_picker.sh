@@ -84,8 +84,10 @@ is_repo_expanded() {
   # In bash, not awk: it is asked for every repo on every redraw.
   case $'\n'"${repo_expansion:-}"$'\n' in
     *$'\n'"repo:$1"$'\t'open$'\n'*) return 0 ;;
+    *$'\n'"repo:$1"$'\t'closed$'\n'*) return 1 ;;
   esac
-  return 1
+  # The unfinished closed apps are what you look for: open at first.
+  [ "$1" = @closed-unfinished ]
 }
 # <folder>: the repo it belongs to, the same for its main folder and every
 # worktree: the folder holding its git dir (a devws clone's .bare, a
@@ -145,6 +147,12 @@ prepare_expansion() {
   group_snapshot="$(group_order)"
   pane_snapshot="$(tmux list-panes -a -F "#{session_name}${tab}#{pane_id}${tab}#{@devagentics_agent}${tab}#{@devws_pane_state}${tab}#{@devws_role}${tab}#{@devws_model}${tab}#{@devws_model_configured}" 2>/dev/null)"
   team_snapshot="$(team_sessions)"
+  # The closed folders with work left, as the background refresh found them
+  # (refresh_states): git on each folder here made every redraw slow.
+  # A folder a workspace is open on again leaves it at once.
+  closed_snapshot="$(printf '%s\n' "$session_snapshot" | awk -F '\t' '
+    FILENAME == "-" { if ($5 != "") open[$5] = 1; next }
+    NF && !($1 in open)' - "$picker_cache/closed.tsv" 2>/dev/null)"
   previous="$(picker_option @devws_picker_current)"
   if [ "$previous" != "$picker_current" ]; then
     set_picker_option @devws_picker_current "$picker_current"
@@ -200,11 +208,17 @@ row_order() {
   local kind name groups group place index
   local -a team_groups
   groups="$group_snapshot"
-  local repo_open=0
+  local repo_open=0 closed_open=0
   workspace_order | while IFS="$tab" read -r kind name place; do
-    if [ "$kind" = repo ]; then
+    if [ "$kind" = repo ] && [ "$place" = in-closed ]; then
+      # A group inside CLOSED APPS: shown, and open, only while it is.
+      [ "$closed_open" = 1 ] || continue
       repo_open=1
       is_repo_expanded "$name" || repo_open=0
+    elif [ "$kind" = repo ]; then
+      repo_open=1
+      is_repo_expanded "$name" || repo_open=0
+      [ "$name" != @closed ] || closed_open="$repo_open"
     fi
     case "$place" in repo | repo-last) [ "$repo_open" = 1 ] || continue ;; esac
     printf '%s\t%s\t%s\n' "$kind" "$name" "$place"
@@ -263,7 +277,7 @@ workspace_order() {
           print field[1] "\t" field[2] "\t" field[6]
         }
       }' |
-    teams="$team_snapshot" repos="$repo_snapshot" awk -F '\t' '
+    teams="$team_snapshot" repos="$repo_snapshot" closed="$closed_snapshot" awk -F '\t' '
       BEGIN {
         count = split(ENVIRON["teams"], team_list, "\n")
         for (i = 1; i <= count; i++) team[team_list[i]] = 1
@@ -311,6 +325,23 @@ workspace_order() {
           }
         }
         for (t = 1; t <= tasks; t++) if (!(order[t] in leader)) task_rows(t)
+        # The closed folders with work left: a heading of their own, opened
+        # and closed as a repo'"'"'s is.
+        closed_count = split(ENVIRON["closed"], closed_list, "\n")
+        while (closed_count && closed_list[closed_count] == "") closed_count--
+        # Inside, a group of the unfinished ones and one of the clean ones
+        # ("in-closed": shown only while the outer heading is open).
+        if (closed_count) print "repo\t@closed"
+        unfinished_count = clean_count = 0
+        for (i = 1; i <= closed_count; i++) {
+          split(closed_list[i], closed_fields, "\t")
+          if (closed_fields[4] == "clean") clean[++clean_count] = closed_fields[1]
+          else unfinished[++unfinished_count] = closed_fields[1]
+        }
+        if (unfinished_count) print "repo\t@closed-unfinished\tin-closed"
+        for (i = 1; i <= unfinished_count; i++) print "closed\t" unfinished[i] "\t" (i == unfinished_count ? "repo-last" : "repo")
+        if (clean_count) print "repo\t@closed-clean\tin-closed"
+        for (i = 1; i <= clean_count; i++) print "closed\t" clean[i] "\t" (i == clean_count ? "repo-last" : "repo")
         if (lone_team_count || tasks > led_by_program) print "section\tteams"
         for (i = 1; i <= lone_team_count; i++) print "workspace\t" lone_teams[i]
         for (t = 1; t <= tasks; t++) if (order[t] in leader) task_rows(t)
@@ -450,6 +481,48 @@ repo_row() {
   fi
   # Its workspaces' names: a search matching one keeps the heading above it.
   printf '\t%s %s\0' "$name" "${members//,/ }"
+}
+
+# The closed apps' heading: ▸ CLOSED APPS (3), as a section's
+# but opening and closing as a repo's (repo:@closed). Its search text lists
+# their folders, so a search matching one keeps it.
+closed_heading_row() {
+  local disclosure="▸" count folders
+  count="$(grep -c . <<<"$closed_snapshot")"
+  folders="$(cut -f1 <<<"$closed_snapshot" | sed 's/^/closed:/' | tr '\n' ' ')"
+  is_repo_expanded @closed && disclosure="▾"
+  printf 'repo:@closed\t\n\033[2m%s CLOSED APPS (%s)\033[0m' "$disclosure" "$count"
+  printf '\tclosed apps %s\0' "$folders"
+}
+
+# <unfinished|clean>: a group inside it, ▾ Unfinished (2), with its folders
+# as its search text.
+closed_group_row() {
+  local group="$1" disclosure="▸" title rows folders
+  if [ "$group" = clean ]; then
+    title=Clean
+    rows="$(awk -F '\t' '$4 == "clean"' <<<"$closed_snapshot")"
+  else
+    title=Unfinished
+    rows="$(awk -F '\t' 'NF && $4 != "clean"' <<<"$closed_snapshot")"
+  fi
+  folders="$(cut -f1 <<<"$rows" | sed 's/^/closed:/' | tr '\n' ' ')"
+  is_repo_expanded "@closed-$group" && disclosure="▾"
+  printf 'repo:@closed-%s\t  \033[1m%s %s\033[0m \033[2m(%s)\033[0m' "$group" "$disclosure" "$title" "$(grep -c . <<<"$rows")"
+  printf '\t%s %s\0' "$group" "$folders"
+}
+
+# A closed folder (closed_folders.sh): its repo and branch, yellow ● with
+# work left in it or green ✓ when clean, as a workspace's; dim below, what
+# is left.
+closed_row() {
+  local folder="$1" place="$2" repo branch why tree="├" under="│" mark="\033[33m●\033[0m"
+  IFS="$tab" read -r _ repo branch why < <(awk -F '\t' -v folder="$folder" '$1 == folder' <<<"$closed_snapshot")
+  [ "$place" = repo-last ] && { tree="└"; under=" "; }
+  [ "$why" != clean ] || mark="\033[32m✓\033[0m"
+  printf 'closed:%s\t    \033[2m%s\033[0m %b %s · %s\n    \033[2m%s   %s\033[0m' \
+    "$folder" "$tree" "$mark" "$repo" "$branch" "$under" "$why"
+  printf '\t%s %s %s\0' "$repo" "$branch" "$why"
 }
 
 # Normal development workspaces retain their branch, repository state and
@@ -610,8 +683,20 @@ workspace_rows() {
       group_row "$session" "$place" "$current" "$row_width"
       continue
     fi
+    if [ "$kind" = repo ] && [ "$session" = @closed ]; then
+      closed_heading_row
+      continue
+    fi
+    if [ "$kind" = repo ] && [[ "$session" == @closed-* ]]; then
+      closed_group_row "${session#@closed-}"
+      continue
+    fi
     if [ "$kind" = repo ]; then
       repo_row "$session" "$place" "$current" "$row_width"
+      continue
+    fi
+    if [ "$kind" = closed ]; then
+      closed_row "$session" "$place"
       continue
     fi
     session_fields "$session"
@@ -723,6 +808,7 @@ refresh_states() {
       printf '%s\n' "$running" > "$running_file"
       changed=0
     fi
+    "$HOME/.tmuxinator/closed_folders.sh" refresh "$picker_cache/closed.tsv" && changed=0
     [ "$changed" = 1 ] || "$HOME/.tmuxinator/refresh_devws_pickers.sh" --reload
   ) </dev/null >/dev/null 2>&1 &
 }
@@ -746,7 +832,9 @@ keep_repo_headings() {
     # Its search text: the repo's name, then its workspaces.
     read -r -a members <<<"${record##*"$tab"}"
     for member in "${members[@]:1}"; do
-      if [[ $'\n'"$shown_keys" == *$'\n'"workspace:$member"$'\n'* ]]; then
+      # A workspace's name, or a row's whole key (closed:<folder>).
+      [[ "$member" == *:* ]] || member="workspace:$member"
+      if [[ $'\n'"$shown_keys" == *$'\n'"$member"$'\n'* ]]; then
         printf '%s\0' "$record"
         break
       fi
@@ -923,6 +1011,13 @@ go_to() {
       ;;
     # A task's heading takes you to its first workspace.
     task:*) workspace="$(workspace_for_task "${key#task:}")" ;;
+    # A closed folder with work left: its workspace again, in a popup, which
+    # asks for the agent and editor when they are not remembered.
+    closed:*)
+      tmux display-popup -E -w 70 -h 20 -T ' Reopen ' \
+        "$(printf '%q open %q' "$HOME/.tmuxinator/closed_folders.sh" "${key#closed:}")"
+      return 0
+      ;;
     # A repo's heading opens or closes, as → and ← do, and is drawn again.
     repo:*)
       # Only the groups' state: the redraw below reads the rest.
@@ -961,6 +1056,11 @@ row_menu() {
     group:*) workspace="${key#group:}" ;;
     agent:*) workspace="$(tmux display-message -p -t "${key#agent:}" '#S' 2>/dev/null)" ;;
     task:*) workspace="$(workspace_for_task "${key#task:}")" ;;
+    closed:*)
+      tmux display-popup -E -w 100 -h 30 -T " ${key##*/} " \
+        "$(printf '%q menu %q' "$HOME/.tmuxinator/closed_folders.sh" "${key#closed:}")"
+      return 0
+      ;;
   esac
   [ -n "$workspace" ] || return 0
   "$HOME/.tmuxinator/devws_menu.sh" --row-popup "$workspace"

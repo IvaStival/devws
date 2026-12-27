@@ -1,5 +1,6 @@
 mod accounts;
 mod agent_args;
+mod approvals;
 mod archive;
 mod background;
 mod bench;
@@ -65,11 +66,14 @@ mod state;
 mod status;
 mod task;
 mod team;
+mod telegram;
+mod telegram_view;
 mod telemetry;
 mod terminal_image;
 mod usage_ledger;
 mod watch;
 mod web;
+mod web_approvals;
 mod web_design;
 mod web_files;
 mod web_needs;
@@ -268,6 +272,13 @@ enum Command {
     /// approve and its reference images; one for the machine, which a board
     /// starts when it does not run
     Web,
+    /// The teams in Telegram, for your phone: what needs you, with buttons,
+    /// in each team's topic of your group; your words go to its leader. With
+    /// no action, the service itself (a board starts it once paired)
+    Telegram {
+        #[command(subcommand)]
+        action: Option<TelegramAction>,
+    },
     /// The dispatcher and the log of a task, as plain lines
     Watch {
         task: String,
@@ -397,6 +408,37 @@ enum ReferenceAction {
 }
 
 #[derive(Subcommand)]
+enum TelegramAction {
+    /// Checks your bot's token (typed, never shown) and pairs your Telegram
+    /// group with `/pair <code>`
+    Setup,
+    /// Whether it is set up and paired
+    Status,
+    /// Deletes its settings and token on this machine
+    Off,
+}
+
+/// A line from the terminal without echoing it (a token); a plain line when
+/// stdin is not a terminal.
+fn read_hidden_line() -> Result<String> {
+    // SAFETY: termios is read, changed and put back on stdin only.
+    let mut terminal: libc::termios = unsafe { std::mem::zeroed() };
+    let is_terminal = unsafe { libc::tcgetattr(0, &mut terminal) } == 0;
+    if is_terminal {
+        let mut hidden = terminal;
+        hidden.c_lflag &= !libc::ECHO;
+        unsafe { libc::tcsetattr(0, libc::TCSANOW, &hidden) };
+    }
+    let mut line = String::new();
+    let read = std::io::stdin().read_line(&mut line);
+    if is_terminal {
+        unsafe { libc::tcsetattr(0, libc::TCSANOW, &terminal) };
+    }
+    read.context("reading the token")?;
+    Ok(line.trim().to_string())
+}
+
+#[derive(Subcommand)]
 enum TaskAction {
     /// Make the task for a worktree, or find it; prints its id, the leader's
     /// agent and the leader's arguments file (what `devws agentic` calls)
@@ -463,6 +505,27 @@ enum TaskAction {
     /// You work this task in validated slices (on): small slices you check
     /// before what builds on them starts; or as milestones as before (off)
     Slices { task: String, switch: Switch },
+    /// The leader settles what would wait for you (slice starts and checks,
+    /// routine permissions, plan revisions, questions it recommends an
+    /// answer for) and lists each for you to check after (on); or asks you
+    /// each time (off). Pushes, another Docker daemon and what is hard to
+    /// undo always ask
+    LeaderApproves { task: String, switch: Switch },
+    /// What the leader approved in your place: the list to check, or OK or
+    /// Undo one of them
+    Approvals {
+        task: String,
+        /// You agree with it: it leaves the list
+        #[arg(long, conflicts_with = "undo")]
+        ok: Option<String>,
+        /// Reverse it: a slice is reverted with what started on it, a
+        /// permission revoked, a decision goes back to the leader
+        #[arg(long)]
+        undo: Option<String>,
+        /// Your words for the leader, with --undo
+        #[arg(long, requires = "undo")]
+        note: Option<String>,
+    },
     /// devAgentics pushes the branch and updates the draft pull request to
     /// main by itself, on each slice's Yes and whenever the leader is asked
     /// (on); or only with your approval each time (off)
@@ -1037,6 +1100,52 @@ fn run() -> Result<()> {
                     }
                 );
             }
+            TaskAction::LeaderApproves { task, switch } => {
+                let on = matches!(switch, Switch::On);
+                approvals::set_enabled(&open(&task)?, on)?;
+                println!(
+                    "{}",
+                    if on {
+                        "Leader approves is on: the leader settles what would wait for you and lists it; check the list with `devagentics task approvals`."
+                    } else {
+                        "Leader approves is off: the leader asks you again. What it approved stays on your list."
+                    }
+                );
+            }
+            TaskAction::Approvals {
+                task,
+                ok,
+                undo,
+                note,
+            } => {
+                let task = open(&task)?;
+                if let Some(id) = ok {
+                    approvals::ok(&task, &id)?;
+                    println!("{id}: OK, off your list.");
+                } else if let Some(id) = undo {
+                    println!("{id} undone: {}.", approvals::undo(&task, &id, note)?);
+                } else {
+                    let state = task.state()?;
+                    let listed = approvals::to_check(&state);
+                    if listed.is_empty() {
+                        println!("Nothing the leader approved waits for your check.");
+                    }
+                    for approval in listed {
+                        println!(
+                            "{}  {:<10} {}  →  {}{}",
+                            approval.id,
+                            approval.kind.label(),
+                            approval.title,
+                            approval.decision,
+                            if approval.reason.is_empty() {
+                                String::new()
+                            } else {
+                                format!("\n      {}", approval.reason)
+                            }
+                        );
+                    }
+                }
+            }
             TaskAction::Publish { task, switch } => {
                 let on = matches!(switch, Switch::On);
                 prs::set_publish(&open(&task)?, on)?;
@@ -1606,9 +1715,41 @@ fn run() -> Result<()> {
         }
         Command::References { action } => references_command(&home, action)?,
         Command::Web => web::run(&home)?,
+        Command::Telegram { action } => match action {
+            None => telegram::run(&home)?,
+            Some(TelegramAction::Setup) => {
+                eprint!("The bot's token from @BotFather (it is not shown): ");
+                let token = read_hidden_line()?;
+                eprintln!();
+                telegram::setup(&home, &token)?;
+            }
+            Some(TelegramAction::Status) => match telegram::Settings::load(&home)? {
+                None => println!("Telegram is not set up: `devagentics telegram setup`."),
+                Some(settings) if settings.chat_id.is_none() => {
+                    println!("Set up, not paired yet: `devagentics telegram setup` again.")
+                }
+                Some(settings) => println!(
+                    "Paired with group {}; {} team topics.",
+                    settings.chat_id.unwrap_or_default(),
+                    settings.topics.len()
+                ),
+            },
+            Some(TelegramAction::Off) => {
+                let path = home.root().join("telegram.toml");
+                if path.exists() {
+                    std::fs::remove_file(&path)?;
+                }
+                println!(
+                    "Telegram is off: its settings and token are deleted here. Stop a running service with its pane or `pkill -f 'devagentics telegram'`; the bot stays yours in Telegram."
+                );
+            }
+        },
         Command::Watch { task, once } => {
             let task = open(&task)?;
             if !once && let Err(error) = web::start_in_background(&home) {
+                eprintln!("devagentics: {error:#}");
+            }
+            if !once && let Err(error) = telegram::start_in_background(&home) {
                 eprintln!("devagentics: {error:#}");
             }
             let mut dispatcher = watch::Dispatcher::new(&task, &devws, &home, watch::STALL_GRACE);
