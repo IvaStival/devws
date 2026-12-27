@@ -29,6 +29,7 @@ the agent lines for you.
 | `DEVWS_TEAM_GROUP_SIZE` | `4` | How many agents an [agent team](agentic.md)'s group workspace holds before the next one opens (`Floor 2`) |
 | `DEVWS_JUNGLEFORGE_REPO` | `https://github.com/IvaStival/jungleForge.git` | The repo **Set up JungleForge** clones. Set it to use your own fork |
 | `DEVWS_AUTO_RESTORE` | `1` | `0`: the first `devws` after a restart does not reopen the saved workspaces (`devws restore` still does) |
+| `DEVWS_RESTORE_DOCKER_WAIT` | `300` | Seconds the restore's background retry waits for Docker for the [agent teams](agentic.md#after-a-restart) that wait on it; `0` turns the retry off |
 | `DEVWS_SUSPEND_AFTER` | `15` | Minutes a workspace stays unseen, its agent idle or done, before it is paused; `0` never pauses |
 | `DEVWS_SEND_SECONDS` | `10` | Seconds a message typed into an agent (a devAgentics delivery or nudge) may take before devws gives up and the sender tries again |
 | `DEVWS_NOTIFY` | `1` | macOS notifications: `1` all (an agent team's once when it stops, not after each order), `waiting` only agents that need you, `0` none (agents and jobs) |

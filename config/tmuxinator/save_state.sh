@@ -21,7 +21,10 @@ done
 state_root="$HOME/.devws-state"
 state_file="$state_root/sessions.tsv"
 lock_dir="$state_root/restore.lock"
+# The teams a restore could not bring back yet (restore_state.sh).
+waiting_file="$state_root/teams-waiting.tsv"
 tab="$(printf '\t')"
+open_sessions=" "
 # shellcheck source=workspace_panes.sh
 . "$(dirname "$0")/workspace_panes.sh"
 
@@ -31,6 +34,34 @@ tab="$(printf '\t')"
 tmux list-sessions >/dev/null 2>&1 || exit 0
 mkdir -p "$state_root" || exit 0
 
+# A team the restore could not bring back is not open, so the loop below
+# would forget it: its line is kept until it is open again, the user closes it
+# (--closing) or its task is gone. When devAgentics does not answer, every
+# waiting team is kept.
+keep_waiting_teams() {
+  local record session rest task tasks="" answered=0 kept=""
+  [ -s "$waiting_file" ] || return 0
+  if tasks="$("${DEVWS_AGENTIC_COMMAND:-devagentics}" task list </dev/null 2>/dev/null)"; then
+    answered=1
+  fi
+  while IFS="$tab" read -r record session rest; do
+    [ "$record" = W ] || continue
+    case "$open_sessions$closing" in *" $session "*) continue ;; esac
+    task="$(printf '%s\n' "$rest" | awk -F '\t' '{ print $6 }')"
+    if [ "$answered" = 1 ] &&
+        ! printf '%s\n' "$tasks" | awk -v task="$task" '$1 == task { found = 1 } END { exit !found }'; then
+      continue
+    fi
+    kept="${kept}W${tab}${session}${tab}${rest}"$'\n'
+  done < "$waiting_file"
+  printf '%s' "$kept"
+  if [ -n "$kept" ]; then
+    printf '%s' "$kept" > "$waiting_file.new" && mv "$waiting_file.new" "$waiting_file"
+  else
+    rm -f "$waiting_file"
+  fi
+}
+
 # Same directory as the destination so the final move is atomic.
 temporary="$(mktemp "$state_root/sessions.XXXXXX")" || exit 0
 trap 'rm -f "$temporary"' EXIT
@@ -38,6 +69,7 @@ trap 'rm -f "$temporary"' EXIT
 {
   printf '#devws-state\t1\n'
   while IFS="$tab" read -r session root agent editor task template; do
+    open_sessions="$open_sessions$session "
     case "$session" in dev-*) ;; *) continue ;; esac
     case "$closing" in *" $session "*) continue ;; esac
     [ -n "$root" ] || continue
@@ -120,6 +152,7 @@ trap 'rm -f "$temporary"' EXIT
       -F "#{session_name}${tab}#{@devws_root}${tab}#{@devws_agent}${tab}#{@devws_editor}${tab}#{?#{@devws_task},#{@devws_task},-}${tab}#{@devws_template}" \
       2>/dev/null
   )
+  keep_waiting_teams
 } > "$temporary"
 
 # Unchanged state leaves the file and its timestamp alone.

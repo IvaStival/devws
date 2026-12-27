@@ -251,7 +251,9 @@ Logs, Shell and Commit go to the workspace first: they show there.
 Open workspaces are saved as they change (`~/.devws-state/sessions.tsv`):
 their folder, agent and editor, the layout, extra panels, the database pane
 and the sidebar. The first `devws` that finds no tmux server reopens them,
-each agent continuing its last conversation, then opens what you asked for.
+each agent continuing its last conversation and each pane in the place it
+was saved in, then opens what you asked for. Agent teams come back too
+([Agent teams](agentic.md#after-a-restart)).
 
 ```sh
 devws restore              # reopen them by hand, and go to the first

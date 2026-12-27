@@ -88,7 +88,47 @@ EOF
 set -u
 printf '%s\n' "$*" >> "$TMUXINATOR_LOG"
 EOF
-  chmod +x "$fake_bin/tmux" "$fake_bin/tmuxinator"
+  # devAgentics: `task list` prints $TEST_ROOT/tasks ("<id> <branch> <status> …"
+  # rows); every call is logged.
+  cat > "$fake_bin/devagentics" <<'EOF'
+#!/usr/bin/env bash
+set -u
+printf '%s\n' "$*" >> "$TEST_ROOT/devagentics.log"
+case "$*" in
+  "task list") cat "$TEST_ROOT/tasks" 2>/dev/null ;;
+esac
+exit 0
+EOF
+  # Docker answers while $TEST_ROOT/docker-up exists.
+  cat > "$fake_bin/docker" <<'EOF'
+#!/usr/bin/env bash
+[ -e "$TEST_ROOT/docker-up" ]
+EOF
+  cat > "$fake_bin/open" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$TEST_ROOT/open.log"
+EOF
+  # The real uname, unless a test names the system.
+  cat > "$fake_bin/uname" <<'EOF'
+#!/usr/bin/env bash
+if [ -n "${FIXTURE_UNAME:-}" ]; then printf '%s\n' "$FIXTURE_UNAME"; else exec /usr/bin/uname "$@"; fi
+EOF
+  chmod +x "$fake_bin/tmux" "$fake_bin/tmuxinator" "$fake_bin/devagentics" \
+    "$fake_bin/docker" "$fake_bin/open" "$fake_bin/uname"
+}
+
+# devws agentic's script, as the restore runs it: it logs whether it was
+# called from inside tmux or a terminal (it must be neither, or it would move
+# the user's screen) and the folder.
+make_fake_agentic() {
+  cat > "$TEST_ROOT/home/.tmuxinator/agentic.sh" <<'EOF'
+#!/usr/bin/env bash
+attached=no
+[ -n "${TMUX:-}" ] && attached=tmux
+[ -t 0 ] && attached=terminal
+printf 'attached=%s %s\n' "$attached" "$*" >> "$TEST_ROOT/agentic.log"
+EOF
+  chmod +x "$TEST_ROOT/home/.tmuxinator/agentic.sh"
 }
 
 write_panes() {
@@ -109,6 +149,9 @@ setup() {
   cp "$ROOT/config/tmuxinator/.env" "$TEST_ROOT/home/.tmuxinator/.env"
   : > "$TEST_ROOT/tmux.log"
   : > "$TEST_ROOT/tmuxinator.log"
+  rm -f "$TEST_ROOT/devagentics.log" "$TEST_ROOT/agentic.log" "$TEST_ROOT/open.log" \
+    "$TEST_ROOT/tasks" "$TEST_ROOT/docker-up"
+  make_fake_agentic
   FIXTURE_SESSIONS=""
   FIXTURE_LAYOUT=""
   FIXTURE_OPEN_SESSIONS=""
@@ -117,7 +160,10 @@ setup() {
 run_devws_script() {
   local script="$1"
   shift
-  HOME="$TEST_ROOT/home" \
+  # TMUX is cleared: the test itself may run inside the user's tmux. The
+  # Docker wait is off, so no background retry outlives a test.
+  HOME="$TEST_ROOT/home" TEST_ROOT="$TEST_ROOT" TMUX="${FIXTURE_TMUX:-}" \
+    DEVWS_RESTORE_DOCKER_WAIT="${FIXTURE_DOCKER_WAIT:-0}" FIXTURE_UNAME="${FIXTURE_UNAME:-}" \
     TMUX_LOG="$TEST_ROOT/tmux.log" TMUXINATOR_LOG="$TEST_ROOT/tmuxinator.log" \
     FIXTURE_SESSIONS="$FIXTURE_SESSIONS" FIXTURE_LAYOUT="$FIXTURE_LAYOUT" \
     FIXTURE_PANES_DIR="$TEST_ROOT/panes" \
@@ -484,9 +530,129 @@ test_tasks_and_team_panels_survive_a_restore() {
   ! grep -q "@devws_task" "$TEST_ROOT/tmux.log" || fail "a workspace without a task got one"
 }
 
-# An agent team (devws agentic) is saved with its template and task, but devws
-# does not rebuild it: its leader and agents are devAgentics's to restart.
-test_an_agent_team_is_saved_but_left_to_devagentics() {
+# A team's saved row, as save_state.sh writes it.
+team_row() {
+  printf 'W\t%s\t%s\tclaude\t%s\t1\tLAYOUT\t%s\tagentic\n' "$1" "$2" "${4:-agent team}" "$3"
+}
+
+# An agent team comes back after a restart: its workspace opens as devws
+# agentic opens it, without moving the user's screen (no tmux, no terminal),
+# then devAgentics starts its agents again. Its floor is devAgentics's own.
+test_restore_brings_a_team_back() {
+  local team="$TEST_ROOT/project-team"
+  setup
+  mkdir -p "$team"
+  printf 'team-9 feat/x approved 1 of 2 steps accepted 0 agents running\n' > "$TEST_ROOT/tasks"
+  : > "$TEST_ROOT/docker-up"
+  {
+    printf '#devws-state\t1\n'
+    team_row dev-team "$team" team-9
+    team_row dev-team-floor "$team" team-9 'agent team · Floor'
+  } > "$(state_file)"
+  FIXTURE_TMUX="/private/tmp/tmux-501/default,1,0" run_restore
+  grep -qx "attached=no $team" "$TEST_ROOT/agentic.log" ||
+    fail "the team's workspace was not opened detached: $(cat "$TEST_ROOT/agentic.log" 2>/dev/null) $(cat "$TEST_ROOT/restore.err")"
+  [ "$(grep -c . "$TEST_ROOT/agentic.log")" = 1 ] || fail "the floor workspace was opened too"
+  grep -qx 'task resume team-9' "$TEST_ROOT/devagentics.log" ||
+    fail "the team's agents were not started again: $(cat "$TEST_ROOT/devagentics.log")"
+  grep -qx 'dev-team' "$TEST_ROOT/restore.out" || fail "the restore did not report the team"
+}
+
+# A paused team gets its workspace back but stays paused: task resume would
+# take it off pause.
+test_restore_leaves_a_paused_team_paused() {
+  local team="$TEST_ROOT/project-team"
+  setup
+  mkdir -p "$team"
+  printf 'team-9 feat/x paused 1 of 2 steps accepted 0 agents running\n' > "$TEST_ROOT/tasks"
+  : > "$TEST_ROOT/docker-up"
+  { printf '#devws-state\t1\n'; team_row dev-team "$team" team-9; } > "$(state_file)"
+  run_restore
+  grep -q "$team" "$TEST_ROOT/agentic.log" || fail "the paused team's workspace was not opened"
+  ! grep -q 'task resume' "$TEST_ROOT/devagentics.log" || fail "the restore took a paused team off pause"
+  grep -q 'dev-team.*paused' "$TEST_ROOT/restore.err" || fail "the restore did not say the team stays paused"
+}
+
+# Docker down: the team waits, saves keep it, and a later restore, once
+# Docker answers, brings it back. On macOS the restore starts Docker Desktop.
+test_a_team_waiting_for_docker_survives_saves() {
+  local team="$TEST_ROOT/project-team" one="$TEST_ROOT/project-one"
+  setup
+  mkdir -p "$team" "$one"
+  printf 'team-9 feat/x approved 1 of 2 steps accepted 0 agents running\n' > "$TEST_ROOT/tasks"
+  { printf '#devws-state\t1\n'; team_row dev-team "$team" team-9; } > "$(state_file)"
+  FIXTURE_UNAME=Darwin run_restore
+  [ ! -e "$TEST_ROOT/agentic.log" ] || fail "the team was opened without Docker"
+  grep -qx -- '-a Docker' "$TEST_ROOT/open.log" || fail "Docker Desktop was not started"
+  grep -q 'dev-team waits: Docker' "$TEST_ROOT/restore.err" ||
+    fail "the restore did not say the team waits: $(cat "$TEST_ROOT/restore.err")"
+
+  # The first save after the restore sees only the workspaces that are open.
+  printf 'dev-one\t%s\tclaude\tnvim\n' "$one" > "$TEST_ROOT/sessions"
+  write_panes dev-one "%editor-one|1|editor||$one" "%agent-one|2|agent||$one" "%terminal-one|3|terminal||$one"
+  FIXTURE_SESSIONS="$TEST_ROOT/sessions"
+  run_save
+  grep -q "^W${TAB}dev-team${TAB}$team${TAB}" "$(state_file)" ||
+    fail "the waiting team was dropped by a save: $(cat "$(state_file)")"
+  grep -q "^W${TAB}dev-one${TAB}" "$(state_file)" || fail "the open workspace was not saved"
+
+  : > "$TEST_ROOT/docker-up"
+  FIXTURE_OPEN_SESSIONS="dev-one"
+  run_restore
+  grep -q "$team" "$TEST_ROOT/agentic.log" || fail "the team did not come back once Docker answered"
+  grep -qx 'task resume team-9' "$TEST_ROOT/devagentics.log" || fail "its agents were not started again"
+}
+
+# On Linux the restore waits for the user's rootless Docker, starting nothing.
+test_restore_starts_nothing_for_docker_on_linux() {
+  local team="$TEST_ROOT/project-team"
+  setup
+  mkdir -p "$team"
+  printf 'team-9 feat/x approved 1 of 2 steps accepted 0 agents running\n' > "$TEST_ROOT/tasks"
+  { printf '#devws-state\t1\n'; team_row dev-team "$team" team-9; } > "$(state_file)"
+  FIXTURE_UNAME=Linux run_restore
+  [ ! -e "$TEST_ROOT/open.log" ] || fail "the restore ran open on Linux"
+  grep -q 'dev-team waits: Docker' "$TEST_ROOT/restore.err" || fail "the team does not wait"
+}
+
+# A waiting team is forgotten once its task is gone (archived), or when the
+# user closes it.
+test_a_closed_or_ended_team_is_forgotten() {
+  local team="$TEST_ROOT/project-team" one="$TEST_ROOT/project-one"
+  setup
+  mkdir -p "$team" "$one"
+  printf 'team-9 feat/x approved 1 of 2 steps accepted 0 agents running\n' > "$TEST_ROOT/tasks"
+  { printf '#devws-state\t1\n'; team_row dev-team "$team" team-9; } > "$(state_file)"
+  run_restore
+  printf 'dev-one\t%s\tclaude\tnvim\n' "$one" > "$TEST_ROOT/sessions"
+  write_panes dev-one "%editor-one|1|editor||$one" "%agent-one|2|agent||$one" "%terminal-one|3|terminal||$one"
+  FIXTURE_SESSIONS="$TEST_ROOT/sessions"
+
+  FIXTURE_OPEN_SESSIONS="dev-one"
+
+  run_devws_script save_state.sh --closing dev-team
+  ! grep -q "dev-team" "$(state_file)" || fail "a team the user closed was kept"
+  run_save
+  ! grep -q "dev-team" "$(state_file)" || fail "a closed team came back on the next save"
+
+  # Waiting again, then its task is archived: the next save forgets it.
+  { printf '#devws-state\t1\n'; team_row dev-team "$team" team-9; } > "$(state_file)"
+  run_restore
+  grep -q 'dev-team waits' "$TEST_ROOT/restore.err" || fail "the team does not wait"
+  : > "$TEST_ROOT/tasks"
+  run_save
+  ! grep -q "dev-team" "$(state_file)" || fail "a team whose task is gone was kept"
+
+  # And a restore says so.
+  { printf '#devws-state\t1\n'; team_row dev-team "$team" team-9; } > "$(state_file)"
+  run_restore
+  grep -q 'dev-team.*task team-9 is gone' "$TEST_ROOT/restore.err" ||
+    fail "the restore did not say the task is gone: $(cat "$TEST_ROOT/restore.err")"
+}
+
+# An agent team (devws agentic) is saved with its template and task; the
+# restore brings it back (test_restore_brings_a_team_back).
+test_an_agent_team_is_saved_with_its_task() {
   local team="$TEST_ROOT/project-team" one="$TEST_ROOT/project-one"
   setup
   mkdir -p "$team" "$one"
@@ -519,10 +685,43 @@ test_an_agent_team_is_saved_but_left_to_devagentics() {
   run_save
   : > "$TEST_ROOT/tmuxinator.log"
   run_restore
-  ! grep -q "project_root=$team" "$TEST_ROOT/tmuxinator.log" || fail "restore rebuilt the agent team"
+  ! grep -q "project_root=$team" "$TEST_ROOT/tmuxinator.log" || fail "restore rebuilt the agent team as a dev workspace"
   grep -q "project_root=$one" "$TEST_ROOT/tmuxinator.log" || fail "restore skipped the other workspace too"
-  grep -q "dev-team.*agent team.*team-9" "$TEST_ROOT/restore.err" || fail "restore did not say it left the team: $(cat "$TEST_ROOT/restore.err")"
-  ! grep -qx 'dev-team' "$TEST_ROOT/restore.out" || fail "restore reported the team as restored"
+}
+
+# The template builds picker, editor, agent and terminal, and the extras come
+# after the terminal; the saved layout gives its cells by pane order. So each
+# pane is first moved to the index it was saved at.
+test_restore_puts_panes_at_their_saved_indexes() {
+  local one="$TEST_ROOT/project-one"
+  setup
+  mkdir -p "$one"
+  {
+    printf '#devws-state\t1\n'
+    printf 'W\tdev-one\t%s\tclaude\tnvim\t1\tLAYOUT-ONE\n' "$one"
+    printf 'P\tdev-one\t1\tpicker\t%s\n' "$one"
+    printf 'P\tdev-one\t2\teditor\t%s\n' "$one"
+    printf 'P\tdev-one\t3\textra-agent\t%s\tclaude\n' "$one"
+    printf 'P\tdev-one\t4\tterminal\t%s\n' "$one"
+    printf 'P\tdev-one\t5\tagent\t%s\n' "$one"
+  } > "$(state_file)"
+  # As the template and the extra pane's split leave them.
+  write_panes dev-one \
+    "%picker|1||devws-picker|$one" \
+    "%editor|2|editor||$one" \
+    "%agent|3|agent||$one" \
+    "%terminal|4|terminal||$one" \
+    "%extra-agent|5|extra-agent||$one"
+  run_restore
+  grep -q 'swap-pane -d -s %extra-agent -t %agent' "$TEST_ROOT/tmux.log" ||
+    fail "the extra agent was not moved to its saved index: $(grep -E 'swap-pane|select-layout' "$TEST_ROOT/tmux.log" || true)"
+  [ "$(grep -c '^swap-pane' "$TEST_ROOT/tmux.log")" = 1 ] ||
+    fail "panes already in place were moved: $(grep swap-pane "$TEST_ROOT/tmux.log")"
+  swapped="$(grep -n '^swap-pane' "$TEST_ROOT/tmux.log" | cut -d: -f1)"
+  laid_out="$(grep -n '^select-layout' "$TEST_ROOT/tmux.log" | cut -d: -f1)"
+  [ -n "$laid_out" ] && [ "$swapped" -lt "$laid_out" ] || fail "the layout was applied before the panes were in order"
+  grep -q 'set-option -p -t %terminal @devws_role terminal' "$TEST_ROOT/tmux.log" ||
+    fail "the restored terminal was not marked as the terminal"
 }
 
 # The system workspace has no agent or editor: restore starts its template
@@ -587,7 +786,13 @@ test_restore_reopens_database_pane
 test_save_records_minimized_database
 test_restore_closes_picker
 test_tasks_and_team_panels_survive_a_restore
-test_an_agent_team_is_saved_but_left_to_devagentics
+test_an_agent_team_is_saved_with_its_task
+test_restore_brings_a_team_back
+test_restore_leaves_a_paused_team_paused
+test_a_team_waiting_for_docker_survives_saves
+test_restore_starts_nothing_for_docker_on_linux
+test_a_closed_or_ended_team_is_forgotten
+test_restore_puts_panes_at_their_saved_indexes
 test_the_system_workspace_is_restored
 
 printf 'Workspace state tests passed.\n'
