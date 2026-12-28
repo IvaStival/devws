@@ -2,7 +2,7 @@
 
 - **Date:** 27-12-2026
 - **Branch:** feat/fast-designer
-- **Status:** Executed (not committed yet; the end-to-end check is left)
+- **Status:** Executed in 76a5440 (the end-to-end check is left)
 
 ## Context
 
