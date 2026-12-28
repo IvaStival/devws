@@ -29,6 +29,12 @@ pub enum Choice {
     Deny,
     /// Takes a "sure?" back: the item's buttons again.
     Back,
+    /// A design round: asks which tries the user takes, by letter.
+    Take,
+    /// A design round: asks what the next round should change.
+    Again,
+    /// A design round's tries, each as a photo.
+    Tries,
 }
 
 impl Choice {
@@ -47,12 +53,18 @@ impl Choice {
             Choice::Allow => "Allowed",
             Choice::Deny => "Denied",
             Choice::Back => "Kept",
+            Choice::Take => "Taken",
+            Choice::Again => "Another round",
+            Choice::Tries => "Tries sent",
         }
     }
 
     /// It needs the user's words before it is done.
     pub fn asks_words(self) -> bool {
-        matches!(self, Choice::Note | Choice::Change)
+        matches!(
+            self,
+            Choice::Note | Choice::Change | Choice::Take | Choice::Again
+        )
     }
 }
 
@@ -111,6 +123,20 @@ pub fn item_text(item: &Item) -> String {
                 list("Expect", &card.expect),
                 list("The leader assumed", &card.assumed),
                 list("Not verified by the checks", &card.unverified),
+            )
+        }
+        Detail::Images(set) if set.direct => {
+            let tries: Vec<String> = set
+                .items
+                .iter()
+                .map(|item| format!("<b>{}</b> {}", escape(&item.id), escape(&item.note)))
+                .collect();
+            format!(
+                "🎨 <b>Round {} for {}</b>, by {}\n\n{}\n\n<i>Reply with what you think (keep B and E, try more…): the designer starts the next round. ✅ Take… when one is it.</i>",
+                set.round,
+                escape(&set.step),
+                escape(&set.agent),
+                tries.join("\n"),
             )
         }
         Detail::Images(set) => format!(
@@ -173,6 +199,13 @@ pub fn buttons(item: &Item) -> Vec<Vec<(&'static str, Choice)>> {
             ("✖ Don't approve", Choice::Reject),
         ]],
         Detail::Permission(_) => vec![vec![("✅ Allow", Choice::Allow), ("✖ Deny", Choice::Deny)]],
+        Detail::Images(set) if set.direct => vec![
+            vec![
+                ("✅ Take…", Choice::Take),
+                ("🔁 Another round…", Choice::Again),
+            ],
+            vec![("📷 Each try", Choice::Tries)],
+        ],
         Detail::Images(_) | Detail::Question(_) | Detail::Agent { .. } => vec![],
     }
 }

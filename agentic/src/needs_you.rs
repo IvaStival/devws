@@ -242,6 +242,9 @@ mod tests {
             comment: None,
             answered_at: None,
             withdrawn: None,
+            direct: false,
+            sheet: None,
+            example: None,
         }
     }
 

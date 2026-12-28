@@ -2235,6 +2235,8 @@ fn references_waiting_for_you_say_where_to_see_them() {
                 is_image: false,
             },
         ],
+        direct: false,
+        sheet: None,
     }];
     board.references_page = Some("http://127.0.0.1:13100/team/t/".into());
     let rows = entries(&board, View::Overview, false, &[], None);

@@ -381,14 +381,20 @@ mod tests {
         assert_eq!(summary["task"]["id"], "feat-x");
         assert_eq!(summary["task"]["approved"], false);
         assert_eq!(summary["plan"]["written"], false);
-        assert_eq!(summary["roles"][0]["name"], "executor");
-        assert_eq!(summary["roles"][0]["writes"], true);
-        assert_eq!(summary["roles"][0]["repo_access"], "order_scoped_write");
         assert_eq!(
-            summary["roles"][0]["permission_ceiling"],
-            "order_scoped_write"
+            summary["roles"][0]["name"], "designer",
+            "built in, listed by name"
         );
-        assert_eq!(summary["roles"][0]["approval_mode"], "auto");
+        let executor = summary["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|role| role["name"] == "executor")
+            .unwrap();
+        assert_eq!(executor["writes"], true);
+        assert_eq!(executor["repo_access"], "order_scoped_write");
+        assert_eq!(executor["permission_ceiling"], "order_scoped_write");
+        assert_eq!(executor["approval_mode"], "auto");
         assert_eq!(summary["agents"][0]["id"], "planner-1");
         assert_eq!(summary["agents"][0]["state"], "working");
         assert_eq!(summary["agents"][0]["order"], Value::Null);

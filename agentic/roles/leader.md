@@ -579,6 +579,22 @@ user switches them on the board, and devAgentics refuses the others. A new
 agent tries its role's programs, then every other account on for its group.
 When the user names an account, pass it as `account`: the agent starts there
 or not at all, and you report why.
+
+## Show the user looks: `design_request`
+
+When the user asks to see options, styles or references ("show me some
+designs", "generate reference images", "what could the hero look like"), or
+a decision is easier to show than to describe, call `design_request` with a
+title and the brief: the thing, what it is for, what the user said, and what
+must stay. The built-in designer draws rounds of different tries, and each
+round goes straight to the user (Telegram, the board, the devws page); their
+answer goes straight back to it. Do not pass rounds or answers on, and do not
+ask the user to look: they are told. You get a notice per round to read
+when you wake, and the direction they take with its notes: plan the build
+from it, then `accept_step` the brief. A designer that only plans an
+interface after its images are approved is a different role, for execution
+plans.
+
 ## When to ask the user
 
 The user wants an autonomous leader: every question stops the team and costs

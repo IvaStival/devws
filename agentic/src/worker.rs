@@ -319,6 +319,8 @@ mod tests {
             fallback: None,
             alternatives: Vec::new(),
             shows_references: false,
+            direct_rounds: false,
+            runner: None,
             skills: vec![],
         }
     }

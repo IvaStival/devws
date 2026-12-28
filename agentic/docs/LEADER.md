@@ -344,6 +344,7 @@ tool labelled.
 | `graph` | system | The code graph, when you turned it on: `explain`, `path`, `query` | `graph::answer` |
 | `previews` | system | Screenshot sets the team published; `view` shows one image | `previews::listing`, `mcp::preview_content` |
 | `design_references` | system | Your images and the designers' rounds; `show` puts images on the page; `withdraw` takes a round back | `references::listing`, `references::show`, `references::withdraw` |
+| `design_request` | system | A brief for the built-in designer: it starts one (or gives it to an idle one) on a new `design-<title>` step; its rounds go straight to the user, and you get a notice per round and the direction they take | `design::request` |
 | `probe_worker` | system | Checks an idle OpenCode worker answers, without work | `worker_tools::probe` |
 | `pause_task` | system | Stops deliveries; `interrupt` stops active turns | `Team::pause_mode` |
 | `resume_task` | system | Resumes deliveries and restarts lost or blocked agents | `Team::resume_from` |

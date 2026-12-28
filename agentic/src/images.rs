@@ -179,13 +179,20 @@ pub fn build(task: &Task, request: &BuildRequest) -> Result<Built> {
     fs::write(context.join("Dockerfile"), &request.dockerfile)?;
 
     let tag = format!("devws-runner/{}:{}", tag_part(&repo.name), request.name);
+    let mut built = docker_build(&tag, &config.id, &context, &folder.join("build.log"))?;
+    built.left_out = left_out;
+    Ok(built)
+}
+
+/// Builds `context` into `tag` on the user's rootless Docker, with the
+/// runner's caps and a time limit, its output in `log`.
+fn docker_build(tag: &str, task_id: &str, context: &Path, log: &Path) -> Result<Built> {
     let endpoint = runner::user_docker_endpoint()?;
-    let log = folder.join("build.log");
-    let file = fs::File::create(&log)?;
+    let file = fs::File::create(log)?;
     let mut child = runner::docker(&endpoint)
         // The classic builder takes memory and CPU caps; BuildKit does not.
         .env("DOCKER_BUILDKIT", "0")
-        .args(build_arguments(&tag, &config.id, &context))
+        .args(build_arguments(tag, task_id, context))
         .stdin(Stdio::null())
         .stdout(file.try_clone()?)
         .stderr(file)
@@ -206,19 +213,121 @@ pub fn build(task: &Task, request: &BuildRequest) -> Result<Built> {
     };
     let success = status.success() && !timed_out;
     let image = if success {
-        Some(image_id(&endpoint, &tag)?)
+        Some(image_id(&endpoint, tag)?)
     } else {
         None
     };
     Ok(Built {
         success,
         image,
-        tag,
+        tag: tag.to_string(),
         timed_out,
-        output: tail(&fs::read(&log)?),
-        log,
-        left_out,
+        output: tail(&fs::read(log)?),
+        log: log.to_path_buf(),
+        left_out: Vec::new(),
     })
+}
+
+/// The built-in designer's tools (roles/designer.md, `runner = "design"`).
+pub const DESIGN_DOCKERFILE: &str = include_str!("../runner/design.Dockerfile");
+
+/// The background run that builds the design image.
+const DESIGN_BUILD: &str = "image design";
+
+/// The design image's tag: its Dockerfile's hash, so a changed Dockerfile
+/// is a new image and an old one is never used.
+pub fn design_tag() -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(DESIGN_DOCKERFILE.as_bytes());
+    let short: String = hash
+        .iter()
+        .take(6)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("devws-runner/design:{short}")
+}
+
+/// The design image's ID, when it is built on this machine.
+pub fn design_image() -> Option<String> {
+    let endpoint = runner::user_docker_endpoint().ok()?;
+    image_id(&endpoint, &design_tag()).ok()
+}
+
+/// Starts building the design image in the background, unless it is built
+/// or being built: once per machine, the first time a team needs a designer.
+/// Answers whether it is ready now.
+pub fn ensure_design_image(task: &Task, command: &str) -> Result<bool> {
+    if design_image().is_some() {
+        return Ok(true);
+    }
+    if task.state()?.background_runs.contains_key(DESIGN_BUILD) {
+        return Ok(false);
+    }
+    crate::background::start(
+        task,
+        DESIGN_BUILD,
+        "the build of the designer's image",
+        "design_image_build",
+        serde_json::json!({}),
+        command,
+        None,
+    )?;
+    Ok(false)
+}
+
+/// Builds the design image (the background run `ensure_design_image`
+/// starts).
+pub fn build_design(task: &Task) -> Result<Built> {
+    let folder = task.dir().join("images").join("design");
+    let context = folder.join("context");
+    if context.exists() {
+        fs::remove_dir_all(&context)?;
+    }
+    fs::create_dir_all(&context)?;
+    fs::write(context.join("Dockerfile"), DESIGN_DOCKERFILE)?;
+    docker_build(
+        &design_tag(),
+        &task.config()?.id,
+        &context,
+        &folder.join("build.log"),
+    )
+}
+
+/// The end of the design image's build: the leader hears how it went, and
+/// every designer that it may draw now.
+pub fn finish_design(task: &Task, outcome: &Result<Built>) -> Result<()> {
+    let message = match outcome {
+        Ok(built) if built.success => {
+            task.transaction(|tx| {
+                let designers: Vec<String> = tx
+                    .state
+                    .agents
+                    .iter()
+                    .filter(|agent| agent.live && agent.role == crate::design::ROLE)
+                    .map(|agent| agent.id.clone())
+                    .collect();
+                for designer in designers {
+                    tx.state.say(
+                        &designer,
+                        "Your design image is ready: your commands (action=execute) run in it now. Draw your round.".to_string(),
+                    );
+                }
+                Ok(())
+            })?;
+            format!("The designer's image built: {}.", built.tag)
+        }
+        Ok(built) => {
+            let lines: Vec<&str> = built.output.lines().collect();
+            format!(
+                "The designer's image did not build{}. The end of its output:\n{}\nIts whole log: {}",
+                if built.timed_out { " in its time" } else { "" },
+                lines[lines.len().saturating_sub(FAILED_BUILD_LINES)..].join("\n"),
+                built.log.display()
+            )
+        }
+        Err(error) => format!("The designer's image could not be built: {error:#}"),
+    };
+    crate::background::finish(task, DESIGN_BUILD, message)
 }
 
 /// Writes `files`' committed files to `archive` (a tar, under its prefix)

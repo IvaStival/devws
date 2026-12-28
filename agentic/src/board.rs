@@ -20,6 +20,10 @@ pub struct ReferencesRow {
     pub agent: String,
     pub round: u32,
     pub items: Vec<ReferenceItem>,
+    /// A designer's round straight to the user: any answer goes, and its
+    /// contact sheet pops up once.
+    pub direct: bool,
+    pub sheet: Option<std::path::PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -48,6 +52,8 @@ fn references_rows(task: &Task, state: &crate::state::State) -> Vec<ReferencesRo
                     is_image: item.kind.is_image(),
                 })
                 .collect(),
+            direct: set.direct,
+            sheet: set.sheet.as_ref().map(|sheet| set.folder(task).join(sheet)),
         })
         .collect()
 }
@@ -1346,15 +1352,15 @@ pub(crate) mod tests {
         let names: Vec<_> = board.roles.iter().map(|role| role.name.as_str()).collect();
         assert_eq!(
             names,
-            ["leader", "planner", "tester", "executor"],
-            "by group"
+            ["leader", "designer", "planner", "tester", "executor"],
+            "by group: the built-in designer is a senior"
         );
-        let tester = &board.roles[2];
+        let tester = &board.roles[3];
         assert_eq!(tester.program, "codex");
         assert_eq!(tester.permissions, "read-only · read-only · on-request");
         assert_eq!(tester.description.as_deref(), Some("Runs the tests"));
         assert!(tester.agents.is_empty());
-        let running = &board.roles[1].agents[0];
+        let running = &board.roles[2].agents[0];
         assert_eq!(running.number, Some(1), "the first agent is key 1");
         assert_eq!(
             (running.id.as_str(), running.state),
@@ -1371,7 +1377,7 @@ pub(crate) mod tests {
         );
         assert_eq!(board.summary, "No plan yet. 1 working.");
         assert_eq!(
-            running.program, board.roles[1].program,
+            running.program, board.roles[2].program,
             "without a launch record, its role's program"
         );
 
@@ -1396,7 +1402,7 @@ pub(crate) mod tests {
         })
         .unwrap();
         let board = Board::build(&task, &devws, &roles, TeamUsage::default()).unwrap();
-        assert_eq!(board.roles[1].agents[0].program, "claude · sonnet · high");
+        assert_eq!(board.roles[2].agents[0].program, "claude · sonnet · high");
     }
 
     #[test]
@@ -1443,8 +1449,8 @@ pub(crate) mod tests {
         let defaults = |group: Group, account: &str| board.default_models[&group][account].clone();
         assert_eq!(
             defaults(Group::Senior, "claude"),
-            ["opus"],
-            "the planner names none: Claude's own"
+            ["claude-opus-5-6", "opus"],
+            "the built-in designer names Opus 5.6; the planner names none: Claude's own"
         );
         assert_eq!(
             defaults(Group::Senior, "codex"),
@@ -1535,7 +1541,12 @@ pub(crate) mod tests {
         usage.by_agent.insert(LEADER_NAME.into(), used(9000));
         let roles = Roles::load(&home, None).unwrap();
         let board = Board::build(&task, &devws, &roles, usage).unwrap();
-        let planner = &board.roles[1].agents[0];
+        let planner = &board
+            .roles
+            .iter()
+            .find(|role| role.name == "planner")
+            .unwrap()
+            .agents[0];
         assert_eq!(planner.usage.map(|usage| usage.input), Some(700));
         assert_eq!(planner.accepted, 2, "s1 and s2 are accepted");
         assert_eq!(planner.retries, 2, "s2 took three orders");
@@ -1762,7 +1773,12 @@ pub(crate) mod tests {
         .unwrap();
         let roles = Roles::load(&home, None).unwrap();
         let board = Board::build(&task, &devws, &roles, TeamUsage::default()).unwrap();
-        let row = &board.roles[1].agents[0];
+        let row = &board
+            .roles
+            .iter()
+            .find(|role| role.name == "planner")
+            .unwrap()
+            .agents[0];
         assert_eq!(row.now, None, "not told yet");
         assert_eq!(row.next, ["s1 add a file"]);
         assert_eq!(

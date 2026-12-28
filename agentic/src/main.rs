@@ -15,6 +15,7 @@ mod checks;
 mod code_access;
 mod context_limit;
 mod delegation;
+mod design;
 mod details_view;
 mod devws;
 mod executable;

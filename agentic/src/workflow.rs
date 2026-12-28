@@ -426,6 +426,16 @@ pub fn call(task: &Task, action: &str, input: &Value) -> Result<Value> {
             crate::images::finish_background(task, &request.name, &outcome)?;
             Ok(serde_json::to_value(outcome?)?)
         }
+        // Started by images::ensure_design_image, never by the leader.
+        "design_image_build" => {
+            ensure!(
+                input["background"] == json!(true),
+                "the designer's image builds on its own when a designer needs it"
+            );
+            let outcome = crate::images::build_design(task);
+            crate::images::finish_design(task, &outcome)?;
+            Ok(serde_json::to_value(outcome?)?)
+        }
         "image_check" => crate::images::check(task, input),
         "recover_turn" => {
             let agent = input["agent"].as_str().context("agent required")?;
@@ -1341,6 +1351,7 @@ mod tests {
                 lost: false,
                 usage: None,
                 shows_references: false,
+                direct_rounds: false,
                 paired: false,
             });
             Ok(())

@@ -684,6 +684,36 @@ impl ReferencesPicker {
                     item.id
                 ));
             }
+            KeyCode::Char('s') if self.row.direct => {
+                // A designer's round takes any answer: the tries the user
+                // marked, and their words; a comment on an unmarked try
+                // goes in the note, named by its letter.
+                let mut words: Vec<String> = Vec::new();
+                if !self.round_note.is_empty() {
+                    words.push(self.round_note.clone());
+                }
+                for item in &self.row.items {
+                    if let Some(comment) = self.comments.get(&item.id)
+                        && !self.verdicts.contains_key(&item.id)
+                    {
+                        words.push(format!("{}: {comment}", item.id));
+                    }
+                }
+                if self.verdicts.is_empty() && words.is_empty() {
+                    self.note = Some(
+                        "Say something first: a: approve the one you take, n: a note for the next round."
+                            .into(),
+                    );
+                    return None;
+                }
+                let answers = self
+                    .verdicts
+                    .iter()
+                    .map(|(id, verdict)| (id.clone(), (*verdict, self.comments.get(id).cloned())))
+                    .collect();
+                let note = Some(words.join("\n")).filter(|note| !note.is_empty());
+                return Some(Action::SendReferences(self.row.step.clone(), answers, note));
+            }
             KeyCode::Char('s') if self.verdicts.len() == count => {
                 let answers = self
                     .verdicts
@@ -729,7 +759,11 @@ impl ReferencesPicker {
                 bold,
             ),
             Line::styled(
-                "Nothing is planned until you approve them.",
+                if self.row.direct {
+                    "Approve the one you take, or just write a note: the designer starts the next round."
+                } else {
+                    "Nothing is planned until you approve them."
+                },
                 Style::new().fg(Color::Yellow),
             ),
             Line::raw(""),
@@ -1894,6 +1928,28 @@ impl ActivityReader {
     }
 }
 
+/// The contact sheets of designers' rounds not popped up yet, each once:
+/// `seen` remembers the rounds already shown.
+fn new_sheets(
+    seen: &mut std::collections::BTreeSet<(String, u32)>,
+    rows: &[crate::board::ReferencesRow],
+) -> Vec<(std::path::PathBuf, String)> {
+    rows.iter()
+        .filter(|row| row.direct)
+        .filter_map(|row| Some((row, row.sheet.clone()?)))
+        .filter(|(row, _)| seen.insert((row.step.clone(), row.round)))
+        .map(|(row, sheet)| {
+            (
+                sheet,
+                format!(
+                    "{}'s round {} for {}: answer it with i, then its row",
+                    row.agent, row.round, row.step
+                ),
+            )
+        })
+        .collect()
+}
+
 fn show(
     task: &Task,
     devws: &dyn Devws,
@@ -1950,6 +2006,7 @@ fn screen_loop(
     let mut refreshed = Instant::now();
     let mut ui = Interaction::new(view);
     let mut local_problem = None;
+    let mut sheets_shown = std::collections::BTreeSet::new();
     let mut activity = ActivityReader::default();
     let mut entries = Vec::new();
     let mut entries_dirty = true;
@@ -1979,6 +2036,14 @@ fn screen_loop(
                     }
                     board = fresh;
                     local_problem = None;
+                    // A designer's round pops up once, over the panels.
+                    if std::env::var_os("TMUX").is_some() {
+                        for (sheet, caption) in new_sheets(&mut sheets_shown, &board.references) {
+                            if let Err(error) = crate::terminal_image::show(&sheet, &caption) {
+                                local_problem = Some(format!("{error:#}"));
+                            }
+                        }
+                    }
                 }
                 Some(Err(failure)) => local_problem = Some(failure),
                 None => {}
@@ -2267,10 +2332,15 @@ fn screen_loop(
                                 )
                             })
                             .collect();
+                        let to = if crate::references::is_direct(task, &step) {
+                            "the designer"
+                        } else {
+                            "the leader"
+                        };
                         crate::references::answer(task, &step, &answers, round_note.as_deref()).map(
                             |_| {
                                 local_problem =
-                                    Some(format!("Your answer on {step} went to the leader."));
+                                    Some(format!("Your answer on {step} went to {to}."));
                                 entries_dirty = true;
                                 loader.refresh();
                                 refreshed = Instant::now() - REFRESH;
@@ -3408,6 +3478,8 @@ mod tests {
                 file: "/x/r1.png".into(),
                 is_image: true,
             }],
+            direct: false,
+            sheet: None,
         };
         board.references = vec![row.clone()];
         let entries = board_view::entries(&board, View::Overview, false, &[], None);
@@ -3680,6 +3752,89 @@ mod tests {
     }
 
     #[test]
+    fn a_designers_round_pops_its_sheet_up_once() {
+        let row = |round: u32, direct: bool| crate::board::ReferencesRow {
+            step: "design-look".into(),
+            agent: "designer-1".into(),
+            round,
+            items: Vec::new(),
+            direct,
+            sheet: Some(format!("/x/{round}/sheet.png").into()),
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        let shown = new_sheets(&mut seen, &[row(1, true)]);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].0, std::path::PathBuf::from("/x/1/sheet.png"));
+        assert!(shown[0].1.contains("round 1 for design-look"));
+        assert!(new_sheets(&mut seen, &[row(1, true)]).is_empty(), "once");
+        assert_eq!(
+            new_sheets(&mut seen, &[row(2, true)]).len(),
+            1,
+            "the next round"
+        );
+        assert!(
+            new_sheets(&mut seen, &[row(3, false)]).is_empty(),
+            "a planner's references do not pop up"
+        );
+    }
+
+    #[test]
+    fn a_designers_round_takes_any_answer_and_folds_loose_comments_into_the_note() {
+        use crate::references::Verdict;
+        let item = |id: &str| crate::board::ReferenceItem {
+            id: id.into(),
+            note: format!("try {id}"),
+            file: format!("/x/{id}.png").into(),
+            is_image: true,
+        };
+        let row = crate::board::ReferencesRow {
+            step: "design-look".into(),
+            agent: "designer-1".into(),
+            round: 2,
+            items: vec![item("K"), item("L"), item("M")],
+            direct: true,
+            sheet: Some("/x/sheet.png".into()),
+        };
+        let mut menu = ReferencesPicker::new(row);
+        assert!(
+            menu.content()
+                .contains("the designer starts the next round"),
+            "{}",
+            menu.content()
+        );
+        assert_eq!(menu.key(KeyCode::Char('s')), None, "nothing said yet");
+        assert!(menu.content().contains("Say something first"));
+
+        // A comment on L alone, no verdict: it goes in the note.
+        menu.key(KeyCode::Char('j'));
+        menu.key(KeyCode::Char('c'));
+        for character in "more like it".chars() {
+            menu.key(KeyCode::Char(character));
+        }
+        menu.key(KeyCode::Enter);
+        assert_eq!(
+            menu.key(KeyCode::Char('s')),
+            Some(Action::SendReferences(
+                "design-look".into(),
+                BTreeMap::new(),
+                Some("L: more like it".into())
+            ))
+        );
+
+        // Approving M takes it.
+        menu.key(KeyCode::Char('j'));
+        menu.key(KeyCode::Char('a'));
+        assert_eq!(
+            menu.key(KeyCode::Char('s')),
+            Some(Action::SendReferences(
+                "design-look".into(),
+                BTreeMap::from([("M".into(), (Verdict::Approved, None))]),
+                Some("L: more like it".into())
+            ))
+        );
+    }
+
+    #[test]
     fn the_answer_menu_takes_a_verdict_and_a_comment_per_image_and_a_note() {
         use crate::references::Verdict;
         let row = crate::board::ReferencesRow {
@@ -3700,6 +3855,8 @@ mod tests {
                     is_image: false,
                 },
             ],
+            direct: false,
+            sheet: None,
         };
         let mut menu = ReferencesPicker::new(row);
         let content = menu.content();

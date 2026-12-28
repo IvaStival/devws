@@ -1559,6 +1559,7 @@ pub(crate) mod tests {
                 lost: false,
                 usage: None,
                 shows_references: false,
+                direct_rounds: false,
                 paired: false,
             });
             tx.state.steps.push(Step {

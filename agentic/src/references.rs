@@ -14,8 +14,9 @@ use std::path::{Path, PathBuf};
 
 /// The most a reference file may weigh.
 const MAX_BYTES: u64 = 10 * 1024 * 1024;
-/// The most references a round may show.
-const MAX_PER_ROUND: usize = 8;
+/// The most references a round may show: a designer's quick round of
+/// different looks runs to about a dozen.
+const MAX_PER_ROUND: usize = 12;
 /// Where a read-only worker's scratch folder is mounted in its container.
 const SCRATCH_MOUNT: &str = "/scratch";
 
@@ -146,6 +147,16 @@ pub struct ReferenceSet {
     /// Why it was withdrawn, when it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub withdrawn: Option<String>,
+    /// Shown straight to the user, its tries named by letters, answered
+    /// quickly (the built-in designer's rounds).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub direct: bool,
+    /// The designer's contact sheet of the whole round, in its folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sheet: Option<String>,
+    /// An image the user gave with a quick answer, in its folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub example: Option<Example>,
 }
 
 impl ReferenceSet {
@@ -199,9 +210,10 @@ pub fn waits_for_user(state: &State, agent: &str) -> bool {
 
 /// Why a planner's plan for `step` must wait, if its role shows references.
 pub fn plan_refusal(state: &State, agent: &str, step: &str) -> Option<String> {
+    // A direct designer's brief has no plan: its approved round is the result.
     let shows = state
         .agent(agent)
-        .is_some_and(|agent| agent.shows_references);
+        .is_some_and(|agent| agent.shows_references && !agent.direct_rounds);
     if !shows || approved_for(state, step).is_some() {
         return None;
     }
@@ -272,6 +284,35 @@ pub(crate) fn scratch_folder(task: &Task, agent: &str) -> PathBuf {
     task.dir().join("workers").join(agent).join("scratch")
 }
 
+fn new_round(step: &str, agent: &str, round: u32, direct: bool) -> ReferenceSet {
+    ReferenceSet {
+        step: step.to_string(),
+        agent: agent.to_string(),
+        round,
+        status: SetStatus::Drafting,
+        items: Vec::new(),
+        comment: None,
+        answered_at: None,
+        withdrawn: None,
+        direct,
+        sheet: None,
+        example: None,
+    }
+}
+
+/// A direct round's name for its `index`-th try of the step: A…Z, then
+/// AA, AB…
+fn letter(index: usize) -> String {
+    let mut name = String::new();
+    let mut rest = index + 1;
+    while rest > 0 {
+        rest -= 1;
+        name.insert(0, char::from(b'A' + (rest % 26) as u8));
+        rest /= 26;
+    }
+    name
+}
+
 /// Adds an image to the round an agent is drafting for its order's step.
 /// Any agent may show the user what it made; only a role that shows
 /// references waits for the approval before it plans. The file is copied,
@@ -288,39 +329,44 @@ pub fn add(task: &Task, agent: &str, file: &Path, note: &str) -> Result<String> 
             .open_order_of(agent)
             .map(|order| order.step.clone())
             .context("references are for the step of your open order")?;
+        let direct = tx
+            .state
+            .agent(agent)
+            .is_some_and(|found| found.direct_rounds);
+        // Telegram and the terminal show pictures only.
+        ensure!(
+            !direct || kind.is_picture(),
+            "{} is not a picture: render it to a PNG first (Chrome headless or cairosvg in your /scratch), then add the PNG",
+            file.display()
+        );
         let round = match latest(&tx.state, &step).map(|set| (set.status, set.round)) {
             Some((SetStatus::Drafting, round)) => round,
             Some((SetStatus::Waiting, _)) => bail!("the user has not answered your references yet"),
+            Some((SetStatus::Approved, _)) if direct => {
+                bail!("the user approved a direction for {step}: write it down and report your order done")
+            }
             Some((SetStatus::Approved, _)) => {
                 bail!("the user approved references for {step}: write your plan")
             }
             Some((SetStatus::Rejected | SetStatus::Withdrawn, round)) => {
-                tx.state.references.push(ReferenceSet {
-                    step: step.clone(),
-                    agent: agent.to_string(),
-                    round: round + 1,
-                    status: SetStatus::Drafting,
-                    items: Vec::new(),
-                    comment: None,
-                    answered_at: None,
-                    withdrawn: None,
-                });
+                tx.state
+                    .references
+                    .push(new_round(&step, agent, round + 1, direct));
                 round + 1
             }
             None => {
-                tx.state.references.push(ReferenceSet {
-                    step: step.clone(),
-                    agent: agent.to_string(),
-                    round: 1,
-                    status: SetStatus::Drafting,
-                    items: Vec::new(),
-                    comment: None,
-                    answered_at: None,
-                    withdrawn: None,
-                });
+                tx.state.references.push(new_round(&step, agent, 1, direct));
                 1
             }
         };
+        // A direct round's tries go on from the letters of the rounds before.
+        let earlier: usize = tx
+            .state
+            .references
+            .iter()
+            .filter(|set| set.step == step && set.round < round)
+            .map(|set| set.items.len())
+            .sum();
         let set = tx
             .state
             .references
@@ -331,7 +377,11 @@ pub fn add(task: &Task, agent: &str, file: &Path, note: &str) -> Result<String> 
             set.items.len() < MAX_PER_ROUND,
             "a round shows at most {MAX_PER_ROUND} references"
         );
-        let id = format!("r{}", set.items.len() + 1);
+        let id = if set.direct {
+            letter(earlier + set.items.len())
+        } else {
+            format!("r{}", set.items.len() + 1)
+        };
         let name = format!("{id}.{}", kind.extension());
         write_file(&round_folder(task, &step, round), &name, &bytes)?;
         set.items.push(Reference {
@@ -367,8 +417,31 @@ pub fn tell_the_user(task_id: &str, made_by: &str, count: usize, step: &str) -> 
 }
 
 /// Shows the drafted round to the user, and tells the leader.
+#[cfg(test)]
 pub fn submit(task: &Task, agent: &str) -> Result<(String, usize)> {
+    submit_with_sheet(task, agent, None)
+}
+
+/// `submit`, keeping the designer's contact sheet of the round (a picture of
+/// all its tries, labelled) for the places that show one image first. A
+/// direct round goes to the user as it is: the leader is only informed.
+pub fn submit_with_sheet(
+    task: &Task,
+    agent: &str,
+    sheet: Option<&Path>,
+) -> Result<(String, usize)> {
     let task_id = task.config()?.id;
+    let sheet = match sheet {
+        Some(path) => {
+            let (bytes, kind) = read_reference(path)?;
+            ensure!(
+                kind.is_picture(),
+                "the contact sheet must be a PNG, JPEG or WebP picture"
+            );
+            Some((bytes, kind))
+        }
+        None => None,
+    };
     task.transaction(|tx| {
         let step = tx
             .state
@@ -387,10 +460,28 @@ pub fn submit(task: &Task, agent: &str) -> Result<(String, usize)> {
             !set.items.is_empty(),
             "add your references first (references_add)"
         );
+        if let Some((bytes, kind)) = &sheet {
+            let name = format!("sheet.{}", kind.extension());
+            write_file(&set.folder(task), &name, bytes)?;
+            set.sheet = Some(name);
+        }
         set.status = SetStatus::Waiting;
-        let (round, count) = (set.round, set.items.len());
-        tx.state
-            .say(LEADER, tell_the_user(&task_id, agent, count, &step));
+        let (round, count, direct) = (set.round, set.items.len(), set.direct);
+        if direct {
+            let letters = match (set.items.first(), set.items.last()) {
+                (Some(first), Some(last)) if first.id != last.id => {
+                    format!("{}–{}", first.id, last.id)
+                }
+                (Some(only), _) => only.id.clone(),
+                _ => String::new(),
+            };
+            tx.state.notify(format!(
+                "{agent}'s round {round} for {step} ({letters}) waits for the user, who answers it directly; nothing to do."
+            ));
+        } else {
+            tx.state
+                .say(LEADER, tell_the_user(&task_id, agent, count, &step));
+        }
         tx.log(
             LogKind::Plan,
             Some(agent),
@@ -468,6 +559,9 @@ pub fn show(task: &Task, step: &str, images: &[(PathBuf, String)]) -> Result<u32
             comment: None,
             answered_at: None,
             withdrawn: None,
+            direct: false,
+            sheet: None,
+            example: None,
         });
         tx.log(
             LogKind::Plan,
@@ -591,6 +685,8 @@ pub fn answer(
                 "{step} has no reference {id}"
             );
         }
+        // A direct round is answered quickly: the tries the user says nothing
+        // about keep no verdict.
         let missing: Vec<&str> = set
             .items
             .iter()
@@ -598,13 +694,15 @@ pub fn answer(
             .map(|item| item.id.as_str())
             .collect();
         ensure!(
-            missing.is_empty(),
+            set.direct || missing.is_empty(),
             "approve or reject every reference: {} not answered",
             missing.join(", ")
         );
         let folder = set.folder(task);
         for item in &mut set.items {
-            let answer = &answers[&item.id];
+            let Some(answer) = answers.get(&item.id) else {
+                continue;
+            };
             item.verdict = Some(answer.verdict);
             item.comment = answer
                 .comment
@@ -618,47 +716,194 @@ pub fn answer(
                 item.example = Some(Example { file, kind: *kind });
             }
         }
-        set.answered_at = Some(crate::log::now());
         set.comment = comment
             .map(str::trim)
             .filter(|text| !text.is_empty())
             .map(str::to_string);
-        let approved = set
-            .items
-            .iter()
-            .any(|item| item.verdict == Some(Verdict::Approved));
-        set.status = if approved {
-            SetStatus::Approved
-        } else {
-            SetStatus::Rejected
-        };
-        let (status, agent, round) = (set.status, set.agent.clone(), set.round);
-        let told = told_designer(set);
-        tx.state.say(&agent, told);
-        if agent != LEADER {
-            tx.state.say(
-                LEADER,
-                format!(
-                    "The user {} {agent}'s design references for step {step} (round {round}).",
-                    if approved {
-                        "approved"
-                    } else {
-                        "rejected all of"
-                    }
-                ),
-            );
+        let answered = conclude(set);
+        tx.state.say(&answered.agent, answered.designer);
+        if let Some(leader) = answered.leader {
+            tx.state.say(LEADER, leader);
         }
         tx.log(
             LogKind::Plan,
-            Some(&agent),
+            Some(&answered.agent),
             Some(step),
-            &format!(
-                "the user answered the design references (round {round}): {}",
-                if approved { "approved" } else { "rejected" }
-            ),
+            &answered.log,
         );
-        Ok(status)
+        Ok(answered.status)
     })
+}
+
+/// The user's quick answer to a direct round: their words, the tries they
+/// take (none: another round), and an image of theirs.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QuickAnswer {
+    pub comment: String,
+    /// Letters, in any case. One or more closes the brief.
+    pub approve: Vec<String>,
+    pub example: Option<Vec<u8>>,
+}
+
+/// Answers a waiting round in a few words, as the user would say them to
+/// the designer: nothing has to be said about each try.
+pub fn quick_answer(task: &Task, step: &str, quick: &QuickAnswer) -> Result<SetStatus> {
+    let example = match quick.example.as_ref().filter(|bytes| !bytes.is_empty()) {
+        Some(bytes) => {
+            ensure!(
+                bytes.len() as u64 <= MAX_BYTES,
+                "your image is more than {} MB",
+                MAX_BYTES / (1024 * 1024)
+            );
+            let kind = FileKind::of(bytes)
+                .filter(|kind| kind.is_image())
+                .context("your image is not a PNG, JPEG, WebP or SVG image")?;
+            Some((bytes, kind))
+        }
+        None => None,
+    };
+    let comment = quick.comment.trim();
+    let approve: Vec<String> = quick
+        .approve
+        .iter()
+        .map(|letter| letter.trim().to_uppercase())
+        .filter(|letter| !letter.is_empty())
+        .collect();
+    ensure!(
+        !comment.is_empty() || !approve.is_empty() || example.is_some(),
+        "say what you think of the round, or take one of its tries"
+    );
+    task.transaction(|tx| {
+        let set = tx
+            .state
+            .references
+            .iter_mut()
+            .filter(|set| set.step == step)
+            .max_by_key(|set| set.round)
+            .filter(|set| set.status == SetStatus::Waiting)
+            .with_context(|| format!("no round waits for an answer on {step}"))?;
+        for letter in &approve {
+            ensure!(
+                set.items.iter().any(|item| &item.id == letter),
+                "round {} of {step} has no try {letter}",
+                set.round
+            );
+        }
+        for item in &mut set.items {
+            if approve.contains(&item.id) {
+                item.verdict = Some(Verdict::Approved);
+            }
+        }
+        if let Some((bytes, kind)) = example {
+            let file = format!("example.{}", kind.extension());
+            write_file(&set.folder(task), &file, bytes)?;
+            set.example = Some(Example { file, kind });
+        }
+        set.comment = (!comment.is_empty()).then(|| comment.to_string());
+        let answered = conclude(set);
+        tx.state.say(&answered.agent, answered.designer);
+        if let Some(leader) = answered.leader {
+            tx.state.say(LEADER, leader);
+        }
+        tx.log(
+            LogKind::Plan,
+            Some(&answered.agent),
+            Some(step),
+            &answered.log,
+        );
+        Ok(answered.status)
+    })
+}
+
+/// `step`'s latest round is a designer's, answered straight to it.
+pub fn is_direct(task: &Task, step: &str) -> bool {
+    task.state()
+        .is_ok_and(|state| latest(&state, step).is_some_and(|set| set.direct))
+}
+
+/// The tries of `set` that `words` start with ("C, with darker blacks"
+/// takes C; "B and E" takes both), in the round's order. Only the opening
+/// letters count, so an "a" later in the words never takes try A.
+pub fn letters_in(set: &ReferenceSet, words: &str) -> Vec<String> {
+    let mut named: Vec<String> = Vec::new();
+    for word in words
+        .split(|character: char| !character.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+    {
+        let upper = word.to_ascii_uppercase();
+        if set.items.iter().any(|item| item.id == upper) {
+            named.push(upper);
+        } else if !matches!(upper.as_str(), "AND" | "OR" | "E" | "Y") {
+            break;
+        }
+    }
+    set.items
+        .iter()
+        .filter(|item| named.contains(&item.id))
+        .map(|item| item.id.clone())
+        .collect()
+}
+
+/// What an answered round becomes, and who is told what.
+struct Answered {
+    status: SetStatus,
+    agent: String,
+    designer: String,
+    /// None when the leader needs not hear it: a direct round going on.
+    leader: Option<String>,
+    log: String,
+}
+
+/// Closes an answered round: approved when the user took at least one
+/// try, else rejected (the designer shows another round).
+fn conclude(set: &mut ReferenceSet) -> Answered {
+    set.answered_at = Some(crate::log::now());
+    let approved: Vec<String> = set
+        .items
+        .iter()
+        .filter(|item| item.verdict == Some(Verdict::Approved))
+        .map(|item| item.id.clone())
+        .collect();
+    set.status = if approved.is_empty() {
+        SetStatus::Rejected
+    } else {
+        SetStatus::Approved
+    };
+    let (step, agent, round) = (set.step.clone(), set.agent.clone(), set.round);
+    let leader = if agent == LEADER {
+        None
+    } else if set.direct {
+        (!approved.is_empty()).then(|| {
+            format!(
+                "The user approved {} for {step} ({agent}'s round {round}). It writes the direction down and reports; plan the build from it.\n{}",
+                approved.join(", "),
+                plan_section(set)
+            )
+        })
+    } else {
+        Some(format!(
+            "The user {} {agent}'s design references for step {step} (round {round}).",
+            if approved.is_empty() {
+                "rejected all of"
+            } else {
+                "approved"
+            }
+        ))
+    };
+    Answered {
+        status: set.status,
+        designer: told_designer(set),
+        leader,
+        log: format!(
+            "the user answered the design references (round {round}): {}",
+            if approved.is_empty() {
+                "rejected".to_string()
+            } else {
+                format!("approved {}", approved.join(", "))
+            }
+        ),
+        agent,
+    }
 }
 
 fn verdict_word(verdict: Option<Verdict>) -> &'static str {
@@ -667,6 +912,56 @@ fn verdict_word(verdict: Option<Verdict>) -> &'static str {
         Some(Verdict::Rejected) => "rejected",
         None => "not answered",
     }
+}
+
+/// What a designer does next on `step`, from its rounds.
+fn next_for(state: &State, agent: &str, step: Option<&str>) -> String {
+    let direct = state.agent(agent).is_some_and(|found| found.direct_rounds);
+    let Some(step) = step else {
+        return "you have no open order".to_string();
+    };
+    if !direct {
+        return plan_refusal(state, agent, step)
+            .unwrap_or_else(|| "write your plan from the approved references".to_string());
+    }
+    match latest(state, step).map(|set| set.status) {
+        Some(SetStatus::Waiting) => "the user has your round: end your turn; their answer is typed into you".to_string(),
+        Some(SetStatus::Approved) => "the user took a direction: write it down in your report and report your order done".to_string(),
+        Some(SetStatus::Drafting) => "add your other tries, then references_submit with your contact sheet".to_string(),
+        _ => "draw a round of 8–12 different tries (references_add each, then references_submit with a contact sheet)".to_string(),
+    }
+}
+
+/// A direct round's answer, in the user's words, and what comes next: the
+/// next round at once, or the approved direction written down.
+fn told_direct_designer(set: &ReferenceSet) -> String {
+    let mut lines = vec![format!(
+        "The user answered your round {} for {}:",
+        set.round, set.step
+    )];
+    lines.extend(
+        set.items
+            .iter()
+            .filter(|item| {
+                item.verdict.is_some() || item.comment.is_some() || item.example.is_some()
+            })
+            .map(|item| item_line(set, item)),
+    );
+    if let Some(comment) = &set.comment {
+        lines.push(format!("Their words: \"{comment}\""));
+    }
+    if set.example.is_some() {
+        lines.push(format!(
+            "With an image of theirs showing what they mean: {}/{}/example (references_status copies it to your /scratch).",
+            set.step, set.round
+        ));
+    }
+    lines.push(if set.status == SetStatus::Approved {
+        "They took a direction. Write it down for the builders in your report: what it is, its colours, shapes, type and materials, and what to keep from their words. Then report your order done.".to_string()
+    } else {
+        "Nothing taken yet: start the next round now, built from their words (references_add, then references_submit). Its letters go on from this round's.".to_string()
+    });
+    lines.join("\n")
 }
 
 fn item_line(set: &ReferenceSet, item: &Reference) -> String {
@@ -691,6 +986,9 @@ fn item_line(set: &ReferenceSet, item: &Reference) -> String {
 }
 
 fn told_designer(set: &ReferenceSet) -> String {
+    if set.direct {
+        return told_direct_designer(set);
+    }
     let mut lines = vec![format!(
         "The user answered your design references for step {} (round {}):",
         set.step, set.round
@@ -1046,6 +1344,19 @@ pub fn worker_status(task: &Task, agent: &str) -> Result<serde_json::Value> {
     // The images the user attached to their answers, where it can open them.
     let mut examples = Vec::new();
     for set in &rounds {
+        // The image they gave with a quick answer, about the whole round.
+        if let Some(attached) = &set.example {
+            let name = format!("{}-{}-{}", set.step, set.round, attached.file);
+            std::fs::create_dir_all(&folder)?;
+            std::fs::copy(set.folder(task).join(&attached.file), folder.join(&name))
+                .with_context(|| format!("copying the user's image for round {}", set.round))?;
+            examples.push(serde_json::json!({
+                "for": format!("{}/{}", set.step, set.round),
+                "file": format!("{SCRATCH_MOUNT}/references/{name}"),
+                "on_this_machine": folder.join(&name),
+                "their_comment": set.comment,
+            }));
+        }
         for item in &set.items {
             let Some(attached) = &item.example else {
                 continue;
@@ -1067,8 +1378,7 @@ pub fn worker_status(task: &Task, agent: &str) -> Result<serde_json::Value> {
         "user_examples": examples,
         "step": step,
         "rounds": rounds,
-        "next": step.as_deref().and_then(|step| plan_refusal(&state, agent, step))
-            .unwrap_or_else(|| "write your plan from the approved references".to_string()),
+        "next": next_for(&state, agent, step.as_deref()),
     }))
 }
 
@@ -1097,6 +1407,7 @@ pub(crate) mod tests {
             lost: false,
             usage: None,
             shows_references: true,
+            direct_rounds: false,
             paired: false,
         }
     }
@@ -1316,7 +1627,7 @@ pub(crate) mod tests {
         let error = add(&task, "designer-1", &scratch_png(&task, "z.png"), "n")
             .unwrap_err()
             .to_string();
-        assert!(error.contains("at most 8"), "{error}");
+        assert!(error.contains("at most 12"), "{error}");
 
         task.transaction(|tx| {
             tx.state.orders[0].status = OrderStatus::Closed;
@@ -1604,5 +1915,217 @@ pub(crate) mod tests {
         assert!(!user_folder(&task).join("u2.png").exists());
         assert_eq!(give(&task, &image, "c").unwrap(), "u3");
         assert!(remove_given(&task, "u9").is_err());
+    }
+
+    /// The built-in designer's rounds go straight to the user: no plan
+    /// step, letters for its tries, and the leader only informed.
+    fn direct_designer() -> (tempfile::TempDir, Task) {
+        let (dir, task) = task_with_designer();
+        task.transaction(|tx| {
+            tx.state.agents[0].direct_rounds = true;
+            tx.state.orders[0].step = "design-look".into();
+            Ok(())
+        })
+        .unwrap();
+        (dir, task)
+    }
+
+    fn told(task: &Task, to: &str) -> Vec<String> {
+        task.state()
+            .unwrap()
+            .queue
+            .iter()
+            .filter(|message| message.to == to)
+            .map(|message| message.text.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_direct_round_names_its_tries_by_letters_across_rounds() {
+        let (_dir, task) = direct_designer();
+        let png = scratch_png(&task, "a.png");
+        assert_eq!(add(&task, "designer-1", &png, "ink").unwrap(), "A");
+        assert_eq!(add(&task, "designer-1", &png, "pixel").unwrap(), "B");
+        submit(&task, "designer-1").unwrap();
+        quick_answer(
+            &task,
+            "design-look",
+            &QuickAnswer {
+                comment: "keep B, try more".into(),
+                ..QuickAnswer::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(add(&task, "designer-1", &png, "clay").unwrap(), "C");
+        let state = task.state().unwrap();
+        let round = latest(&state, "design-look").unwrap();
+        assert_eq!((round.round, round.items[0].file.as_str()), (2, "C.png"));
+    }
+
+    #[test]
+    fn a_direct_round_goes_to_the_user_and_only_informs_the_leader() {
+        let (_dir, task) = direct_designer();
+        let png = scratch_png(&task, "a.png");
+        add(&task, "designer-1", &png, "ink").unwrap();
+        add(&task, "designer-1", &png, "pixel").unwrap();
+        submit(&task, "designer-1").unwrap();
+        let state = task.state().unwrap();
+        assert!(waits_for_user(&state, "designer-1"));
+        let leader = state
+            .queue
+            .iter()
+            .filter(|message| message.to == LEADER)
+            .collect::<Vec<_>>();
+        assert_eq!(leader.len(), 1, "{leader:?}");
+        assert_eq!(leader[0].route, crate::state::Route::Notice);
+        assert!(
+            leader[0]
+                .text
+                .contains("designer-1's round 1 for design-look (A–B) waits for the user"),
+            "{}",
+            leader[0].text
+        );
+        assert_eq!(plan_refusal(&state, "designer-1", "design-look"), None);
+    }
+
+    #[test]
+    fn the_boards_answer_with_only_a_note_sends_the_designer_on() {
+        let (_dir, task) = direct_designer();
+        let png = scratch_png(&task, "a.png");
+        add(&task, "designer-1", &png, "ink").unwrap();
+        add(&task, "designer-1", &png, "pixel").unwrap();
+        submit(&task, "designer-1").unwrap();
+        let status = answer(
+            &task,
+            "design-look",
+            &BTreeMap::new(),
+            Some("B: more like it"),
+        )
+        .unwrap();
+        assert_eq!(status, SetStatus::Rejected);
+        let designer = told(&task, "designer-1").join("\n");
+        assert!(designer.contains("\"B: more like it\""), "{designer}");
+        assert!(designer.contains("start the next round now"), "{designer}");
+    }
+
+    #[test]
+    fn letters_in_the_users_words_name_the_tries_they_take() {
+        let (_dir, task) = direct_designer();
+        let png = scratch_png(&task, "a.png");
+        for note in ["ink", "pixel", "clay"] {
+            add(&task, "designer-1", &png, note).unwrap();
+        }
+        let state = task.state().unwrap();
+        let round = latest(&state, "design-look").unwrap();
+        assert_eq!(letters_in(round, "c, with darker blacks"), ["C"]);
+        assert_eq!(letters_in(round, "B and A"), ["A", "B"]);
+        assert!(
+            letters_in(round, "make it darker").is_empty(),
+            "no D in this round"
+        );
+    }
+
+    #[test]
+    fn a_quick_answer_needs_no_verdict_for_each_try() {
+        let (_dir, task) = direct_designer();
+        let png = scratch_png(&task, "a.png");
+        add(&task, "designer-1", &png, "ink").unwrap();
+        add(&task, "designer-1", &png, "pixel").unwrap();
+        submit(&task, "designer-1").unwrap();
+        let status = quick_answer(
+            &task,
+            "design-look",
+            &QuickAnswer {
+                comment: "keep B, more like it".into(),
+                example: Some(PNG.to_vec()),
+                ..QuickAnswer::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(status, SetStatus::Rejected);
+        let designer = told(&task, "designer-1").join("\n");
+        assert!(designer.contains("\"keep B, more like it\""), "{designer}");
+        assert!(designer.contains("start the next round now"), "{designer}");
+        assert!(designer.contains("an image of theirs"), "{designer}");
+        let state = task.state().unwrap();
+        let round = latest(&state, "design-look").unwrap();
+        assert!(round.folder(&task).join("example.png").is_file());
+        assert!(
+            told(&task, LEADER).len() == 1,
+            "no leader message for another round"
+        );
+    }
+
+    #[test]
+    fn approving_letters_closes_the_brief_and_hands_the_leader_the_result() {
+        let (_dir, task) = direct_designer();
+        let png = scratch_png(&task, "a.png");
+        add(&task, "designer-1", &png, "ink").unwrap();
+        add(&task, "designer-1", &png, "pixel").unwrap();
+        submit(&task, "designer-1").unwrap();
+        let status = quick_answer(
+            &task,
+            "design-look",
+            &QuickAnswer {
+                comment: "B, with darker blacks".into(),
+                approve: vec!["b".into()],
+                ..QuickAnswer::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(status, SetStatus::Approved);
+        let designer = told(&task, "designer-1").join("\n");
+        assert!(designer.contains("report your order done"), "{designer}");
+        let leader = told(&task, LEADER).join("\n");
+        assert!(leader.contains("approved B for design-look"), "{leader}");
+        assert!(leader.contains("B (approved): pixel"), "{leader}");
+        assert!(leader.contains("darker blacks"), "{leader}");
+    }
+
+    #[test]
+    fn a_quick_answer_refuses_a_letter_the_round_does_not_have() {
+        let (_dir, task) = direct_designer();
+        add(&task, "designer-1", &scratch_png(&task, "a.png"), "ink").unwrap();
+        submit(&task, "designer-1").unwrap();
+        let error = quick_answer(
+            &task,
+            "design-look",
+            &QuickAnswer {
+                approve: vec!["Q".into()],
+                ..QuickAnswer::default()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("no try Q"), "{error}");
+    }
+
+    #[test]
+    fn a_direct_round_takes_pictures_only_and_up_to_twelve() {
+        let (_dir, task) = direct_designer();
+        let png = scratch_png(&task, "a.png");
+        let folder = scratch_folder(&task, "designer-1");
+        std::fs::write(folder.join("page.html"), "<!doctype html><p>x").unwrap();
+        let error = add(&task, "designer-1", &folder.join("page.html"), "page")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("render it to a PNG"), "{error}");
+        for _ in 0..12 {
+            add(&task, "designer-1", &png, "try").unwrap();
+        }
+        assert!(add(&task, "designer-1", &png, "one more").is_err());
+    }
+
+    #[test]
+    fn a_round_keeps_the_designers_contact_sheet() {
+        let (_dir, task) = direct_designer();
+        let png = scratch_png(&task, "a.png");
+        add(&task, "designer-1", &png, "ink").unwrap();
+        let sheet = scratch_png(&task, "sheet.png");
+        submit_with_sheet(&task, "designer-1", Some(&sheet)).unwrap();
+        let state = task.state().unwrap();
+        let round = latest(&state, "design-look").unwrap();
+        assert_eq!(round.sheet.as_deref(), Some("sheet.png"));
+        assert!(round.folder(&task).join("sheet.png").is_file());
     }
 }

@@ -433,12 +433,35 @@ like (`references.rs`). Only you answer: the leader has no tool for it.
 | Piece | Behavior | Code |
 | --- | --- | --- |
 | Who waits | A role with `references = true` in its front matter (the sample `designer`) gets `shows_references`. Its `plan_write` is refused until you approve one of its references for the step | `references::plan_refusal` |
-| Drafting | `references_add` copies an image or a static HTML page from `/scratch` into `references/<step>/<round>/`, with a note; at most 8 a round | `references::add` |
+| Drafting | `references_add` copies an image or a static HTML page from `/scratch` into `references/<step>/<round>/`, with a note; at most 12 a round | `references::add` |
 | Showing | `references_submit` marks the round `Waiting` and gives the leader one sentence to pass on with the link | `references::submit`, `references::tell_the_user` |
 | The leader's own | `design_references show` puts images the team made (files of this task only) up as a round | `references::show` |
 | Answering | Each reference approved or rejected, with comments, an example image of yours, and a note on the round. One approval: `Approved`; none: `Rejected`, and the designer makes a new round | `references::answer` |
 | Withdrawing | The leader takes a round back with why; a round whose step is accepted or closed is withdrawn by the dispatcher | `references::withdraw`, `references::of_finished_steps` |
 | Your images | Images you give, with a note, in `references/user/`, read by every designer | `references::give`, `references::give_bytes` |
+
+### Quick rounds: the built-in designer
+
+For "show me some looks" the leader does not plan a step: it calls
+`design_request` with a title and a brief (`design::request`). That starts
+the built-in `designer` (`roles/designer.md`: Claude Opus 5.6, a senior with
+`direct_rounds`), or gives the brief to an idle one, as an order on a new
+`design-<title>` step. Its rounds go straight to you and your answers
+straight back to it, without the leader, as in a direct design session:
+
+| Piece | Behavior | Code |
+| --- | --- | --- |
+| Tries | Pictures only (PNG, JPEG, WebP), 8 to 12 a round, named by letters that go on across rounds: A–J, then K–V | `references::add`, `references::letter` |
+| Contact sheet | `references_submit` takes `input.sheet`, one picture of the whole round; it is what pops up on the board and goes first to Telegram | `references::submit_with_sheet` |
+| The leader | Gets one notice per round, nothing to pass on; the rounds never gate a plan | `references::submit_with_sheet`, `references::plan_refusal` |
+| Your answer | Any answer goes: a note alone, a comment on one try, or the tries you take. A comment on a try you did not mark goes in the note, named by its letter | `references::answer`, `references::quick_answer` |
+| Another round | Nothing taken: the designer gets your words and starts the next round at once | `references::told_direct_designer` |
+| Taken | One try approved closes the brief: the designer writes the direction down and reports, and the leader gets your choice with its notes, to plan the build from | `references::conclude`, `references::plan_section` |
+| Its tools | Its commands run in the built-in design image (Python with Pillow and NumPy, cairosvg, ImageMagick, headless Chromium with `render-html`, fonts), built once per machine on the first brief; a role with `runner = "project"` keeps the task's image | `images::ensure_design_image`, `runner::role_runner`, `runner/design.Dockerfile` |
+
+You answer on Telegram (the sheet as a photo, **✅ Take…**, **🔁 Another
+round…**, **📷 Each try**, or a plain reply), on the board's answer menu,
+or on the devws page.
 
 Set statuses: `Drafting`, `Waiting`, `Approved`, `Rejected`, `Withdrawn`
 (`references::SetStatus`). The approved round becomes a References section in

@@ -203,6 +203,13 @@ revision waiting for you, leader calls waiting for your authorization, and
 agents waiting or gone. Agents' questions, steps to review and the leader's
 backlog are the leader's work and stay under the CTO.
 
+A designer's quick round (the built-in `designer`, see
+[VALIDATION.md](VALIDATION.md#quick-rounds-the-built-in-designer)) pops its
+contact sheet up over the panels once, when the board runs in tmux
+(`board_tui::new_sheets`). Its answer menu takes any answer: the tries you
+approve, a note alone, or a comment on one try, which goes in the note by its
+letter. The devws page does the same (`data-direct` on its review page).
+
 ### Usage
 
 `board_usage::UsageReader` reads usage for the board.

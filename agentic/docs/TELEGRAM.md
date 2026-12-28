@@ -31,6 +31,7 @@ telegram off` deletes its settings and token on this machine.
 | **📷 Screenshots** on a slice | Its latest preview set's images, as photos |
 | A plan revision: **Approve**, **Don't approve** | `needs_you::answer`, as the devws page |
 | A permission: **Allow**, **Deny** | `needs_you::answer`: the leader runs or drops that exact call |
+| A designer's round: its contact sheet, then its tries by letter | **✅ Take…** asks the letters you take (C, with darker blacks) and closes the brief; **🔁 Another round…** or a plain reply sends your words to the designer, which starts the next round; **📷 Each try** sends every try as a photo (`references::quick_answer`) |
 | A reply to the leader's question (or to any item) | Your answer, about that item, to the leader |
 | Any other message in a team's topic | To that team's leader (`leader::tell`) |
 | `/status` | Every team: running or stopped, steps done, who works. Inside a team's topic, that team in detail |

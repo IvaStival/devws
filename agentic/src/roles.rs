@@ -5,9 +5,12 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Only the leader is built in: every other role is the user's own file.
-/// `roles/samples/` holds examples to copy.
-const BUILTIN: [(&str, &str); 1] = [("leader", LEADER)];
+/// The leader and the designer are built in: every other role is the
+/// user's own file. `roles/samples/` holds examples to copy.
+const BUILTIN: [(&str, &str); 2] = [("leader", LEADER), ("designer", DESIGNER)];
+
+/// The built-in designer: quick rounds of looks, straight to the user.
+pub const DESIGNER: &str = include_str!("../roles/designer.md");
 
 /// The built-in leader role.
 pub const LEADER: &str = include_str!("../roles/leader.md");
@@ -161,6 +164,15 @@ pub struct Role {
     /// approve (references.rs).
     #[serde(default)]
     pub shows_references: bool,
+    /// Shows its rounds straight to the user and takes their quick answer,
+    /// with no plan step and the leader only informed (references.rs): the
+    /// built-in designer.
+    #[serde(default)]
+    pub direct_rounds: bool,
+    /// Where its commands run: `design`, the built-in design image
+    /// (images::DESIGN); none, the task's runner image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner: Option<String>,
     /// Skills it always carries: their text is added to its instructions
     /// when it starts (skills.rs).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -274,6 +286,9 @@ struct FrontMatter {
     #[serde(default)]
     references: bool,
     #[serde(default)]
+    direct_rounds: bool,
+    runner: Option<String>,
+    #[serde(default)]
     skills: Vec<String>,
 }
 
@@ -335,6 +350,8 @@ pub(crate) fn parse(name: &str, text: &str, source: Source, origin: &str) -> Res
         fallback: front.fallback,
         alternatives: front.alternatives,
         shows_references: front.references,
+        direct_rounds: front.direct_rounds,
+        runner: front.runner,
         skills: front.skills,
     })
 }
@@ -757,16 +774,47 @@ mod tests {
     }
 
     #[test]
-    fn only_the_leader_is_built_in_and_the_samples_parse() {
+    fn the_leader_and_the_designer_are_built_in_and_the_samples_parse() {
         let (_dir, home) = home_with(&[]);
         let roles = Roles::load(&home, None).unwrap();
         let names: Vec<_> = roles.all().iter().map(|role| role.name.as_str()).collect();
-        assert_eq!(names, ["executor", "leader", "planner"]);
+        assert_eq!(names, ["designer", "executor", "leader", "planner"]);
         assert_eq!(roles.get("leader").unwrap().source, Source::Builtin);
         assert!(!roles.get("leader").unwrap().writes);
         assert!(roles.get("executor").unwrap().writes);
         assert!(!roles.get("planner").unwrap().writes);
         assert_eq!(roles.get("planner").unwrap().source, Source::Home);
+    }
+
+    #[test]
+    fn the_built_in_designer_shows_direct_rounds_on_opus_5_6() {
+        let (_dir, home) = home_with(&[]);
+        let roles = Roles::load(&home, None).unwrap();
+        let designer = roles.get("designer").unwrap();
+        assert_eq!(designer.source, Source::Builtin);
+        assert_eq!(designer.agent, "claude");
+        assert_eq!(designer.model.as_deref(), Some("claude-opus-5-6"));
+        assert_eq!(designer.group, Group::Senior);
+        assert!(!designer.writes);
+        assert!(designer.shows_references && designer.direct_rounds);
+        assert_eq!(designer.runner.as_deref(), Some("design"));
+        assert!(
+            designer.instructions.contains("references_submit"),
+            "{}",
+            designer.instructions
+        );
+    }
+
+    #[test]
+    fn a_users_designer_replaces_the_built_in_one() {
+        let (_dir, home) = home_with(&[(
+            "designer.md",
+            "+++\nagent = \"codex\"\ngroup = \"senior\"\nreferences = true\n+++\nPlan the UI.\n",
+        )]);
+        let roles = Roles::load(&home, None).unwrap();
+        let designer = roles.get("designer").unwrap();
+        assert_eq!(designer.source, Source::Home);
+        assert!(!designer.direct_rounds);
     }
 
     #[test]
