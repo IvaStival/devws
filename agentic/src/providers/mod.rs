@@ -178,4 +178,13 @@ mod tests {
         let providers: Vec<_> = Kind::ALL.iter().map(|kind| kind.name()).collect();
         assert_eq!(kinds, providers);
     }
+
+    /// The board offers the newest Opus first, and keeps the previous one
+    /// for a role or account that is pinned to it.
+    #[test]
+    fn claude_offers_opus_5_6_first_and_keeps_5_5() {
+        let models = Kind::Claude.provider().models();
+        assert_eq!(models.first(), Some(&"claude-opus-5-6"));
+        assert!(models.contains(&"claude-opus-5-5"), "{models:?}");
+    }
 }

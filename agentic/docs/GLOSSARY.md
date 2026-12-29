@@ -4,7 +4,7 @@
 |---|---|---|
 | **Task** | One piece of work for a team: a branch, its repos, and its folder `~/.devagentics/tasks/<id>/`. Its id is the task branch name, made unique (`main-2`) | `main-2`: branch `main`, folder `~/.devagentics/tasks/main-2/` |
 | **Task branch** | The branch accepted work merges into. Pull requests are opened from it | `main` |
-| **Leader** | The team's CTO: plans with you, reads code, gives orders, reviews and accepts. Writes no code. A Claude leader has no shell; a Codex leader only a read-only sandbox | Claude, `claude-opus-5-5`, in the workspace's main pane |
+| **Leader** | The team's CTO: plans with you, reads code, gives orders, reviews and accepts. Writes no code. A Claude leader has no shell; a Codex leader only a read-only sandbox | Claude, `claude-opus-5-6`, in the workspace's main pane |
 | **Worker** | Any agent the leader starts: a senior or a floor role, in its own pane | `executor-32`, `code-reviewer-30` |
 | **Group** | Where a role sits: `cto` (the leader), `senior` (planner, code-reviewer, infra, designer, expert) or `floor` (the roles that write). Accounts are turned on or off per group | `executor-32` is `floor`; `code-reviewer-30` is `senior` |
 | **Role** | A Markdown file with front matter (program, model, effort, group, `writes`) and the agent's instructions | `executor`: Claude, `writes = true`, group `floor` |

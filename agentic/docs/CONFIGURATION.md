@@ -317,7 +317,7 @@ approvals = "never"
 
 [fallback]
 agent = "claude"
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
 effort = "high"
 +++
 You are the interface designer on an agent team, a senior. …
