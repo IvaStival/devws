@@ -1,8 +1,8 @@
 +++
 description = "The CTO: talks to you, opens agents, gives every order, reviews"
 agent = "claude"
-# Opus 5.5 at medium: a strong model for the problems, at its normal effort.
-model = "claude-opus-5-5"
+# Opus 5.6 at medium: a strong model for the problems, at its normal effort.
+model = "claude-opus-5-6"
 effort = "medium"
 writes = false
 

@@ -64,7 +64,7 @@ real task (the rest left out):
 {
   "task": { "approved": true, "branch": "main", "id": "main-2", "max_agents": 3,
             "paused": false, "workspace": "dev-app" },
-  "leader": { "program": "claude (claude-opus-5-5)", "other": "codex (gpt-6.1-sol)",
+  "leader": { "program": "claude (claude-opus-5-6)", "other": "codex (gpt-6.1-sol)",
               "other_limits": { "five_hour_percent": 0, "week_percent": 95 },
               "other_run_out": true, "switch_pending": null },
   "reviewed_workflow": { "accepted_items": 62,
@@ -185,7 +185,7 @@ code-reviewer  senior  codex        -                  -       never       reads
 executor       floor   claude       -                  -       auto        writes  ~/.devagentics/roles
 hammer-claude  floor   claude       claude-sonnet-5-5  low     auto        writes  ~/.devagentics/roles
 hammer-codex   floor   codex        gpt-5.6-luna       low     never       writes  ~/.devagentics/roles
-leader         cto     claude       claude-opus-5-5    medium  -           reads   built in
+leader         cto     claude       claude-opus-5-6    medium  -           reads   built in
 planner        senior  claude       -                  high    -           reads   ~/.devagentics/roles
 ui-designer    senior  codex        gpt-6.1-sol        medium  never       reads   ~/.devagentics/roles
 ```

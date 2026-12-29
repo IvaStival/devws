@@ -437,7 +437,7 @@ dontAsk
 --allowedTools
 mcp__devagentics
 --model
-claude-opus-5-5
+claude-opus-5-6
 --effort
 medium
 You are the leader of an agent team: its CTO. The user talks to you; …
