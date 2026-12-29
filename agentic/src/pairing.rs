@@ -294,6 +294,7 @@ fn open_pair(
                 lost: false,
                 usage: None,
                 shows_references: false,
+                direct_rounds: false,
                 paired: true,
             });
             tx.log(

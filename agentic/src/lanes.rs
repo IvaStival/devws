@@ -874,6 +874,7 @@ mod tests {
             lost: false,
             usage: None,
             shows_references: false,
+            direct_rounds: false,
             paired: false,
         };
         assert_eq!(of_agent(&task, &writer).unwrap(), Some(second.clone()));

@@ -234,6 +234,7 @@ impl Team<'_> {
                 lost: false,
                 usage: None,
                 shows_references: role.shows_references,
+                direct_rounds: role.direct_rounds,
                 paired: false,
             });
             Ok((id, seat))
@@ -1227,6 +1228,7 @@ mod tests {
             lost: false,
             usage: None,
             shows_references: false,
+            direct_rounds: false,
             paired: false,
         };
         let mut state = crate::state::State::default();

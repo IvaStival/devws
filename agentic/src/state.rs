@@ -273,6 +273,9 @@ pub struct Agent {
     /// (references.rs).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub shows_references: bool,
+    /// Its role shows rounds straight to the user (references.rs).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub direct_rounds: bool,
     /// The leader's hands in pair programming with the user (pairing.rs):
     /// it has no panel; the leader edits, checks and reports through it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

@@ -1967,11 +1967,17 @@ fn execute_capture(
         .runner_workspaces
         .get(agent)
         .context("worker source missing")?;
-    let config = state
+    let mut config = state
         .runner
         .as_ref()
         .context("runner missing")?
         .for_lane(container_lane(&state, agent).as_deref());
+    if role_runner(&state, agent).is_some() {
+        config.image = crate::images::design_image().context(
+            "your design image is still being built (a few minutes, once per machine): you are told when it is ready; end your turn until then",
+        )?;
+        config.image_mounts = Vec::new();
+    }
     let scratch = scratch_for(task, agent)?;
     run_container_capture(
         &config,
@@ -2201,6 +2207,18 @@ pub fn read_result(
 
 /// The lane whose image `agent`'s containers use: its own, or for a reviewer
 /// the lane of the work it reviews now. None for the main image.
+/// The image an agent's role runs on instead of the task's: `design`, the
+/// built-in designer's (images::DESIGN_DOCKERFILE). Any other value, or
+/// none, keeps the task's image, so a role can name `project` to draw with
+/// the project's own engine.
+pub fn role_runner(state: &crate::state::State, agent: &str) -> Option<String> {
+    state
+        .worker_launches
+        .get(agent)
+        .and_then(|launch| launch.role.runner.clone())
+        .filter(|runner| runner == "design")
+}
+
 pub fn container_lane(state: &crate::state::State, agent: &str) -> Option<String> {
     if let Some(lane) = state.agent(agent).and_then(|found| found.lane.clone()) {
         return Some(lane);
@@ -2453,6 +2471,61 @@ pub fn overview(task: &Task) -> Result<serde_json::Value> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    fn a_designer_runs_on_the_design_image_and_other_roles_on_the_tasks() {
+        let launch = |name: &str, text: &str| {
+            let role =
+                crate::roles::parse(name, text, crate::roles::Source::Builtin, name).unwrap();
+            crate::worker::LaunchState::new(
+                &role,
+                crate::providers::Kind::Claude,
+                &crate::opencode::OpencodeSettings::default(),
+            )
+        };
+        let mut state = crate::state::State::default();
+        state.worker_launches.insert(
+            "designer-1".into(),
+            launch("designer", crate::roles::DESIGNER),
+        );
+        state.worker_launches.insert(
+            "planner-1".into(),
+            launch(
+                "planner",
+                "+++\nagent = \"claude\"\ngroup = \"senior\"\n+++\nPlan.\n",
+            ),
+        );
+        state.worker_launches.insert(
+            "painter-1".into(),
+            launch(
+                "painter",
+                "+++\nagent = \"claude\"\ngroup = \"senior\"\nrunner = \"project\"\n+++\nPaint in the game's engine.\n",
+            ),
+        );
+        assert_eq!(role_runner(&state, "designer-1").as_deref(), Some("design"));
+        assert_eq!(role_runner(&state, "planner-1"), None);
+        assert_eq!(role_runner(&state, "painter-1"), None, "the task's image");
+        assert_eq!(role_runner(&state, "nobody"), None);
+    }
+
+    #[test]
+    fn the_design_image_is_tagged_by_its_dockerfile() {
+        let tag = crate::images::design_tag();
+        let hash = tag.strip_prefix("devws-runner/design:").unwrap();
+        assert_eq!(hash.len(), 12, "{tag}");
+        assert!(hash.chars().all(|character| character.is_ascii_hexdigit()));
+        assert_eq!(
+            tag,
+            crate::images::design_tag(),
+            "the same file, the same tag"
+        );
+        for tool in ["python3-pil", "imagemagick", "chromium", "render-html"] {
+            assert!(
+                crate::images::DESIGN_DOCKERFILE.contains(tool),
+                "the designer draws with {tool}"
+            );
+        }
+    }
 
     #[test]
     fn a_host_runs_as_many_containers_as_its_free_memory_and_cpus_hold() {
@@ -2874,6 +2947,7 @@ pub mod tests {
             lost,
             usage: None,
             shows_references: false,
+            direct_rounds: false,
             paired: false,
         };
         task.transaction(|tx| {

@@ -308,6 +308,15 @@ fn tools() -> Vec<Value> {
             &[],
         ),
         tool(
+            "design_request",
+            "Have the user shown looks to pick from: an art style, a character, a screen, an icon, a 3D object, a picture that explains a problem. The built-in designer (Opus 5.6, its own drawing tools) takes the brief, or a new one starts when every designer is busy. It draws rounds of 8–12 different tries, and each round goes straight to the user on Telegram, the board and the page; their answer goes straight back to it, round after round, with no plan step and nothing for you to pass on. You get a one-line notice per round, and the direction the user takes, with its notes, when they take one: plan the build from that. Use it whenever the user asks to see options or references, or a decision is easier to show than to describe.",
+            json!({
+                "title": text("A few words naming the brief (Main screen look); it names the step"),
+                "brief": text("What to show the user: the thing, what it is for, what the user said they like or dislike, and what must stay (the game's engine, the app's components)"),
+            }),
+            &["title", "brief"],
+        ),
+        tool(
             "answer_question",
             "Answer a factory-floor agent's question (QUESTION q…) that came to you; the answer is typed into that agent.",
             json!({ "question": text("The question's id (q7)"), "text": text("The answer") }),
@@ -485,6 +494,7 @@ fn effect(name: &str) -> Option<Effect> {
         | "graph"
         | "read_plan"
         | "design_references"
+        | "design_request"
         | "previews"
         | "answer_question"
         | "accept_step"
@@ -1056,6 +1066,36 @@ impl Server<'_> {
                 Ok(format!(
                     "Started {} ({}) in {} on {}, in pane {}. It will answer 'ready'; then send_order gives it work.",
                     agent.id, agent.role, agent.repo, agent.agent, agent.pane
+                ))
+            }
+            "design_request" => {
+                let brief = crate::design::request(
+                    &self.team(),
+                    self.task,
+                    &string(arguments, "title")?,
+                    &string(arguments, "brief")?,
+                )?;
+                // In containers it draws with its own image, built once per
+                // machine; without a runner it draws with what the host has.
+                let image = if self.task.state()?.runner.is_some()
+                    && !crate::images::ensure_design_image(
+                        self.task,
+                        &crate::executable::own()?.display().to_string(),
+                    )? {
+                    " Its drawing tools (the design image) build first, once on this machine: a few minutes; it is told when they are ready."
+                } else {
+                    ""
+                };
+                Ok(format!(
+                    "{} {} has the brief as step {} (order {}). Its rounds go straight to the user, and their answers straight back to it: nothing to pass on. You get a notice per round, and the direction the user takes when they take one.{image}",
+                    if brief.started {
+                        "Started"
+                    } else {
+                        "Idle designer"
+                    },
+                    brief.agent,
+                    brief.step,
+                    brief.order
                 ))
             }
             "add_repo" => {
@@ -1875,6 +1915,72 @@ mod tests {
     }
 
     #[test]
+    fn a_design_request_orders_the_built_in_designer_and_reuses_an_idle_one() {
+        let f = fixture();
+        let brief =
+            json!({"title": "Main screen look", "brief": "Three styles for the main screen"});
+        let (failed, text) = f.call("design_request", brief.clone());
+        assert!(!failed, "{text}");
+        assert!(text.contains("straight to the user"), "{text}");
+        let state = f.task.state().unwrap();
+        let designer = state
+            .agents
+            .iter()
+            .find(|agent| agent.role == "designer")
+            .unwrap()
+            .clone();
+        assert!(designer.direct_rounds && designer.shows_references);
+        let order = state.open_order_of(&designer.id).unwrap();
+        assert_eq!(order.step, "design-main-screen-look");
+        assert!(order.text.contains("Three styles for the main screen"));
+
+        // Busy with that brief: another starts a second designer, on a step
+        // of its own.
+        let (failed, text) = f.call("design_request", brief);
+        assert!(!failed, "{text}");
+        let state = f.task.state().unwrap();
+        let designers: Vec<_> = state
+            .agents
+            .iter()
+            .filter(|agent| agent.role == "designer")
+            .map(|agent| agent.id.clone())
+            .collect();
+        assert_eq!(designers.len(), 2);
+        let second = state.open_order_of(&designers[1]).unwrap();
+        assert_eq!(second.step, "design-main-screen-look-2");
+
+        // Once a brief is done, its designer takes the next one.
+        f.task
+            .transaction(|tx| {
+                for order in &mut tx.state.orders {
+                    if order.agent == designer.id {
+                        order.status = crate::state::OrderStatus::Closed;
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+        let (failed, text) = f.call(
+            "design_request",
+            json!({"title": "Hero", "brief": "An old, crazy inventor"}),
+        );
+        assert!(!failed, "{text}");
+        let state = f.task.state().unwrap();
+        assert_eq!(
+            state.open_order_of(&designer.id).unwrap().step,
+            "design-hero"
+        );
+        assert_eq!(
+            state
+                .agents
+                .iter()
+                .filter(|agent| agent.role == "designer")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
     fn leader_probe_queues_an_idle_opencode_turn_without_creating_an_order() {
         let f = fixture();
         let agent = f.server().team().spawn_agent("planner", None).unwrap();
@@ -2191,6 +2297,7 @@ mod tests {
                 "read_plan",
                 "previews",
                 "design_references",
+                "design_request",
                 "answer_question",
                 "accept_step",
                 "reject_step",

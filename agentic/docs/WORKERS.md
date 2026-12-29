@@ -232,7 +232,7 @@ the ones `worker_operation` counts.
 | `ask` | floor roles and the expert | A question about its open order, to the senior whose plan it follows or the leader | `questions::ask` |
 | `answer` | the agent the question was asked of | Answers it; the answer is queued to the asker | `questions::answer` |
 | `ask_user` | read-only roles but the code-reviewer | A product question with a recommendation, relayed by the leader | `call` |
-| `references_status`, `references_add`, `references_submit` | an agent with an open order on a step with design references (the designer) | Reads the user's images and its rounds; adds an image or static HTML mockup from `/scratch` with a note; shows the round to the user | `references::worker_status`, `references::add`, `references::submit` |
+| `references_status`, `references_add`, `references_submit` | an agent with an open order on a step with design references (the designer) | Reads the user's images and its rounds; adds an image or static HTML mockup from `/scratch` with a note; shows the round to the user, with an optional contact sheet (`input.sheet`) | `references::worker_status`, `references::add`, `references::submit_with_sheet` |
 | `previews_publish` | everyone | Publishes up to 40 screenshots (a `/scratch` file or a repo path committed at its order) with captions and a summary | `previews::publish` |
 | `image_view` | everyone | Looks at a PNG, JPEG or WebP image of at most 5 MB: `/scratch`, a reference id, a preview id or a committed repo path | `worker_image` |
 | `check_log` | the reviewer of that review | The log of the order's checks, or of the merge check of the exact candidate it reviews (`of: candidate`), by profile and last lines | `check_logs::read_for_review` |

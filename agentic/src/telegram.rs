@@ -331,6 +331,12 @@ impl Bot<'_> {
             if self.settings.sent.contains_key(&sent_key) {
                 continue;
             }
+            // A designer's round is seen first: its sheet above its words.
+            if let crate::needs_you::Detail::Images(set) = &item.detail
+                && set.direct
+            {
+                self.round_pictures(task, set, topic, false)?;
+            }
             let text = view::item_text(item);
             let keyboard = self.keyboard(&id, &item.id, &view::buttons(item));
             let message = self.send(Some(topic), &text, keyboard)?;
@@ -471,6 +477,9 @@ impl Bot<'_> {
                 self.settle(&key, Some(text))
             }
             Some(replied) => match self.item_of_message(&task_id, replied) {
+                Some(item) if is_design_round(&task, &item) => answer_round(&task, &item, &text)
+                    .and_then(|()| self.answered(&task_id, &item, &format!("Your words: {text}")))
+                    .map(|()| "Sent to the designer".into()),
                 Some(item) => tell_about(&task, &item, &text).map(|()| "Sent to the leader".into()),
                 None => tell_leader(&task, &text),
             },
@@ -537,6 +546,16 @@ impl Bot<'_> {
                 let sent = self.shots(&key, thread)?;
                 self.answer(&query, &format!("{sent} screenshots"))
             }
+            Choice::Tries => {
+                let task = Task::open(self.home, &key.task)?;
+                let sent = match self.item(&key)?.detail {
+                    crate::needs_you::Detail::Images(set) => {
+                        self.round_pictures(&task, &set, thread.unwrap_or_default(), true)?
+                    }
+                    _ => 0,
+                };
+                self.answer(&query, &format!("{sent} tries"))
+            }
             Choice::No => {
                 let keyboard = self.keyboard(
                     &key.task,
@@ -562,10 +581,13 @@ impl Bot<'_> {
                 self.answer(&query, "Kept")
             }
             choice if choice.asks_words() => {
-                let prompt = if choice == Choice::Change {
-                    "Reply to this message with what to change."
-                } else {
-                    "Reply to this message with your note."
+                let prompt = match choice {
+                    Choice::Change => "Reply to this message with what to change.",
+                    Choice::Take => {
+                        "Reply with the letters you take, then anything to add (C, with darker blacks)."
+                    }
+                    Choice::Again => "Reply with what the next round should change or keep.",
+                    _ => "Reply to this message with your note.",
                 };
                 let asked = self.send(
                     thread,
@@ -635,6 +657,34 @@ impl Bot<'_> {
             (Choice::Deny, _) => {
                 crate::needs_you::answer(&task, &key.item, Some("deny"), &words_or_empty)?
             }
+            (Choice::Take | Choice::Again, _) => {
+                let step = key
+                    .item
+                    .strip_prefix("images:")
+                    .with_context(|| format!("{} is not a design round", key.item))?;
+                let approve = if key.choice == Choice::Take {
+                    let state = task.state()?;
+                    let set = crate::references::latest(&state, step)
+                        .with_context(|| format!("no round of {step} waits for you"))?;
+                    let letters = crate::references::letters_in(set, &words_or_empty);
+                    anyhow::ensure!(
+                        !letters.is_empty(),
+                        "say which tries you take, by their letters (C, or B and E)"
+                    );
+                    letters
+                } else {
+                    Vec::new()
+                };
+                crate::references::quick_answer(
+                    &task,
+                    step,
+                    &crate::references::QuickAnswer {
+                        comment: words_or_empty.clone(),
+                        approve,
+                        example: None,
+                    },
+                )?;
+            }
             (choice, _) => bail!("{choice:?} does not answer {}", key.item),
         }
         let sent_key = format!("{} {}", key.task, key.item);
@@ -647,6 +697,50 @@ impl Bot<'_> {
         }
         self.forget_keys_of(&sent_key);
         Ok(key.choice.said().to_string())
+    }
+
+    /// Marks an item's message answered and forgets its buttons, so the
+    /// next thing under the same item (a designer's next round) is sent.
+    fn answered(&mut self, task: &str, item: &str, outcome: &str) -> Result<()> {
+        let sent_key = format!("{task} {item}");
+        if let Some(sent) = self.settings.sent.remove(&sent_key) {
+            self.edit(sent.message_id, &view::settled(&sent.text, outcome), None)?;
+        }
+        self.forget_keys_of(&sent_key);
+        Ok(())
+    }
+
+    /// A designer's round as photos in `thread`: its contact sheet, or each
+    /// try when it has none or the user asked for them (`each`).
+    fn round_pictures(
+        &self,
+        task: &Task,
+        set: &crate::references::ReferenceSet,
+        thread: i64,
+        each: bool,
+    ) -> Result<usize> {
+        let chat = self.chat()?;
+        let folder = set.folder(task);
+        if !each && let Some(sheet) = &set.sheet {
+            self.api.photo(
+                chat,
+                thread,
+                &folder.join(sheet),
+                &format!("Round {} for {}", set.round, set.step),
+            )?;
+            return Ok(1);
+        }
+        let mut sent = 0;
+        for item in set.items.iter().filter(|item| item.kind.is_picture()) {
+            self.api.photo(
+                chat,
+                thread,
+                &folder.join(&item.file),
+                &format!("{} · {}", item.id, item.note),
+            )?;
+            sent += 1;
+        }
+        Ok(sent)
     }
 
     /// The slice's latest screenshots, as photos in its topic.
@@ -729,6 +823,33 @@ fn tell_leader(task: &Task, text: &str) -> Result<String> {
 }
 
 /// The user's words about an item they replied to.
+/// The item is a designer's round waiting for the user: their words answer
+/// it, not the leader.
+fn is_design_round(task: &Task, item: &str) -> bool {
+    let Some(step) = item.strip_prefix("images:") else {
+        return false;
+    };
+    task.state().is_ok_and(|state| {
+        crate::references::latest(&state, step)
+            .is_some_and(|set| set.direct && set.status == crate::references::SetStatus::Waiting)
+    })
+}
+
+/// The user's reply to a round: their words to the designer, for the next
+/// round.
+fn answer_round(task: &Task, item: &str, text: &str) -> Result<()> {
+    let step = item.strip_prefix("images:").unwrap_or(item);
+    crate::references::quick_answer(
+        task,
+        step,
+        &crate::references::QuickAnswer {
+            comment: text.to_string(),
+            ..crate::references::QuickAnswer::default()
+        },
+    )
+    .map(|_| ())
+}
+
 fn tell_about(task: &Task, item: &str, text: &str) -> Result<()> {
     if item.starts_with("approval:") || About::from_id(item).is_some() {
         return crate::needs_you::answer(task, item, None, text);
@@ -1048,6 +1169,141 @@ mod tests {
             "{edited:?}"
         );
         assert!(bot.settings.keys.is_empty(), "its buttons are forgotten");
+    }
+
+    /// A designer on a brief with a round of `notes` waiting for the user,
+    /// its contact sheet included.
+    fn designer_round(
+        home: &Home,
+        devws: &crate::devws::fake::FakeDevws,
+        task: &Task,
+        notes: &[&str],
+    ) -> String {
+        let team = crate::team::Team { task, home, devws };
+        let agent = match task
+            .state()
+            .unwrap()
+            .agents
+            .iter()
+            .find(|agent| agent.role == "designer")
+        {
+            Some(agent) => agent.id.clone(),
+            None => {
+                crate::design::request(&team, task, "Look", "Show me styles")
+                    .unwrap()
+                    .agent
+            }
+        };
+        let scratch = crate::references::scratch_folder(task, &agent);
+        std::fs::create_dir_all(&scratch).unwrap();
+        let png = scratch.join("try.png");
+        std::fs::write(&png, crate::references::tests::PNG).unwrap();
+        for note in notes {
+            crate::references::add(task, &agent, &png, note).unwrap();
+        }
+        crate::references::submit_with_sheet(task, &agent, Some(&png)).unwrap();
+        agent
+    }
+
+    fn designer_messages(task: &Task, agent: &str) -> Vec<String> {
+        task.state()
+            .unwrap()
+            .queue
+            .iter()
+            .filter(|message| message.to == agent)
+            .map(|message| message.text.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_designers_round_goes_to_the_phone_and_the_users_reply_goes_to_the_designer() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (home, devws, task, _repo) = crate::board::tests::started(&dir);
+        let agent = designer_round(&home, &devws, &task, &["ink house", "pixel hero"]);
+        let fake = Fake::default();
+        let mut bot = Bot {
+            home: &home,
+            api: &fake,
+            devws: &devws,
+            settings: paired(),
+        };
+
+        bot.push(1000).unwrap();
+        let photos = fake.sent("sendPhoto");
+        assert_eq!(photos.len(), 1, "the contact sheet first: {photos:?}");
+        assert!(photos[0].as_str().unwrap().ends_with("sheet.png"));
+        let sent = fake.sent("sendMessage");
+        let round = sent
+            .iter()
+            .find(|body| body["text"].as_str().unwrap().contains("Round 1"))
+            .unwrap();
+        let text = round["text"].as_str().unwrap();
+        assert!(text.contains("<b>A</b> ink house"), "{text}");
+        assert!(text.contains("<b>B</b> pixel hero"), "{text}");
+        let labels: Vec<&str> = round["reply_markup"]["inline_keyboard"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|row| row.as_array().unwrap())
+            .map(|button| button["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(labels, ["✅ Take…", "🔁 Another round…", "📷 Each try"]);
+
+        // Each try, as photos, on demand.
+        let shown = bot.settings.sent.values().next().unwrap().message_id;
+        let tries = round["reply_markup"]["inline_keyboard"][1][0]["callback_data"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        bot.handle(&press(&tries, shown)).unwrap();
+        assert_eq!(fake.sent("sendPhoto").len(), 3, "the sheet, then A and B");
+
+        // A plain reply is the user's word to the designer: another round.
+        bot.handle(&message("keep B, more like it", Some(77), Some(shown)))
+            .unwrap();
+        let told = designer_messages(&task, &agent).join("\n");
+        assert!(told.contains("\"keep B, more like it\""), "{told}");
+        assert!(told.contains("start the next round now"), "{told}");
+        assert!(
+            !leader_messages(&task)
+                .iter()
+                .any(|said| said.contains("keep B")),
+            "the leader does not relay it"
+        );
+        let reply = fake.sent("sendMessage").last().unwrap()["text"].clone();
+        assert_eq!(reply, "✓ Sent to the designer");
+
+        // Round 2: Take…, then the letters, closes the brief.
+        designer_round(&home, &devws, &task, &["clay"]);
+        bot.push(1001).unwrap();
+        let round = fake
+            .sent("sendMessage")
+            .into_iter()
+            .find(|body| body["text"].as_str().unwrap().contains("Round 2"))
+            .unwrap();
+        assert!(round["text"].as_str().unwrap().contains("<b>C</b> clay"));
+        let take = round["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let shown = bot
+            .settings
+            .sent
+            .values()
+            .map(|sent| sent.message_id)
+            .max()
+            .unwrap();
+        bot.handle(&press(&take, shown)).unwrap();
+        let asked = *fake.next_message.borrow();
+        bot.handle(&message_reply("C, with darker blacks", asked))
+            .unwrap();
+        let leader = leader_messages(&task).join("\n");
+        assert!(leader.contains("approved C for design-look"), "{leader}");
+        assert!(leader.contains("darker blacks"), "{leader}");
+    }
+
+    fn message_reply(text: &str, reply_to: i64) -> Value {
+        message(text, Some(77), Some(reply_to))
     }
 
     #[test]

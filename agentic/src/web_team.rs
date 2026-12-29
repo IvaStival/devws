@@ -163,6 +163,8 @@ for (const shot of document.querySelectorAll(".stage img")) {
 }
 zoom.addEventListener("click", () => { zoom.hidden = true; });
 document.querySelector("form.slides").addEventListener("submit", (event) => {
+  // A designer's round takes any answer: a note alone sends it on.
+  if (document.body.dataset.direct) return;
   const missing = slides.slice(0, images).findIndex((slide, index) => !answered(index));
   if (missing >= 0) { event.preventDefault(); show(images); }
 });
@@ -534,11 +536,30 @@ fn answer(
             },
         );
     }
+    // On a designer's round a comment on an unmarked try still counts: it
+    // goes in the note, named by its letter.
+    let mut note: Vec<String> = form
+        .get("comment")
+        .map(|comment| comment.trim().to_string())
+        .filter(|comment| !comment.is_empty())
+        .into_iter()
+        .collect();
+    if references::is_direct(task, step) {
+        for (name, comment) in form {
+            if let Some(id) = name.strip_prefix("c_")
+                && !answers.contains_key(id)
+                && !comment.trim().is_empty()
+            {
+                note.push(format!("{id}: {}", comment.trim()));
+            }
+        }
+    }
+    let note = note.join("\n");
     references::answer(
         task,
         step,
         &answers,
-        form.get("comment").map(String::as_str),
+        Some(note.as_str()).filter(|note| !note.is_empty()),
     )?;
     Ok(())
 }
@@ -677,8 +698,13 @@ fn team_page(home: &Home, devws: &dyn Devws, task: &Task, banners: Banners) -> R
     );
     if let Some(step) = banners.sent {
         body.push_str(&format!(
-            "<div class=\"banner good\">Your answer on {} went to the leader.</div>",
-            escape(step)
+            "<div class=\"banner good\">Your answer on {} went to {}.</div>",
+            escape(step),
+            if references::is_direct(task, step) {
+                "the designer"
+            } else {
+                "the leader"
+            }
         ));
     }
     if let Some(about) = banners.told {
@@ -933,17 +959,29 @@ fn review_page(
         .map(|error| format!("<div class=\"banner bad\">{}</div>", escape(error)))
         .unwrap_or_default();
     slides.push_str(&format!(
-        "<section class=\"slide summary\" hidden><div class=\"card\"><h2>Your answer</h2><p class=\"muted\">Check each image's answer, add a note on all of them if you want, then send.</p>{error_line}<ol id=\"summary\"></ol><label for=\"round-note\">A note on the whole round (optional)</label><textarea id=\"round-note\" name=\"comment\" placeholder=\"What all of them should keep or change\">{comment}</textarea><div class=\"send\"><button class=\"button primary\" type=\"submit\">Send to the leader</button><span class=\"muted\">Approve at least one and the designer plans from it; reject all and it makes new ones from your comments.</span></div></div></section>",
+        "<section class=\"slide summary\" hidden><div class=\"card\"><h2>Your answer</h2><p class=\"muted\">Check each image's answer, add a note on all of them if you want, then send.</p>{error_line}<ol id=\"summary\"></ol><label for=\"round-note\">A note on the whole round (optional)</label><textarea id=\"round-note\" name=\"comment\" placeholder=\"What all of them should keep or change\">{comment}</textarea><div class=\"send\"><button class=\"button primary\" type=\"submit\">{send}</button><span class=\"muted\">{how}</span></div></div></section>",
         comment = escape(typed.get("comment").map(String::as_str).unwrap_or("")),
+        send = if set.direct { "Send to the designer" } else { "Send to the leader" },
+        how = if set.direct {
+            "Approve the one you take and the brief is done; or just write what you think, and the designer starts the next round."
+        } else {
+            "Approve at least one and the designer plans from it; reject all and it makes new ones from your comments."
+        },
     ));
     let body = format!(
-        "<div class=\"review\"><div class=\"toolbar\"><a href=\"{base}\">← {team}</a><span class=\"title\">{step}</span><span id=\"count\" class=\"where\"></span><nav class=\"dots\">{dots}</nav><div class=\"nav\"><span class=\"where\">arrow keys to move · click an image to zoom</span><button type=\"button\" id=\"prev\" class=\"arrow\" aria-label=\"previous\">←</button><button type=\"button\" id=\"next\" class=\"arrow\" aria-label=\"next\">→</button></div></div><p class=\"explain\">{by} made {images} for {step}. Nothing is planned until you approve them.</p><form class=\"slides\" method=\"post\" action=\"{base}answer/{step}\" enctype=\"multipart/form-data\">{slides}</form></div><div id=\"zoom\" hidden><img alt=\"zoomed image\"></div>",
+        "<div class=\"review\"><div class=\"toolbar\"><a href=\"{base}\">← {team}</a><span class=\"title\">{step}</span><span id=\"count\" class=\"where\"></span><nav class=\"dots\">{dots}</nav><div class=\"nav\"><span class=\"where\">arrow keys to move · click an image to zoom</span><button type=\"button\" id=\"prev\" class=\"arrow\" aria-label=\"previous\">←</button><button type=\"button\" id=\"next\" class=\"arrow\" aria-label=\"next\">→</button></div></div><p class=\"explain\">{by} made {images} for {step}. {explain}</p><form class=\"slides\" method=\"post\" action=\"{base}answer/{step}\" enctype=\"multipart/form-data\">{slides}</form></div><div id=\"zoom\" hidden><img alt=\"zoomed image\"></div>",
         team = escape(&id),
         step = escape(step),
         by = escape(&by),
         images = references::images(count),
+        explain = if set.direct {
+            "Answer any of them, or just write a note: it goes straight to the designer."
+        } else {
+            "Nothing is planned until you approve them."
+        },
     );
     let start = if error.is_some() { count } else { 0 };
+    let direct = if set.direct { " data-direct=\"1\"" } else { "" };
     let page = crate::web_design::document(
         &format!("{step} · images to approve"),
         &body,
@@ -951,7 +989,7 @@ fn review_page(
     );
     Ok(Some(page.replacen(
         "<body>",
-        &format!("<body data-start=\"{start}\">"),
+        &format!("<body data-start=\"{start}\"{direct}>"),
         1,
     )))
 }
@@ -1098,6 +1136,11 @@ mod tests {
     const MULTIPART: &str = "multipart/form-data; boundary=XyZ";
 
     fn waiting_team() -> Fixture {
+        waiting_team_of(false)
+    }
+
+    /// A team whose designer shows its round straight to the user, or not.
+    fn waiting_team_of(direct: bool) -> Fixture {
         let dir = tempfile::TempDir::new().unwrap();
         let home = Home::at(dir.path().to_path_buf());
         let config: crate::task::TaskConfig =
@@ -1122,6 +1165,7 @@ mod tests {
                 lost: false,
                 usage: None,
                 shows_references: true,
+                direct_rounds: direct,
                 paired: false,
             });
             tx.state.orders.push(Order {
@@ -1154,7 +1198,8 @@ mod tests {
             "dense <b>table</b>",
         )
         .unwrap();
-        references::add(&task, "designer-1", &scratch.join("b.html"), "cards").unwrap();
+        let second = if direct { "a.png" } else { "b.html" };
+        references::add(&task, "designer-1", &scratch.join(second), "cards").unwrap();
         references::submit(&task, "designer-1").unwrap();
         let devws = FakeDevws::new(dir.path());
         Fixture {
@@ -1294,6 +1339,41 @@ mod tests {
             f.get("/team/t/review/NOPE").status,
             303,
             "nothing waits there"
+        );
+    }
+
+    #[test]
+    fn a_designers_round_takes_a_note_alone_and_comments_on_unmarked_tries() {
+        let f = waiting_team_of(true);
+        let page = f.text("/team/t/review/G9");
+        assert!(
+            page.contains("data-direct=\"1\""),
+            "the page sends any answer"
+        );
+        assert!(page.contains("it goes straight to the designer"), "{page}");
+        assert!(page.contains("Send to the designer"));
+
+        let response = f.call(&post(
+            "/team/t/answer/G9",
+            "application/x-www-form-urlencoded",
+            b"c_B=more+like+it&comment=warmer".to_vec(),
+        ));
+        assert_eq!(response.status, 303);
+        let told: Vec<String> = f
+            .task
+            .state()
+            .unwrap()
+            .queue
+            .iter()
+            .filter(|message| message.to == "designer-1")
+            .map(|message| message.text.clone())
+            .collect();
+        let told = told.join("\n");
+        assert!(told.contains("warmer\nB: more like it"), "{told}");
+        assert!(told.contains("start the next round now"), "{told}");
+        assert!(
+            f.text("/team/t/?sent=G9")
+                .contains("Your answer on G9 went to the designer.")
         );
     }
 
