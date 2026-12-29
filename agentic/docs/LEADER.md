@@ -120,7 +120,7 @@ with `--leader-cli-catalog`, which shortens the `task_status` and
 
 ## Choosing the program
 
-The built-in leader role runs on Claude (`claude-opus-5-5`, effort medium),
+The built-in leader role runs on Claude (`claude-opus-5-6`, effort medium),
 with Codex (`gpt-6.1-sol`, effort medium, approvals auto) as its
 `[fallback]`. Your own `leader.md` can change both, or drop the fallback.
 
