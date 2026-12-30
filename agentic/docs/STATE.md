@@ -602,7 +602,7 @@ repeat the shared `premise`.
 | `runner_workspaces` | Each worker's snapshot: `snapshot`, `source`, `base`, the hash of each file at the start (`original`), `executable`, `readonly`, `order` |
 | `runner_identities` | Each worker's identity file |
 | `background_runs` | The leader's long jobs running in the background: `what`, `started_at`, `pid`, `waits_for` |
-| `permissions` | Leader calls that need your yes: `id`, `tool`, `arguments`, `effect` (`system`, `external`, `destructive`), `status` (`pending`, `authorized`, `denied`, `consumed`) |
+| `permissions` | Leader calls that need your yes: `id`, `tool`, `arguments`, `effect` (`system`, `external`, `destructive`), `status` (`pending`, `authorized`, `denied`, `consumed`), `asked_at` |
 
 ```json
 "agents": [{

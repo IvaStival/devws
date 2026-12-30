@@ -442,6 +442,10 @@ pub struct PermissionRow {
     pub id: String,
     pub tool: String,
     pub effect: Effect,
+    /// What it asks for, for someone who does not know the team's tools.
+    pub title: String,
+    pub facts: Vec<String>,
+    pub asked_at: Option<u64>,
     /// The call's arguments as compact JSON, exactly as it was asked.
     pub arguments: String,
 }
@@ -1186,11 +1190,21 @@ pub(crate) fn pending_permissions(state: &crate::state::State) -> Vec<Permission
         .permissions
         .iter()
         .filter(|request| request.status == PermissionStatus::Pending)
-        .map(|request| PermissionRow {
-            id: request.id.clone(),
-            tool: request.tool.clone(),
-            effect: request.effect,
-            arguments: request.arguments.to_string(),
+        .map(|request| {
+            let said = crate::permission_text::explain(
+                &request.tool,
+                &request.arguments,
+                state.runner.as_ref(),
+            );
+            PermissionRow {
+                id: request.id.clone(),
+                tool: request.tool.clone(),
+                effect: request.effect,
+                title: said.title,
+                facts: said.facts,
+                asked_at: request.asked_at,
+                arguments: request.arguments.to_string(),
+            }
         })
         .collect()
 }
@@ -1808,6 +1822,7 @@ pub(crate) mod tests {
             arguments: serde_json::json!({"role": "executor"}),
             effect,
             status,
+            asked_at: None,
         };
         let roles = Roles::load(&home, None).unwrap();
         let board = Board::build(&task, &devws, &roles, TeamUsage::default()).unwrap();
@@ -1849,6 +1864,9 @@ pub(crate) mod tests {
                 id: "p2".into(),
                 tool: "spawn_agent".into(),
                 effect: Effect::External,
+                title: "Run spawn agent".into(),
+                facts: vec![],
+                asked_at: None,
                 arguments: r#"{"role":"executor"}"#.into(),
             }],
             "only pending requests"

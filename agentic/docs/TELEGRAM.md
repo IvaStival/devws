@@ -1,7 +1,7 @@
 # Telegram: the teams on your phone
 
 `devagentics telegram` keeps the teams going while you are away from the
-terminal. Each team gets a topic in a private Telegram group of yours. What
+terminal. Each application gets a topic in a private Telegram group of yours. What
 needs you arrives there with buttons, and what you write there goes to that
 team's leader, exactly as from the board (`telegram.rs`, texts in
 `telegram_view.rs`).
@@ -22,6 +22,11 @@ starts the devws page; `devagentics telegram` runs it in the foreground.
 `devagentics telegram status` says whether it is paired; `devagentics
 telegram off` deletes its settings and token on this machine.
 
+Each application (a team's repositories) has one topic. Teams on the same
+application share it, and their messages then start with the branch; your
+words go to the first of them, a reply to the one that asked. A team whose
+workspace is closed is not followed.
+
 ## What it does
 
 | In Telegram | What happens |
@@ -30,11 +35,11 @@ telegram off` deletes its settings and token on this machine.
 | A slice to check: **Yes**, **Change**, **No** | `slices::verdict`; Change asks for your words; No asks "sure?" first, since it reverts the slice |
 | **📷 Screenshots** on a slice | Its latest preview set's images, as photos |
 | A plan revision: **Approve**, **Don't approve** | `needs_you::answer`, as the devws page |
-| A permission: **Allow**, **Deny** | `needs_you::answer`: the leader runs or drops that exact call |
 | A designer's round: its contact sheet, then its tries by letter | **✅ Take…** asks the letters you take (C, with darker blacks) and closes the brief; **🔁 Another round…** or a plain reply sends your words to the designer, which starts the next round; **📷 Each try** sends every try as a photo (`references::quick_answer`) |
+| A permission: **Allow**, **Deny** | What the leader wants to do and what it does on this machine, in plain words; the exact call is folded under it. `needs_you::answer`: the leader runs or drops that exact call |
 | A reply to the leader's question (or to any item) | Your answer, about that item, to the leader |
-| Any other message in a team's topic | To that team's leader (`leader::tell`) |
-| `/status` | Every team: running or stopped, steps done, who works. Inside a team's topic, that team in detail |
+| Any other message in an application's topic | To its team's leader (`leader::tell`) |
+| `/status` | Every open team by its application's name, its branch under it: running or stopped, steps done, who works; closed teams in one last line. Inside an application's topic, its team in detail |
 
 It also posts, without being asked:
 

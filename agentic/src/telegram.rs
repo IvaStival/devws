@@ -13,7 +13,7 @@ use crate::devws::Devws;
 use crate::home::Home;
 use crate::leader::About;
 use crate::slices::{Choice as Start, Verdict};
-use crate::task::Task;
+use crate::task::{Task, TaskConfig};
 use crate::telegram_view::{self as view, Choice};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -39,7 +39,7 @@ pub struct Settings {
     /// The next update to read.
     #[serde(default)]
     pub offset: i64,
-    /// Each task's topic in the group.
+    /// Each application's topic in the group.
     #[serde(default)]
     pub topics: BTreeMap<String, i64>,
     /// What needs the user, sent: by `<task> <item id>`.
@@ -124,11 +124,11 @@ impl Settings {
         key
     }
 
-    fn task_of_topic(&self, thread: i64) -> Option<String> {
+    fn application_of_topic(&self, thread: i64) -> Option<String> {
         self.topics
             .iter()
             .find(|(_, topic)| **topic == thread)
-            .map(|(task, _)| task.clone())
+            .map(|(application, _)| application.clone())
     }
 }
 
@@ -282,25 +282,75 @@ impl Bot<'_> {
         Some(json!({ "inline_keyboard": rows }))
     }
 
-    /// The team's topic, made the first time.
-    fn topic(&mut self, task: &Task) -> Result<i64> {
-        let config = task.config()?;
-        if let Some(topic) = self.settings.topics.get(&config.id) {
+    /// The application's topic, made the first time; every team on the
+    /// application shares it.
+    fn topic(&mut self, application: &str) -> Result<i64> {
+        if let Some(topic) = self.settings.topics.get(application) {
             return Ok(*topic);
         }
-        let name = match config.repos.first() {
-            Some(repo) => format!("{} · {}", repo.name, config.id),
-            None => config.id.clone(),
-        };
         let made = self.api.call(
             "createForumTopic",
-            &json!({"chat_id": self.chat()?, "name": name}),
+            &json!({"chat_id": self.chat()?, "name": application}),
         )?;
         let topic = made["message_thread_id"]
             .as_i64()
             .context("Telegram made no topic: turn Topics on in the group's settings")?;
-        self.settings.topics.insert(config.id, topic);
+        self.settings.topics.insert(application.into(), topic);
         Ok(topic)
+    }
+
+    /// The application's teams: those with an open workspace, or all of them
+    /// when none is open.
+    fn teams_of(&self, application: &str) -> Result<Vec<TaskConfig>> {
+        let mut teams = Vec::new();
+        for id in self.home.task_ids()? {
+            let config = Task::open(self.home, &id)?.config()?;
+            if view::application(&config) == application {
+                teams.push(config);
+            }
+        }
+        let (open, closed): (Vec<_>, Vec<_>) = teams
+            .into_iter()
+            .partition(|config| crate::web::workspace_is_open(self.devws, config));
+        Ok(if open.is_empty() { closed } else { open })
+    }
+
+    /// Topics used to be one per task. An open team's becomes its
+    /// application's; the others (closed teams, a second team on the same
+    /// application) are deleted.
+    fn adopt_topics_per_task(&mut self) -> Result<()> {
+        for id in self.home.task_ids()? {
+            let config = Task::open(self.home, &id)?.config()?;
+            let application = view::application(&config);
+            if application == id {
+                continue;
+            }
+            let Some(topic) = self.settings.topics.remove(&id) else {
+                continue;
+            };
+            let chat = self.chat()?;
+            let kept = crate::web::workspace_is_open(self.devws, &config)
+                && !self.settings.topics.contains_key(&application);
+            let changed = if kept {
+                self.settings.topics.insert(application.clone(), topic);
+                self.api.call(
+                    "editForumTopic",
+                    &json!({"chat_id": chat, "message_thread_id": topic, "name": application}),
+                )
+            } else {
+                let of_task = |key: &str| key.split_once(' ').is_some_and(|(task, _)| task == id);
+                self.settings.sent.retain(|key, _| !of_task(key));
+                self.settings.keys.retain(|_, key| key.task != id);
+                self.api.call(
+                    "deleteForumTopic",
+                    &json!({"chat_id": chat, "message_thread_id": topic}),
+                )
+            };
+            if let Err(error) = changed {
+                eprintln!("telegram: the old topic of {id}: {error:#}");
+            }
+        }
+        Ok(())
     }
 
     /// What is new in every team: what needs the user, the leader's words,
@@ -316,11 +366,23 @@ impl Bot<'_> {
     }
 
     fn push_task(&mut self, task: &Task, now: u64) -> Result<()> {
-        let id = task.config()?.id;
+        let config = task.config()?;
+        // Old tasks and benchmarks are not followed.
+        if !crate::web::workspace_is_open(self.devws, &config) {
+            return Ok(());
+        }
+        let application = view::application(&config);
+        // Teams sharing a topic are told apart by their branch.
+        let label = if self.teams_of(&application)?.len() > 1 {
+            format!("<i>{}</i>\n", view::escape(&config.branch))
+        } else {
+            String::new()
+        };
+        let id = config.id;
         let state = task.state()?;
         let members = crate::web_team::members(self.home, task, self.devws)?;
         let items = crate::needs_you::items(task, &state, &members)?;
-        let topic = self.topic(task)?;
+        let topic = self.topic(&application)?;
 
         let waiting: BTreeSet<String> = items
             .iter()
@@ -337,7 +399,7 @@ impl Bot<'_> {
             {
                 self.round_pictures(task, set, topic, false)?;
             }
-            let text = view::item_text(item);
+            let text = view::fit(&format!("{label}{}", view::item_text(item)));
             let keyboard = self.keyboard(&id, &item.id, &view::buttons(item));
             let message = self.send(Some(topic), &text, keyboard)?;
             self.settings.sent.insert(
@@ -378,7 +440,8 @@ impl Bot<'_> {
             if let Ok(entry) = serde_json::from_str::<crate::log::Entry>(line)
                 && entry.kind == crate::log::Kind::User
             {
-                self.send(Some(topic), &view::leader_says(&entry.text), None)?;
+                let text = view::fit(&format!("{label}{}", view::leader_says(&entry.text)));
+                self.send(Some(topic), &text, None)?;
             }
         }
         self.settings.log_read.insert(id.clone(), lines.len());
@@ -399,7 +462,7 @@ impl Bot<'_> {
                 };
                 self.send(
                     Some(topic),
-                    &format!("⏸ <b>The team stopped</b>: {why}."),
+                    &format!("{label}⏸ <b>The team stopped</b>: {why}."),
                     None,
                 )?;
             }
@@ -449,23 +512,26 @@ impl Bot<'_> {
             return Ok(());
         }
         let thread = message["message_thread_id"].as_i64();
-        let task = thread.and_then(|thread| self.settings.task_of_topic(thread));
+        let application = thread.and_then(|thread| self.settings.application_of_topic(thread));
         let command = text.split_whitespace().next().unwrap_or_default();
         if command == "/status" || command.starts_with("/status@") {
-            return self.status(thread, task.as_deref());
+            return self.status(thread, application.as_deref());
         }
         if text.is_empty() {
             return Ok(());
         }
-        let Some(task_id) = task else {
+        let Some(application) = application else {
             self.send(
                 thread,
-                "Write in a team's topic to reach its leader; /status lists the teams.",
+                "Write in an application's topic to reach its leader; /status lists the teams.",
                 None,
             )?;
             return Ok(());
         };
-        let task = Task::open(self.home, &task_id)?;
+        let teams = self.teams_of(&application)?;
+        let first = teams
+            .first()
+            .with_context(|| format!("no team works on {application} any more"))?;
         let replied = message["reply_to_message"]["message_id"].as_i64();
         let outcome = match replied {
             Some(asked) if self.settings.asked.contains_key(&asked.to_string()) => {
@@ -476,14 +542,32 @@ impl Bot<'_> {
                     .expect("checked");
                 self.settle(&key, Some(text))
             }
-            Some(replied) => match self.item_of_message(&task_id, replied) {
-                Some(item) if is_design_round(&task, &item) => answer_round(&task, &item, &text)
-                    .and_then(|()| self.answered(&task_id, &item, &format!("Your words: {text}")))
-                    .map(|()| "Sent to the designer".into()),
-                Some(item) => tell_about(&task, &item, &text).map(|()| "Sent to the leader".into()),
-                None => tell_leader(&task, &text),
-            },
-            None => tell_leader(&task, &text),
+            _ => {
+                let about = replied.and_then(|replied| self.item_of_message(replied));
+                let id = about.as_ref().map_or(&first.id, |(task, _)| task);
+                let task = Task::open(self.home, id)?;
+                match &about {
+                    Some((id, item)) if is_design_round(&task, item) => {
+                        answer_round(&task, item, &text)
+                            .and_then(|()| self.answered(id, item, &format!("Your words: {text}")))
+                            .map(|()| "Sent to the designer".into())
+                    }
+                    _ => {
+                        let told = match &about {
+                            Some((_, item)) => tell_about(&task, item, &text),
+                            None => crate::leader::tell(&task, &About::General, &text),
+                        };
+                        let branch = task.config()?.branch;
+                        told.map(|()| {
+                            if teams.len() > 1 {
+                                format!("Sent to the leader of {branch}")
+                            } else {
+                                "Sent to the leader".into()
+                            }
+                        })
+                    }
+                }
+            }
         };
         let reply = match outcome {
             Ok(done) => format!("✓ {}", view::escape(&done)),
@@ -510,16 +594,17 @@ impl Bot<'_> {
         self.settings.pair_code = None;
         self.send(
             None,
-            "✓ Paired. Each team gets its own topic here; what needs you arrives in it. /status lists the teams.",
+            "✓ Paired. Each application gets its own topic here; what needs you arrives in it. /status lists the teams.",
             None,
         )?;
         Ok(())
     }
 
-    fn item_of_message(&self, task: &str, message: i64) -> Option<String> {
+    /// The team and the item a message is about.
+    fn item_of_message(&self, message: i64) -> Option<(String, String)> {
         self.settings.sent.iter().find_map(|(key, sent)| {
-            let (sent_task, item) = key.split_once(' ')?;
-            (sent_task == task && sent.message_id == message).then(|| item.to_string())
+            let (task, item) = key.split_once(' ')?;
+            (sent.message_id == message).then(|| (task.to_string(), item.to_string()))
         })
     }
 
@@ -794,19 +879,32 @@ impl Bot<'_> {
         Ok(sent)
     }
 
-    fn status(&self, thread: Option<i64>, task: Option<&str>) -> Result<()> {
-        let in_topic = task.is_some();
-        let ids = match task {
-            Some(task) => vec![task.to_string()],
+    fn status(&self, thread: Option<i64>, application: Option<&str>) -> Result<()> {
+        let in_topic = application.is_some();
+        let ids = match application {
+            Some(application) => self
+                .teams_of(application)?
+                .into_iter()
+                .map(|config| config.id)
+                .collect(),
             None => self.home.task_ids()?,
         };
         let mut lines = Vec::new();
+        let mut closed = Vec::new();
         for id in ids {
             let task = Task::open(self.home, &id)?;
+            let config = task.config()?;
+            if !in_topic && !crate::web::workspace_is_open(self.devws, &config) {
+                closed.push(config);
+                continue;
+            }
             let running = crate::watch::is_running(&task).unwrap_or(false);
             let summary = crate::status::summary(&task, self.devws, self.home)?;
-            // Inside a team's topic, that team in detail.
-            lines.push(view::status(&id, running, &summary, in_topic));
+            // Inside an application's topic, its teams in detail.
+            lines.push(view::status(&config, running, &summary, in_topic));
+        }
+        if !closed.is_empty() {
+            lines.push(view::closed(&closed));
         }
         let text = if lines.is_empty() {
             "No teams on this machine.".to_string()
@@ -815,11 +913,6 @@ impl Bot<'_> {
         };
         self.send(thread, &view::fit(&text), None).map(|_| ())
     }
-}
-
-fn tell_leader(task: &Task, text: &str) -> Result<String> {
-    crate::leader::tell(task, &About::General, text)?;
-    Ok("Sent to the leader".into())
 }
 
 /// The user's words about an item they replied to.
@@ -969,6 +1062,8 @@ pub fn run(home: &Home) -> Result<()> {
         settings,
     };
     eprintln!("telegram: running");
+    service.adopt_topics_per_task()?;
+    service.settings.save(home)?;
     loop {
         // Short polls: what needs the user is pushed every few seconds.
         if let Err(error) = service.poll(5) {
@@ -1078,6 +1173,15 @@ mod tests {
         }
     }
 
+    /// A started team whose workspace is open: its leader's pane is there.
+    fn open_team(
+        dir: &tempfile::TempDir,
+    ) -> (Home, crate::devws::fake::FakeDevws, Task, tempfile::TempDir) {
+        let (home, devws, task, repo) = crate::board::tests::started(dir);
+        devws.set_role(&task.config().unwrap().workspace, "agent", "%1");
+        (home, devws, task, repo)
+    }
+
     fn message(text: &str, thread: Option<i64>, reply_to: Option<i64>) -> Value {
         let mut message = json!({"chat": {"id": CHAT}, "from": {"id": USER}, "text": text});
         if let Some(thread) = thread {
@@ -1114,6 +1218,7 @@ mod tests {
                 arguments: json!({"action": "preview_start"}),
                 effect: crate::state::Effect::External,
                 status: crate::state::PermissionStatus::Pending,
+                asked_at: None,
             });
             Ok(())
         })
@@ -1123,7 +1228,7 @@ mod tests {
     #[test]
     fn what_needs_the_user_goes_once_to_its_topic_and_a_button_answers_it() {
         let dir = tempfile::TempDir::new().unwrap();
-        let (home, devws, task, _repo) = crate::board::tests::started(&dir);
+        let (home, devws, task, _repo) = open_team(&dir);
         pending_permission(&task);
         let fake = Fake::default();
         let mut bot = Bot {
@@ -1138,7 +1243,12 @@ mod tests {
         let sent = fake.sent("sendMessage");
         let permission: Vec<&Value> = sent
             .iter()
-            .filter(|body| body["text"].as_str().unwrap().contains("Permission p7"))
+            .filter(|body| {
+                body["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("The exact call (p7)")
+            })
             .collect();
         assert_eq!(permission.len(), 1, "sent once: {sent:?}");
         assert_eq!(
@@ -1218,7 +1328,7 @@ mod tests {
     #[test]
     fn a_designers_round_goes_to_the_phone_and_the_users_reply_goes_to_the_designer() {
         let dir = tempfile::TempDir::new().unwrap();
-        let (home, devws, task, _repo) = crate::board::tests::started(&dir);
+        let (home, devws, task, _repo) = open_team(&dir);
         let agent = designer_round(&home, &devws, &task, &["ink house", "pixel hero"]);
         let fake = Fake::default();
         let mut bot = Bot {
@@ -1307,9 +1417,114 @@ mod tests {
     }
 
     #[test]
+    fn teams_go_by_their_application_and_closed_ones_get_no_topic() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (home, devws, task, _repo) = open_team(&dir);
+        let config = task.config().unwrap();
+        let application = view::application(&config);
+        let mut same_application = config.clone();
+        same_application.id = "second".into();
+        same_application.branch = "feat/second".into();
+        same_application.workspace = "dev-second".into();
+        Task::create(&home, &same_application).unwrap();
+        let fake = Fake::default();
+        let mut bot = Bot {
+            home: &home,
+            api: &fake,
+            devws: &devws,
+            settings: paired(),
+        };
+
+        bot.push(1000).unwrap();
+        let topics = fake.sent("createForumTopic");
+        assert_eq!(topics.len(), 1, "none for the closed team: {topics:?}");
+        assert_eq!(topics[0]["name"], json!(application));
+
+        bot.handle(&message("/status", None, None)).unwrap();
+        let sent = fake.sent("sendMessage");
+        let status = sent.last().unwrap()["text"].as_str().unwrap();
+        assert!(
+            status.contains(&format!("<b>{application}</b>")),
+            "{status}"
+        );
+        assert!(
+            status.ends_with(&format!("<i>Closed: {application} (feat/second)</i>")),
+            "{status}"
+        );
+
+        devws.set_role("dev-second", "agent", "%9");
+        pending_permission(&Task::open(&home, "second").unwrap());
+        bot.push(1001).unwrap();
+        assert_eq!(
+            fake.sent("createForumTopic").len(),
+            1,
+            "two teams on one application share its topic"
+        );
+        let sent = fake.sent("sendMessage");
+        let permission = sent.last().unwrap();
+        assert_eq!(permission["message_thread_id"], 77);
+        assert!(
+            permission["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("<i>feat/second</i>\n"),
+            "told apart by branch: {permission}"
+        );
+        let asked = bot.settings.sent["second permission:p7"].message_id;
+        bot.handle(&message("only once", Some(77), Some(asked)))
+            .unwrap();
+        assert!(
+            leader_messages(&Task::open(&home, "second").unwrap())
+                .iter()
+                .any(|said| said.contains("only once")),
+            "a reply reaches the team that asked"
+        );
+        assert!(leader_messages(&task).is_empty());
+    }
+
+    #[test]
+    fn topics_made_per_task_become_the_applications_and_closed_teams_are_deleted() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (home, devws, task, _repo) = open_team(&dir);
+        let config = task.config().unwrap();
+        let mut closed = config.clone();
+        closed.id = "second".into();
+        closed.workspace = "dev-second".into();
+        Task::create(&home, &closed).unwrap();
+        let fake = Fake::default();
+        let mut settings = paired();
+        settings.topics = [(config.id.clone(), 13), ("second".to_string(), 16)].into();
+        settings.sent.insert(
+            "second leader-asks".into(),
+            Sent {
+                message_id: 5,
+                text: "old".into(),
+            },
+        );
+        let mut bot = Bot {
+            home: &home,
+            api: &fake,
+            devws: &devws,
+            settings,
+        };
+
+        bot.adopt_topics_per_task().unwrap();
+        bot.adopt_topics_per_task().unwrap();
+        let application = view::application(&config);
+        assert_eq!(bot.settings.topics, [(application.clone(), 13)].into());
+        assert!(bot.settings.sent.is_empty());
+        let renamed = fake.sent("editForumTopic");
+        assert_eq!(renamed.len(), 1);
+        assert_eq!(renamed[0]["name"], json!(application));
+        let deleted = fake.sent("deleteForumTopic");
+        assert_eq!(deleted.len(), 1);
+        assert_eq!(deleted[0]["message_thread_id"], 16);
+    }
+
+    #[test]
     fn words_in_a_topic_reach_its_leader_and_strangers_are_ignored() {
         let dir = tempfile::TempDir::new().unwrap();
-        let (home, devws, task, _repo) = crate::board::tests::started(&dir);
+        let (home, devws, task, _repo) = open_team(&dir);
         let fake = Fake::default();
         let mut bot = Bot {
             home: &home,
@@ -1344,7 +1559,7 @@ mod tests {
             fake.sent("sendMessage").last().unwrap()["text"]
                 .as_str()
                 .unwrap()
-                .contains("team's topic"),
+                .contains("application's topic"),
             "outside a topic it says where to write"
         );
     }
@@ -1352,7 +1567,7 @@ mod tests {
     #[test]
     fn a_reply_answers_the_item_it_replies_to_and_the_leaders_words_come_back() {
         let dir = tempfile::TempDir::new().unwrap();
-        let (home, devws, task, _repo) = crate::board::tests::started(&dir);
+        let (home, devws, task, _repo) = open_team(&dir);
         pending_permission(&task);
         let fake = Fake::default();
         let mut bot = Bot {
@@ -1396,7 +1611,7 @@ mod tests {
     #[test]
     fn only_the_printed_code_pairs_and_only_once() {
         let dir = tempfile::TempDir::new().unwrap();
-        let (home, devws, _task, _repo) = crate::board::tests::started(&dir);
+        let (home, devws, _task, _repo) = open_team(&dir);
         let fake = Fake::default();
         let settings = Settings {
             token: "1:secret".into(),

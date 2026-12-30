@@ -1061,6 +1061,9 @@ fn a_pending_leader_call_needs_you_with_its_exact_arguments() {
         id: "p7".into(),
         tool: "stop_agent".into(),
         effect: Effect::Destructive,
+        title: "Stop an agent".into(),
+        facts: vec!["Its work ends.".into()],
+        asked_at: None,
         arguments: r#"{"agent":"executor-1"}"#.into(),
     }];
     let quiet = attention(&self::board(), None);
@@ -1073,8 +1076,13 @@ fn a_pending_leader_call_needs_you_with_its_exact_arguments() {
     let request = &rows[place("permission:p7")];
     assert!(request.attention);
     assert_eq!(
-        request.label,
-        r#"⚠ p7 stop_agent · destructive · {"agent":"executor-1"}"#
+        request.label, "⚠ Stop an agent · p7",
+        "what it asks, not the call"
+    );
+    let detail = &request.detail;
+    assert!(
+        detail.find("• Its work ends.").unwrap() < detail.find("The exact call").unwrap(),
+        "plain words first: {detail}"
     );
     assert!(request.detail.contains("Effect: destructive"));
     assert!(
@@ -1086,9 +1094,9 @@ fn a_pending_leader_call_needs_you_with_its_exact_arguments() {
     let leader = &rows[place("leader")];
     assert!(leader.detail.contains("Paused: yes"), "{}", leader.detail);
     assert!(
-        leader.detail.contains(
-            "Pending permissions: 1\n  p7 stop_agent · destructive · {\"agent\":\"executor-1\"}"
-        ),
+        leader
+            .detail
+            .contains("Pending permissions: 1\n  Stop an agent · p7"),
         "{}",
         leader.detail
     );

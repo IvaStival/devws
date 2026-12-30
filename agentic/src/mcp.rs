@@ -846,22 +846,18 @@ impl Server<'_> {
         }
         let answer = self.call_inner(name, &exact)?;
         let what = action.unwrap_or(name);
-        let input = if action.is_some() {
-            &exact["input"]
-        } else {
-            &exact
+        let said = crate::permission_text::explain(name, &exact, state.runner.as_ref());
+        let title = match said.facts.first() {
+            Some(fact) => format!("{}: {fact}", said.title),
+            None => said.title,
         };
-        let mut brief = input.to_string();
-        if brief.len() > 160 {
-            brief = format!("{}…", brief.chars().take(160).collect::<String>());
-        }
         let id = self.task.transaction(|tx| {
             let id = crate::approvals::record(
                 &mut tx.state,
                 crate::approvals::Kind::Permission,
                 crate::approvals::Decision {
                     subject: what.to_string(),
-                    title: format!("{what} {brief}"),
+                    title,
                     decision: "allowed".into(),
                     reason: "a routine call outside the project, run while leader approves is on"
                         .into(),
@@ -907,12 +903,22 @@ impl Server<'_> {
                     arguments: exact_arguments.clone(),
                     effect,
                     status: PermissionStatus::Pending,
+                    asked_at: Some(crate::log::now()),
                 });
                 tx.log(
                     Kind::Escalate,
                     Some(LEADER),
                     None,
-                    &format!("Permission {id} requested for {name} ({})", effect.name()),
+                    &format!(
+                        "Permission {id} requested for {name} ({}): {}",
+                        effect.name(),
+                        crate::permission_text::explain(
+                            name,
+                            &exact_arguments,
+                            tx.state.runner.as_ref()
+                        )
+                        .title
+                    ),
                 );
                 Ok(id)
             })?;
@@ -2691,7 +2697,12 @@ mod tests {
         let listed = crate::approvals::to_check(&state);
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].kind, crate::approvals::Kind::Permission);
-        assert!(listed[0].title.starts_with("add_reference_repo"));
+        assert!(
+            listed[0]
+                .title
+                .starts_with("Let the team read the project ")
+        );
+        assert_eq!(listed[0].subject, "add_reference_repo");
 
         let (failed, text) = f.call(
             "application_workflow",

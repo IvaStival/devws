@@ -623,6 +623,9 @@ pub struct PermissionRequest {
     pub arguments: serde_json::Value,
     pub effect: Effect,
     pub status: PermissionStatus,
+    /// When the leader asked; None in requests from before it was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_at: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

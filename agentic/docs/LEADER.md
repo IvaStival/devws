@@ -362,7 +362,9 @@ actions `provision_roles`, `preview_start`, an `image_build` with
 raises `scratch_gb` or raises `timeout_seconds` past 900, see
 `Server::leaves_project`) first takes no action.
 `Server::authorized_call` records a pending permission request and answers
-with its id. The leader shows you the exact call. After your yes it calls
+with its id. The board, the devws page and Telegram say in plain words
+what it asks for and since when it waits, with the exact call under it
+(`permission_text.rs`). The leader shows you the exact call. After your yes it calls
 `authorize_action` with `approved=true`, then repeats the same call with
 `approval_id`. The approval is bound to that tool and those exact arguments,
 and is used once.

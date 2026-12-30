@@ -176,7 +176,13 @@ fn body(base: &str, item: &Item, files: &SliceFiles) -> String {
             )
         }
         Detail::Permission(permission) => format!(
-            "<h4>The call</h4><dl class=\"facts\"><dt>Tool</dt><dd class=\"mono\">{tool}</dd><dt>Effect</dt><dd>{effect}</dd><dt>Arguments</dt><dd><pre class=\"quote mono\">{arguments}</pre></dd></dl><p class=\"muted\">Allowing it covers this exact call only.</p>{form}",
+            "<ul>{facts}</ul><p class=\"muted\">{answers}</p>{form}<details><summary>The exact call</summary><dl class=\"facts\"><dt>Tool</dt><dd class=\"mono\">{tool}</dd><dt>Effect</dt><dd>{effect}</dd><dt>Arguments</dt><dd><pre class=\"quote mono\">{arguments}</pre></dd></dl></details>",
+            facts = permission
+                .facts
+                .iter()
+                .map(|fact| format!("<li>{}</li>", escape(fact)))
+                .collect::<String>(),
+            answers = crate::permission_text::ANSWERS,
             tool = escape(&permission.tool),
             effect = escape(permission.effect.name()),
             arguments = escape(&permission.arguments),
@@ -184,10 +190,7 @@ fn body(base: &str, item: &Item, files: &SliceFiles) -> String {
                 base,
                 &item.id,
                 "Your words to the leader (optional with a choice)",
-                &[
-                    ("deny", "Deny", "ghost"),
-                    ("allow", "Allow this call", "primary")
-                ],
+                &[("deny", "Deny", "ghost"), ("allow", "Allow", "primary")],
             ),
         ),
         Detail::Agent { role, state, step } => format!(
@@ -293,11 +296,14 @@ mod tests {
             ),
             item(
                 "permission:p7",
-                "p7 · application_workflow",
+                "Start a preview",
                 Detail::Permission(PermissionRow {
                     id: "p7".into(),
                     tool: "application_workflow".into(),
                     effect: crate::state::Effect::External,
+                    title: "Start a preview".into(),
+                    facts: vec!["Runs for 4 hours.".into()],
+                    asked_at: None,
                     arguments: "{\"action\":\"preview_start\"}".into(),
                 }),
             ),
@@ -335,7 +341,7 @@ mod tests {
         assert!(html.contains("action=\"/team/t/slice/SL1/verdict\""));
         assert!(html.contains("Which port?\nIt matters"));
         assert!(html.contains("name=\"about\" value=\"permission:p7\""));
-        assert!(html.contains("value=\"allow\">Allow this call"));
+        assert!(html.contains("value=\"allow\">Allow"));
         assert!(html.contains("value=\"approve\">Approve"));
         assert_eq!(
             html.matches("<textarea").count(),
