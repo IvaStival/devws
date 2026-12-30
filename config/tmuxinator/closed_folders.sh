@@ -123,8 +123,6 @@ list() {
     [ -d "$bare" ] || continue
     while IFS=$'\t' read -r branch folder; do
       [ -d "$folder" ] || continue
-      # devAgentics' lanes are worktrees of these repos too, elsewhere.
-      case "$folder" in "$home"/*) ;; *) continue ;; esac
       grep -qxF "$folder" <<<"$open" && continue
       row "$folder"
     done < <("$script_dir/github_repo.sh" worktrees "$bare")
