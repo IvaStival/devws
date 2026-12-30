@@ -2,7 +2,7 @@
 
 - **Date:** 29-12-2026
 - **Branch:** feat/check-document (worktree `~/Projects/devws-checkdoc`, from origin/main)
-- **Status:** Executed (not committed yet; the check on a real team is left)
+- **Status:** Executed (commit b887108; the check on a real team is left)
 
 ## Context
 
