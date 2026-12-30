@@ -107,7 +107,7 @@ pub fn item_text(item: &Item) -> String {
                 ),
                 CardKind::Check => (
                     "needs your check",
-                    "Yes: what builds on it may start. Change: reply with what to change. No: it is reverted and starts again.",
+                    "The file above is its whole document: what the team made, where it is, how to test it and what nobody verified. Yes: what builds on it may start. Change: reply with what to change. No: it is reverted and starts again.",
                 ),
                 CardKind::Questions(_) => (
                     "is being grilled",

@@ -96,6 +96,14 @@ pub fn slice_of<'a>(app: &'a Application, item: &str) -> Option<(&'a String, &'a
     })
 }
 
+/// The slice the user checks that `item` belongs to: None for a step of no
+/// slice, or of an internal one.
+pub fn checked_slice(app: &Application, item: &str) -> Option<String> {
+    slice_of(app, item)
+        .filter(|(_, milestone)| visible(milestone))
+        .map(|(id, _)| id.clone())
+}
+
 fn visible(milestone: &Milestone) -> bool {
     milestone
         .slice

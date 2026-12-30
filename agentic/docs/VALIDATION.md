@@ -166,6 +166,27 @@ A slice is a milestone with `slice` set. The plan side is in
 | `CheckCard` | `steps` | What to do, at most `CHECK_STEPS` (5) |
 | `CheckCard` | `expect` | What you should see; required |
 
+### The check document
+
+The check card is written in the plan, before the work exists, so it cannot
+say what was built, where it is or what was proven. When a visible slice's
+card goes to you, devAgentics also builds its whole document
+(`check_doc.rs`):
+
+| Part | Who writes it | Where it comes from |
+| --- | --- | --- |
+| The test guide | The builder of each step | `docs/checks/<slice>/<step>.md`, committed with the work. Its headings: What it does, Before you start, Steps (each `action → what you see`), Limits. A done report without it is refused (`orders::ensure_guide`), at no attempt's cost |
+| The guide's results | The reviewer | `review_submit`'s `guide`: one `followed`, `failed` or `cannot_run` per step. A failed step is a blocking finding; a step it cannot run goes under What nobody verified |
+| Everything else | devAgentics | The plan, the builders' last reports, the merges and the files they changed, the worktree, the checks, the reviews, the leader's assumptions |
+
+Its 8 sections: What this slice is, What the team made, Where it is, How to
+test it, What was already proven, What nobody verified, What the leader
+assumed for you, and How to answer. You read it on the devws page
+(`/team/<task>/check/<slice>`, linked from NEEDS YOU, with Yes / Change / No
+at its foot), on Telegram (sent as a file before the card) and from the
+board (its link in the slice's entry). A slice finished before the guides
+existed gets a document from the records alone, which says so.
+
 `Application::validate` enforces: a visible slice has at most `SLICE_ITEMS`
 (3) items; an item is in one slice only; a slice depends on the slices its
 items build on; a `follows_change` slice follows a slice and depends on it.

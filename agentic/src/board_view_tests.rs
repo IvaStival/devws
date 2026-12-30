@@ -1528,12 +1528,24 @@ fn slices_waiting_for_the_user_are_under_needs_you() {
         card("M02", CardKind::Start),
         card("M03", CardKind::Questions(2)),
     ];
+    board.references_page = Some("http://127.0.0.1:13100/team/t/".into());
     let rows = entries(&board, View::Overview, false, &[], None);
     let row = |id: &str| {
         rows.iter()
             .find(|row| row.id == id)
             .unwrap_or_else(|| panic!("no {id}"))
     };
+    assert!(
+        row("slice:M01")
+            .detail
+            .contains("http://127.0.0.1:13100/team/t/check/M01"),
+        "a slice to check names its whole document: {}",
+        row("slice:M01").detail
+    );
+    assert!(
+        !row("slice:M02").detail.contains("/check/"),
+        "a slice to start has no document yet"
+    );
     assert!(
         row("slice:M01").label.contains("check slice M01"),
         "{}",

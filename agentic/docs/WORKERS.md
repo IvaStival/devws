@@ -223,7 +223,7 @@ the ones `worker_operation` counts.
 | `result_read` | everyone | Reads more of an `execute` result by `result_id`, `stream`, `offset` | `runner::read_result` |
 | `checkpoint` | writers | Validates its edits (allowed files, protected tests) and commits them to its lane | `runner::checkpoint` |
 | `check` | writers | Runs the open order's named checks; the result becomes the order's evidence | `check_profiles::run` |
-| `report` | everyone but the code-reviewer | `outcome` done or blocked, with `summary`. A writer's report is verified; a read-only agent's closes its order as findings | `orders::report`, `orders::report_findings` |
+| `report` | everyone but the code-reviewer | `outcome` done or blocked, with `summary`. A writer's report is verified; a read-only agent's closes its order as findings. On a step of a slice the user checks, a done report needs the step's test guide `docs/checks/<slice>/<step>.md` committed (`orders::ensure_guide`) | `orders::report`, `orders::report_findings` |
 | `plan_write` | read-only roles but the code-reviewer | Stores the execution plan of its order's step; for a role that shows references (the designer), refused until the user approves a round (`references::plan_refusal`) | `plans::store_execution` |
 | `plan_read` | everyone | The plan its order (or the order it reviews) follows, or a named `step`; with `team` and `step`, another team's plan, read-only; views `outline`, `section`, `excerpt`, `full` | `plans::worker_view`, `plans::read_of_team` |
 | `proposal_example` | read-only roles but the code-reviewer | A validated example of a baseline proposal | `execution::proposal_example` |
@@ -237,7 +237,7 @@ the ones `worker_operation` counts.
 | `image_view` | everyone | Looks at a PNG, JPEG or WebP image of at most 5 MB: `/scratch`, a reference id, a preview id or a committed repo path | `worker_image` |
 | `check_log` | the reviewer of that review | The log of the order's checks, or of the merge check of the exact candidate it reviews (`of: candidate`), by profile and last lines | `check_logs::read_for_review` |
 | `review_diff` | the reviewer of that review | The candidate's changed files with line counts and its diff in pages of 48 KB (`DIFF_PAGE`): `offset` from `next_offset`, or `path` for one file or folder. The first page also carries the review, its plan and its check results | `diff_view`, `diff_page`, `review_range` |
-| `review_submit` | the reviewer of that review | Verdict, findings, summary and optional questions for the leader | `reviews::submit_with_questions` |
+| `review_submit` | the reviewer of that review | Verdict, findings, summary, optional questions for the leader and, on a step of a slice the user checks, `guide`: one `followed`, `failed` or `cannot_run` (with a reason) per step of the builder's test guide; a failed step blocks | `reviews::submit_with_guide` |
 | `graph` | everyone, when the code graph is on | Questions about the code: a reviewer's are about the candidate commit, others' about their lane's head | `graph::answer`, `graph_source` |
 | `memory_save` | everyone | A note (`decision`, `gotcha`, `handoff`, `finding`, `knowledge` with its `area`) about its step unless it names one | `memory_action`, `notes::save` |
 | `memory_search` | everyone | The task's notes matching `query`, at most 5 | `notes::search` |

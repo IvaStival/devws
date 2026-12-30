@@ -138,6 +138,8 @@ pub trait Api {
     fn call(&self, method: &str, body: &Value) -> Result<Value>;
     /// A photo from a file, into a topic.
     fn photo(&self, chat: i64, thread: i64, file: &Path, caption: &str) -> Result<()>;
+    /// A file the user opens, into a topic: a slice's check document.
+    fn document(&self, chat: i64, thread: i64, file: &Path, caption: &str) -> Result<()>;
 }
 
 /// The Bot API through curl, the request on stdin.
@@ -166,10 +168,23 @@ pub fn json_request(token: &str, method: &str, body: &Value) -> String {
 }
 
 fn photo_request(token: &str, chat: i64, thread: i64, file: &Path, caption: &str) -> String {
+    file_request(token, "sendPhoto", "photo", chat, thread, file, caption)
+}
+
+/// A file sent as `field` with `method` (sendPhoto, sendDocument).
+fn file_request(
+    token: &str,
+    method: &str,
+    field: &str,
+    chat: i64,
+    thread: i64,
+    file: &Path,
+    caption: &str,
+) -> String {
     format!(
         "url = {}\nform = {}\nform-string = {}\nform-string = {}\nform-string = {}\n",
-        quoted(&format!("https://api.telegram.org/bot{token}/sendPhoto")),
-        quoted(&format!("photo=@{}", file.display())),
+        quoted(&format!("https://api.telegram.org/bot{token}/{method}")),
+        quoted(&format!("{field}=@{}", file.display())),
         quoted(&format!("chat_id={chat}")),
         quoted(&format!("message_thread_id={thread}")),
         quoted(&format!("caption={caption}")),
@@ -216,6 +231,19 @@ impl Api for Curl {
 
     fn photo(&self, chat: i64, thread: i64, file: &Path, caption: &str) -> Result<()> {
         curl(&photo_request(&self.token, chat, thread, file, caption)).map(|_| ())
+    }
+
+    fn document(&self, chat: i64, thread: i64, file: &Path, caption: &str) -> Result<()> {
+        let request = file_request(
+            &self.token,
+            "sendDocument",
+            "document",
+            chat,
+            thread,
+            file,
+            caption,
+        );
+        curl(&request).map(|_| ())
     }
 }
 
@@ -337,7 +365,24 @@ impl Bot<'_> {
             {
                 self.round_pictures(task, set, topic, false)?;
             }
-            let text = view::item_text(item);
+            // A slice to check: its whole document first, the card below it.
+            let mut text = view::item_text(item);
+            if let crate::needs_you::Detail::Slice(card) = &item.detail
+                && card.kind == crate::slices::CardKind::Check
+            {
+                match crate::check_doc::keep(task, &state, &card.id) {
+                    Ok(kept) => self.api.document(
+                        self.chat()?,
+                        topic,
+                        &kept,
+                        &format!("Slice {}: what the team made, where it is, how to test it and what nobody verified", card.id),
+                    )?,
+                    Err(error) => text.push_str(&format!(
+                        "\n\n<i>Its full document could not be built: {}</i>",
+                        view::escape(&format!("{error:#}"))
+                    )),
+                }
+            }
             let keyboard = self.keyboard(&id, &item.id, &view::buttons(item));
             let message = self.send(Some(topic), &text, keyboard)?;
             self.settings.sent.insert(
@@ -1053,6 +1098,13 @@ mod tests {
                 .push(("sendPhoto".into(), json!(file.display().to_string())));
             Ok(())
         }
+
+        fn document(&self, _chat: i64, _thread: i64, file: &Path, _caption: &str) -> Result<()> {
+            self.calls
+                .borrow_mut()
+                .push(("sendDocument".into(), json!(file.display().to_string())));
+            Ok(())
+        }
     }
 
     impl Fake {
@@ -1169,6 +1221,74 @@ mod tests {
             "{edited:?}"
         );
         assert!(bot.settings.keys.is_empty(), "its buttons are forgotten");
+    }
+
+    #[test]
+    fn a_slice_to_check_sends_its_whole_document_before_its_buttons() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (home, devws, task, _repo) = crate::board::tests::started(&dir);
+        task.transaction(|tx| {
+            tx.state.application.milestones.insert(
+                "M1".into(),
+                crate::execution::Milestone {
+                    title: "Log in".into(),
+                    required: vec!["s1".into()],
+                    slice: Some(crate::execution::Slice::default()),
+                    ..Default::default()
+                },
+            );
+            tx.state.slices.entry("M1".into()).or_default().card_at = Some(1);
+            Ok(())
+        })
+        .unwrap();
+        let fake = Fake::default();
+        let mut bot = Bot {
+            home: &home,
+            api: &fake,
+            devws: &devws,
+            settings: paired(),
+        };
+        bot.push(1000).unwrap();
+        let documents = fake.sent("sendDocument");
+        assert_eq!(documents.len(), 1, "{:?}", fake.calls.borrow());
+        let file = documents[0].as_str().unwrap();
+        assert!(file.ends_with("checks/M1.md"), "{file}");
+        assert!(
+            std::fs::read_to_string(file)
+                .unwrap()
+                .contains("## What nobody verified")
+        );
+        let order: Vec<String> = fake
+            .calls
+            .borrow()
+            .iter()
+            .map(|(method, _)| method.clone())
+            .filter(|method| method == "sendDocument" || method == "sendMessage")
+            .collect();
+        let card = fake
+            .sent("sendMessage")
+            .into_iter()
+            .find(|body| body["text"].as_str().unwrap().contains("Slice M1"))
+            .unwrap();
+        assert!(
+            card["text"]
+                .as_str()
+                .unwrap()
+                .contains("The file above is its whole document")
+        );
+        assert!(
+            card["reply_markup"]["inline_keyboard"][0][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Yes")
+        );
+        assert_eq!(
+            order.iter().position(|method| method == "sendDocument"),
+            Some(order.len() - 2),
+            "the document goes just before its card: {order:?}"
+        );
+        bot.push(1001).unwrap();
+        assert_eq!(fake.sent("sendDocument").len(), 1, "once");
     }
 
     /// A designer on a brief with a round of `notes` waiting for the user,

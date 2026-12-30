@@ -117,19 +117,71 @@ pub(crate) fn dialog_body(base: &str, card: &Card, files: &[String]) -> String {
             "<p class=\"lead\">You asked to be grilled: {open} of the leader's questions wait for your answer in its pane.</p>"
         ),
         CardKind::Check => format!(
-            "<form method=\"post\" action=\"{base}slice/{id}/verdict\">\
+            "<p><a class=\"button primary\" href=\"{}\">Open the full document →</a> what the team made, where it is, how to test it and what nobody verified</p>\
+             <form method=\"post\" action=\"{base}slice/{id}/verdict\">\
              <label for=\"note-{id}\">What should change?</label>\
              <textarea id=\"note-{id}\" name=\"note\" placeholder=\"Its work passed its checks. If it is not right: what is wrong, and what you expected\"></textarea>\
              <div class=\"actions split\"><button class=\"button danger\" name=\"verdict\" value=\"no\" onclick=\"return confirm('Revert this slice and start it again?')\">No: revert it</button>\
              <button class=\"button ghost\" name=\"verdict\" value=\"change\">Change</button>\
-             <button class=\"button primary\" name=\"verdict\" value=\"yes\">Yes</button></div></form>"
+             <button class=\"button primary\" name=\"verdict\" value=\"yes\">Yes</button></div></form>",
+            escape(&check_link(base, &card.id))
         ),
     };
     format!("{check}{action}")
 }
 
-/// The slices' routes: `POST slice/<id>/start` and `POST slice/<id>/verdict`.
+/// A slice's whole check document (`check_doc`), with the verdict at its
+/// foot: what the team made, where, how to test it and what nobody verified.
+fn check_page(task: &Task, base: &str, id: &str) -> Response {
+    let Ok(state) = task.state() else {
+        return Response::page(500, escape("the team's state could not be read"));
+    };
+    let Some(card) = slices::cards(&state)
+        .into_iter()
+        .find(|card| card.id == id && card.kind == CardKind::Check)
+    else {
+        return Response::not_found();
+    };
+    let document = match crate::check_doc::assemble(task, &state, id) {
+        Ok(document) => document,
+        Err(error) => return Response::page(500, escape(&format!("{error:#}"))),
+    };
+    let team = task.config().map(|config| config.id).unwrap_or_default();
+    let form = format!(
+        "<form method=\"post\" action=\"{base}slice/{id}/verdict\">\
+         <label for=\"note-{id}\">What should change?</label>\
+         <textarea id=\"note-{id}\" name=\"note\" placeholder=\"If it is not right: what is wrong, and what you expected\"></textarea>\
+         <div class=\"actions split\"><button class=\"button danger\" name=\"verdict\" value=\"no\" onclick=\"return confirm('Revert this slice and start it again?')\">No: revert it</button>\
+         <button class=\"button ghost\" name=\"verdict\" value=\"change\">Change</button>\
+         <button class=\"button primary\" name=\"verdict\" value=\"yes\">Yes</button></div></form>",
+        id = escape(&card.id)
+    );
+    let body = format!(
+        "<main class=\"page\"><div class=\"card\"><article class=\"prose\">{}</article>{form}</div></main>",
+        crate::check_doc::to_html(&document)
+    );
+    Response::page(
+        200,
+        crate::web_design::page(
+            &format!("Check {id} · devws"),
+            &[("Teams", Some("/")), (&team, Some(base)), (id, None)],
+            &body,
+            None,
+        ),
+    )
+}
+
+/// The link to slice `id`'s check document page.
+pub fn check_link(base: &str, id: &str) -> String {
+    format!("{base}check/{id}")
+}
+
+/// The slices' routes: `GET check/<id>`, `POST slice/<id>/start` and
+/// `POST slice/<id>/verdict`.
 pub fn respond(task: &Task, base: &str, rest: &[&str], request: &Request) -> Option<Response> {
+    if let ("GET", ["check", id]) = (request.method.as_str(), rest) {
+        return Some(check_page(task, base, id));
+    }
     let ("POST", ["slice", id, what]) = (request.method.as_str(), rest) else {
         return None;
     };
@@ -189,6 +241,75 @@ mod tests {
         assert!(
             respond(&task, "/team/t/", &[""], &get).is_none(),
             "other pages pass through"
+        );
+    }
+
+    fn get(task: &Task, path: &str) -> Response {
+        let rest: Vec<&str> = path.split('/').collect();
+        let request = Request {
+            method: "GET".into(),
+            path: format!("/team/t/{path}"),
+            content_type: String::new(),
+            body: Vec::new(),
+        };
+        respond(task, "/team/t/", &rest, &request).expect("a slice route")
+    }
+
+    #[test]
+    fn a_slice_to_check_has_its_whole_document_on_its_own_page() {
+        let directory = tempfile::TempDir::new().unwrap();
+        let (_home, _devws, task, _repo) = crate::board::tests::started(&directory);
+        task.transaction(|tx| {
+            tx.state.application.milestones.insert(
+                "M1".into(),
+                crate::execution::Milestone {
+                    title: "Log <in>".into(),
+                    required: vec!["s1".into()],
+                    slice: Some(crate::execution::Slice::default()),
+                    ..Default::default()
+                },
+            );
+            tx.state.slices.entry("M1".into()).or_default().card_at = Some(1);
+            Ok(())
+        })
+        .unwrap();
+        let page = get(&task, "check/M1");
+        assert_eq!(page.status, 200);
+        let html = String::from_utf8(page.body).unwrap();
+        for heading in crate::check_doc::SECTIONS {
+            assert!(
+                html.contains(&format!("<h2>{heading}</h2>")),
+                "{heading}: {html}"
+            );
+        }
+        assert!(html.contains("Log &lt;in&gt;"), "escaped");
+        assert!(
+            html.contains("action=\"/team/t/slice/M1/verdict\""),
+            "the verdict sits at its foot"
+        );
+        assert_eq!(
+            get(&task, "check/M9").status,
+            404,
+            "only a slice waiting for its check"
+        );
+
+        let card = slices::cards(&task.state().unwrap()).remove(0);
+        assert!(
+            dialog_body("/team/t/", &card, &[]).contains("href=\"/team/t/check/M1\""),
+            "Needs you links to it"
+        );
+
+        let answered = post(&task, "slice/M1/verdict", "verdict=yes");
+        assert_eq!(
+            answered.status,
+            303,
+            "{}",
+            String::from_utf8_lossy(&answered.body)
+        );
+        assert_eq!(
+            get(&task, "check/M1").status,
+            404,
+            "answered, it is off the list"
         );
     }
 
