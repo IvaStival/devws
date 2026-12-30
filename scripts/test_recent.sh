@@ -70,6 +70,16 @@ test_rows_put_the_newest_first_then_the_unopened_worktrees() {
   grep -q $'never opened\t'"$CRASH"'$' <<<"$rows" || fail "an unopened worktree is not marked: $rows"
 }
 
+# An agent team's lanes are worktrees of the repo in the team's own folder:
+# the menu offers the user's folders only.
+test_an_agent_teams_lanes_are_not_offered() {
+  local lane="$HOME/.devagentics/tasks/feat-login/lanes/api" rows
+  git -C "$BARE" worktree add -q --no-track -b feat/login--api "$lane" origin/main
+  rows="$(recent rows | cut -f2)"
+  ! grep -qxF "$lane" <<<"$rows" || fail "a team's lane is offered: $rows"
+  grep -qxF "$CRASH" <<<"$rows" || fail "the user's own worktree is gone: $rows"
+}
+
 test_folders_that_are_gone_are_dropped() {
   rm -rf "$LOCAL"
   ! grep -qx "$LOCAL" <<<"$(recent rows | cut -f2)" || fail "a removed folder is still listed"
@@ -77,6 +87,7 @@ test_folders_that_are_gone_are_dropped() {
 
 test_remembers_the_agent_and_editor
 test_rows_put_the_newest_first_then_the_unopened_worktrees
+test_an_agent_teams_lanes_are_not_offered
 test_folders_that_are_gone_are_dropped
 
 printf 'Recent tests passed.\n'

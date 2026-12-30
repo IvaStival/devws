@@ -17,7 +17,7 @@
 #   github_repo.sh ensure <repo>         clones the repo, or fetches it; prints
 #                                        its bare repo's folder
 #   github_repo.sh default-branch <dir>  origin's default branch
-#   github_repo.sh worktrees <dir>       "<branch><TAB><folder>" per worktree
+#   github_repo.sh worktrees <bare>      "<branch><TAB><folder>" per worktree
 #   github_repo.sh branches <dir>        "<branch><TAB><last commit, as ago>"
 #                                        per branch on GitHub, newest first
 #   github_repo.sh base-branches <dir>   "<branch><TAB><note>" per branch a new
@@ -189,10 +189,17 @@ default_branch() {
   fi
 }
 
+# The user's own: the folders beside the bare repo, where worktree.sh puts
+# them. An agent team's lanes are worktrees of the repo too, in the team's
+# folder, and are not the user's to open or tidy.
 worktrees() {
-  git -C "$1" worktree list --porcelain | awk '
+  local home
+  home="$(cd "$(dirname "$1")" && pwd -P)" || return 1
+  git -C "$1" worktree list --porcelain | REPO_HOME="$home/" awk '
     /^worktree / { folder = substr($0, 10) }
-    /^branch refs\/heads\// { printf "%s\t%s\n", substr($0, 19), folder }'
+    /^branch refs\/heads\// && index(folder, ENVIRON["REPO_HOME"]) == 1 {
+      printf "%s\t%s\n", substr($0, 19), folder
+    }'
 }
 
 # As last fetched (ensure). origin/HEAD only names the default branch.
