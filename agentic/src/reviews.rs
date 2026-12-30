@@ -78,6 +78,32 @@ pub struct Review {
     /// reviewer read it: an approval must resolve each one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub automatic: Vec<Finding>,
+    /// What the reviewer found following the builder's test guide, one per
+    /// step, on a step of a slice the user checks (`check_doc`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guide: Vec<GuideResult>,
+}
+
+/// One step of the builder's test guide, as the reviewer found it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GuideResult {
+    /// The guide's step, counted from 1.
+    pub step: usize,
+    pub result: GuideOutcome,
+    /// Why it failed or could not run; what was seen when followed.
+    #[serde(default)]
+    pub reason: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GuideOutcome {
+    Followed,
+    Failed,
+    /// It needs what the review environment lacks: a screen, a device, a
+    /// printer. The user's own check must cover it.
+    CannotRun,
 }
 /// Why a review ended without a verdict: its reviewer went quiet or was
 /// stopped, and who took it over, if anyone.
@@ -856,6 +882,14 @@ pub fn request(task: &Task, order_id: &str, reviewer: &str) -> Result<Review> {
                 review.automatic.iter().map(|finding| finding.file.as_str()).collect::<Vec<_>>().join(", ")
             )
         };
+        let step = tx.state.orders.iter().find(|order| order.id == review.order).map(|order| order.step.clone()).unwrap_or_default();
+        let automatic = match crate::slices::checked_slice(&tx.state.application, &step) {
+            Some(slice) => format!(
+                "{automatic} The user checks slice {slice} by hand with the builder's test guide {}: follow every step you can in your environment, then give input.guide one result per step (followed, failed with what went wrong, or cannot_run with what your environment lacks: a screen, a device). A step that fails or is too unclear to follow sends the work back.",
+                crate::check_doc::guide_path(&slice, &step)
+            ),
+            None => automatic,
+        };
         tx.state.say(reviewer,format!("Independently review {} for order {} using review_diff (a large change comes in pages: read its files, then each by input.path or input.offset), inspect surrounding source through execute, then review_submit. Try to break each acceptance line; report a bug or a regression, not style. Say in your summary the one fact the change is safe because of, and how you know it (a run beats a line you point at, which beats your word). A line the change did not touch is the base's problem: name it in one line, never block on it, unless the change breaks it (a caller, a config it forgot): then set caused_by_change and say how. Request changes only for a blocking finding about the change (a bug, a missed requirement, a test it weakened); what you want proved or explained goes in questions, for the leader, and holds nothing back.{automatic} Source {}, target {}, integration tree {}. Do not modify code.",review.id,review.order,review.source,review.target,review.candidate.tree));
         tx.log(
             Kind::Review,
@@ -1356,9 +1390,8 @@ pub fn submit(
     submit_with_questions(task, pane, id, verdict, findings, summary, &[])
 }
 
-/// A review's verdict, its findings and the reviewer's `questions` to the
-/// leader: what it wants to know or see proved. A question never holds the
-/// step back; only a blocking finding about the change does.
+/// `submit_with_questions` without guide results: a review of a step that
+/// has no test guide.
 pub fn submit_with_questions(
     task: &Task,
     pane: &str,
@@ -1367,6 +1400,81 @@ pub fn submit_with_questions(
     findings: Vec<Finding>,
     summary: &str,
     questions: &[String],
+) -> Result<()> {
+    submit_with_guide(
+        task,
+        pane,
+        id,
+        verdict,
+        findings,
+        summary,
+        questions,
+        Vec::new(),
+    )
+}
+
+/// The results a review must give for the guide `steps` long: one per step,
+/// a reason for each that failed or could not run. Each failed step becomes
+/// a blocking finding on the guide, so the work goes back to its builder.
+fn guide_findings(
+    path: &str,
+    steps: usize,
+    results: &[GuideResult],
+    verdict: &Verdict,
+) -> Result<Vec<Finding>> {
+    let mut given: Vec<usize> = results.iter().map(|result| result.step).collect();
+    given.sort_unstable();
+    ensure!(
+        given == (1..=steps).collect::<Vec<_>>(),
+        "follow the builder's test guide {path} ({steps} steps) and give input.guide one result per \
+         step: {{\"step\": 1, \"result\": \"followed\" | \"failed\" | \"cannot_run\", \"reason\": \"...\"}}"
+    );
+    for result in results {
+        ensure!(
+            result.result == GuideOutcome::Followed || !result.reason.trim().is_empty(),
+            "guide step {} needs a reason: what failed, or what your environment lacks to run it",
+            result.step
+        );
+    }
+    let failed: Vec<Finding> = results
+        .iter()
+        .filter(|result| result.result == GuideOutcome::Failed)
+        .map(|result| Finding {
+            file: path.to_string(),
+            line: 1,
+            severity: "high".into(),
+            blocking: true,
+            rationale: format!(
+                "Step {} of the test guide fails or is too unclear to follow: {}",
+                result.step, result.reason
+            ),
+            resolution: None,
+            category: Some(Category::ImplementationDefect),
+            pre_existing: false,
+            caused_by_change: true,
+        })
+        .collect();
+    ensure!(
+        failed.is_empty() || *verdict != Verdict::Approved,
+        "a step of the test guide failed: request changes, so the builder fixes the work or the guide"
+    );
+    Ok(failed)
+}
+
+/// A review's verdict, its findings, the reviewer's `questions` to the
+/// leader (what it wants to know or see proved) and what it found following
+/// the builder's test guide. A question never holds the step back; only a
+/// blocking finding about the change does.
+#[allow(clippy::too_many_arguments)]
+pub fn submit_with_guide(
+    task: &Task,
+    pane: &str,
+    id: &str,
+    verdict: Verdict,
+    findings: Vec<Finding>,
+    summary: &str,
+    questions: &[String],
+    guide: Vec<GuideResult>,
 ) -> Result<()> {
     let _control = task.control_lock()?;
     let state = task.state()?;
@@ -1417,6 +1525,29 @@ pub fn submit_with_questions(
         &review.source,
     )?);
     mark_pre_existing(&mut findings, &changed);
+    let reviewed_step = state
+        .orders
+        .iter()
+        .find(|order| order.id == review.order)
+        .map(|order| order.step.clone())
+        .context("unknown review order")?;
+    let slice = crate::slices::checked_slice(&state.application, &reviewed_step);
+    let written_guide = match &slice {
+        Some(slice) => {
+            crate::check_doc::read(&workplace.worktree, &review.source, slice, &reviewed_step)
+                .ok()
+                .flatten()
+                .map(|written| (crate::check_doc::guide_path(slice, &reviewed_step), written))
+        }
+        None => None,
+    };
+    let guide = match &written_guide {
+        Some((path, written)) => {
+            findings.extend(guide_findings(path, written.steps.len(), &guide, &verdict)?);
+            guide
+        }
+        None => Vec::new(),
+    };
     ensure!(
         verdict != Verdict::ChangesRequested
             || !findings.iter().any(|finding| finding.pre_existing)
@@ -1521,6 +1652,7 @@ pub fn submit_with_questions(
         review.verdict = Some(verdict);
         review.findings = findings;
         review.summary = Some(summary.into());
+        review.guide = guide;
         review.submitted_at = Some(now);
         let requested = review.requested_at;
         if let Some(kind) = failed {
@@ -1893,6 +2025,72 @@ mod tests {
     }
 
     use super::*;
+
+    fn guide_result(step: usize, result: GuideOutcome, reason: &str) -> GuideResult {
+        GuideResult {
+            step,
+            result,
+            reason: reason.into(),
+        }
+    }
+
+    #[test]
+    fn a_review_gives_one_result_per_step_of_the_test_guide() {
+        let path = "docs/checks/M1/s1.md";
+        let error = guide_findings(
+            path,
+            2,
+            &[guide_result(1, GuideOutcome::Followed, "")],
+            &Verdict::Approved,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains(path) && error.contains("2 steps"), "{error}");
+        let twice = [
+            guide_result(1, GuideOutcome::Followed, ""),
+            guide_result(1, GuideOutcome::Followed, ""),
+        ];
+        assert!(guide_findings(path, 2, &twice, &Verdict::Approved).is_err());
+        let error = guide_findings(
+            path,
+            1,
+            &[guide_result(1, GuideOutcome::CannotRun, " ")],
+            &Verdict::Approved,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("needs a reason"), "{error}");
+        let all = [
+            guide_result(2, GuideOutcome::CannotRun, "no screen in the runner"),
+            guide_result(1, GuideOutcome::Followed, ""),
+        ];
+        assert_eq!(
+            guide_findings(path, 2, &all, &Verdict::Approved).unwrap(),
+            Vec::new()
+        );
+    }
+
+    #[test]
+    fn a_failed_guide_step_sends_the_work_back() {
+        let path = "docs/checks/M1/s1.md";
+        let failed = [guide_result(1, GuideOutcome::Failed, "the command exits 2")];
+        let error = guide_findings(path, 1, &failed, &Verdict::Approved)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("request changes"), "{error}");
+        let findings = guide_findings(path, 1, &failed, &Verdict::ChangesRequested).unwrap();
+        assert_eq!(findings.len(), 1);
+        assert!(findings[0].blocking && findings[0].file == path);
+        assert!(findings[0].rationale.contains("the command exits 2"));
+    }
+
+    #[test]
+    fn a_review_kept_before_test_guides_still_reads() {
+        let mut old = serde_json::to_value(Review::default()).unwrap();
+        old.as_object_mut().unwrap().remove("guide");
+        let review: Review = serde_json::from_value(old).unwrap();
+        assert!(review.guide.is_empty());
+    }
 
     // The leader cannot open the candidate's logs: the message carries why
     // the whole suite ran and which tests failed.

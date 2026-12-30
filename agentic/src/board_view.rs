@@ -1622,7 +1622,7 @@ fn references_entry(row: &crate::board::ReferencesRow, page: Option<&str>) -> En
 
 /// A slice waiting for the user: to start, their answers in the leader's
 /// pane, or its check card.
-fn slice_entry(card: &crate::slices::Card) -> Entry {
+fn slice_entry(card: &crate::slices::Card, page: Option<&str>) -> Entry {
     use crate::slices::CardKind;
     let list = |title: &str, lines: &[String]| {
         if lines.is_empty() {
@@ -1670,8 +1670,15 @@ fn slice_entry(card: &crate::slices::Card) -> Entry {
             format!("check slice {}: {}", card.id, card.title),
             "  ▸ Enter: Yes, Change or No",
             format!(
-                "Slice {} · {}\n\nIts work passed its checks. Check it yourself, in five minutes:{card_text}\nYes: what builds on it may start · Change: your note becomes a small follow-up slice · No: it is reverted and starts again\nEnter: answer · or `devagentics slice verdict <task> {} yes|change|no [--note \"…\"]`",
-                card.id, card.title, card.id
+                "Slice {} · {}\n\nIts work passed its checks. Check it yourself, in five minutes:{card_text}{}\nYes: what builds on it may start · Change: your note becomes a small follow-up slice · No: it is reverted and starts again\nEnter: answer · or `devagentics slice verdict <task> {} yes|change|no [--note \"…\"]`",
+                card.id,
+                card.title,
+                page.map(|page| format!(
+                    "\nIts whole document (what the team made, where it is, how to test it, what nobody verified): {}\n",
+                    crate::web_slices::check_link(page, &card.id)
+                ))
+                .unwrap_or_default(),
+                card.id
             ),
         ),
     };
@@ -1729,7 +1736,12 @@ fn overview(board: &Board, problem: Option<&str>) -> Vec<Entry> {
         ));
     }
     // A slice to start or check holds the team's next work.
-    needs_you.extend(board.slices.iter().map(slice_entry));
+    needs_you.extend(
+        board
+            .slices
+            .iter()
+            .map(|card| slice_entry(card, board.references_page.as_deref())),
+    );
     // Images to approve come first: nothing is planned until they are answered.
     needs_you.extend(
         board

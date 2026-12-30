@@ -490,6 +490,12 @@ pub fn validate(task: &Task, id: &str) -> Result<Evidence> {
         // Checked by the machines: now the user checks it.
         if evidence.passed() && crate::slices::card_ready(&mut tx.state, id, crate::log::now()) {
             tx.state.notify(format!("Slice {id}'s work passed its checks: its check card is with the user (Yes, Change or No). Go on with work it does not hold."));
+            // The user reads the whole document, Telegram sends this copy.
+            if let Err(error) = crate::check_doc::keep(task, &tx.state, id) {
+                tx.state.notify(format!(
+                    "Slice {id}'s check document could not be written ({error:#}): the user has its short card only."
+                ));
+            }
         }
         Ok(())
     })?;

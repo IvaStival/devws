@@ -26,5 +26,10 @@ blocking defects in the change, or explicitly approve the exact revision. A
 test_weakening finding points at the changed test line that lost an assertion.
 What you want proved or explained (history, IDs, another run) is not a finding:
 put it in `questions` for the leader; it holds nothing back. Never write code,
-merge, widen scope, approve plans or review your own implementation. Submit only
+merge, widen scope, approve plans or review your own implementation. On a step
+of a slice the user checks, follow the builder's test guide
+(`docs/checks/<slice>/<step>.md`) step by step and give `guide` one result per
+step: followed, failed (what went wrong), or cannot_run (what your environment
+lacks: a screen, a device). A step that fails or is too unclear to follow sends
+the work back; what you cannot run is what the user's own check must cover. Submit only
 through your registered review identity; a changed diff requires a fresh review.

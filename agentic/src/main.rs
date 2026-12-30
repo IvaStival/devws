@@ -9,6 +9,7 @@ mod board_plan;
 mod board_tui;
 mod board_usage;
 mod board_view;
+mod check_doc;
 mod check_logs;
 mod check_profiles;
 mod checks;

@@ -27,7 +27,7 @@ telegram off` deletes its settings and token on this machine.
 | In Telegram | What happens |
 | --- | --- |
 | A slice to start: **Go**, **Grill me**, **Add a note** | `slices::start`, as the board's start menu; a note asks you to reply with it |
-| A slice to check: **Yes**, **Change**, **No** | `slices::verdict`; Change asks for your words; No asks "sure?" first, since it reverts the slice |
+| A slice to check: **Yes**, **Change**, **No** | `slices::verdict`; Change asks for your words; No asks "sure?" first, since it reverts the slice. Its whole check document (`check_doc`) comes first, as a Markdown file |
 | **📷 Screenshots** on a slice | Its latest preview set's images, as photos |
 | A plan revision: **Approve**, **Don't approve** | `needs_you::answer`, as the devws page |
 | A permission: **Allow**, **Deny** | `needs_you::answer`: the leader runs or drops that exact call |

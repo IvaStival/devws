@@ -32,6 +32,12 @@ are given, and nothing else.
   project, with no network.
 - Save your work with action=checkpoint, then run the order's checks with
   action=check.
+- On a step of a slice the user checks, your order names a test guide,
+  `docs/checks/<slice>/<step>.md`: commit it with your work, from the
+  template in the order. Write it for the user: what it does, what to set up
+  first, each step with the exact command and its folder or what to click,
+  and what they should see, then its limits. A done report without it is
+  refused.
 - Then report with action=report: outcome done and what you did, or outcome
   blocked and what stops you.
 <!-- /part -->

@@ -394,10 +394,25 @@ pub fn send_order(task: &Task, mut request: OrderRequest) -> Result<String> {
             profiles.selected.join(", ")
         );
     }
-    let allowed = match &lane {
+    let mut allowed = match &lane {
         Some(lane) if request.allowed.is_empty() => lane.globs.clone(),
         _ => request.allowed.clone(),
     };
+    // A step of a slice the user checks ends with its test guide, which the
+    // builder writes whatever files the contract gives it.
+    if let Some(slice) = crate::slices::checked_slice(&task.state()?.application, &request.step) {
+        let guide = crate::check_doc::guide_path(&slice, &request.step);
+        if !allowed.is_empty() && !allowed.contains(&guide) {
+            allowed.push(guide.clone());
+        }
+        request.text.push_str(&format!(
+            "\n\nThe user checks slice {slice} by hand. With your work, commit your step's test guide \
+             {guide}: what it does, what to set up first, each step with the exact command and folder \
+             or click and what the user sees, and its limits. A done report without it is refused. \
+             Template:\n\n{}",
+            crate::check_doc::template(&slice, &request.step)
+        ));
+    }
 
     task.transaction(|tx| {
         if agent.group() == Group::Floor && !reviewed {
@@ -878,6 +893,7 @@ pub fn report_as(
 
     let repo = crate::lanes::workplace(task, &agent)?;
     let checked_head = checks::head(&repo.worktree)?;
+    ensure_guide(&state, &order, &repo.worktree, &checked_head)?;
     let work = checks::inspect(
         &repo.worktree,
         &order.base,
@@ -982,6 +998,34 @@ pub fn report_as(
                 .to_string()
         })
     })
+}
+
+/// A done report on a step of a slice the user checks needs the step's test
+/// guide in its commit, readable: the user's check document is built from
+/// it. Refused, the order stays open and costs no attempt.
+fn ensure_guide(
+    state: &crate::state::State,
+    order: &crate::state::Order,
+    worktree: &std::path::Path,
+    head: &str,
+) -> Result<()> {
+    let Some(slice) = crate::slices::checked_slice(&state.application, &order.step) else {
+        return Ok(());
+    };
+    let path = crate::check_doc::guide_path(&slice, &order.step);
+    let template = || crate::check_doc::template(&slice, &order.step);
+    match crate::check_doc::read(worktree, head, &slice, &order.step) {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => bail!(
+            "Not reported: step {} belongs to slice {slice}, which the user checks by hand. Commit its test guide {path}, then report again. Template:\n\n{}",
+            order.step,
+            template()
+        ),
+        Err(error) => bail!(
+            "Not reported: the test guide {path} at your last commit is not complete: {error}. Fix it, commit, then report again. Template:\n\n{}",
+            template()
+        ),
+    }
 }
 
 /// Written work whose checks passed goes to review: in a reviewed task the
@@ -2296,6 +2340,106 @@ pub(crate) mod tests {
             );
         }
         assert!(!message.contains("FAILED"));
+    }
+
+    /// Step `s1` belongs to slice M1, which the user checks unless `internal`.
+    fn in_a_slice(f: &Fixture, internal: bool) {
+        f.task
+            .transaction(|tx| {
+                tx.state.application.milestones.insert(
+                    "M1".into(),
+                    crate::execution::Milestone {
+                        title: "Log in".into(),
+                        required: vec!["s1".into()],
+                        slice: Some(crate::execution::Slice {
+                            internal,
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    const GUIDE: &str = "## What it does\nLogs you in.\n\n## Before you start\nNothing.\n\n## Steps\n1. Run `cargo run` in the repo → The login screen opens\n\n## Limits\nNone known.\n";
+
+    #[test]
+    fn a_slice_step_is_not_reported_done_without_its_test_guide() {
+        let f = fixture(Some("test -f src/login.rs"));
+        in_a_slice(&f, false);
+        send_order(&f.task, request("s1")).unwrap();
+        let order = f
+            .task
+            .state()
+            .unwrap()
+            .open_order_of("backend-1")
+            .cloned()
+            .unwrap();
+        assert!(
+            order.allowed.contains(&"docs/checks/M1/s1.md".to_string()),
+            "{:?}",
+            order.allowed
+        );
+        assert!(
+            order.text.contains("docs/checks/M1/s1.md"),
+            "{}",
+            order.text
+        );
+        assert!(
+            order.text.contains("## Before you start"),
+            "the order carries the template"
+        );
+
+        commit_file(f.repo.path(), "src/login.rs", "fn login() {}\n", "login");
+        let refused = delivered_report(&f.task, "%5", Outcome::Done, "added login", SHORT)
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("docs/checks/M1/s1.md"), "{refused}");
+        assert!(
+            refused.contains("## Steps"),
+            "the refusal carries the template: {refused}"
+        );
+        assert_eq!(
+            status(&f, "s1"),
+            StepStatus::Ordered,
+            "a refused report costs no attempt"
+        );
+
+        commit_file(
+            f.repo.path(),
+            "docs/checks/M1/s1.md",
+            "## What it does\nx\n",
+            "half a guide",
+        );
+        let refused = delivered_report(&f.task, "%5", Outcome::Done, "added login", SHORT)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("not complete") && refused.contains("Limits"),
+            "{refused}"
+        );
+
+        commit_file(f.repo.path(), "docs/checks/M1/s1.md", GUIDE, "guide");
+        delivered_report(&f.task, "%5", Outcome::Done, "added login", SHORT).unwrap();
+        assert_eq!(status(&f, "s1"), StepStatus::Reported);
+    }
+
+    #[test]
+    fn an_internal_slice_or_a_blocked_report_needs_no_guide() {
+        let f = fixture(Some("test -f src/login.rs"));
+        in_a_slice(&f, true);
+        send_order(&f.task, request("s1")).unwrap();
+        commit_file(f.repo.path(), "src/login.rs", "fn login() {}\n", "login");
+        delivered_report(&f.task, "%5", Outcome::Done, "added login", SHORT).unwrap();
+        assert_eq!(status(&f, "s1"), StepStatus::Reported);
+
+        let f = fixture(None);
+        in_a_slice(&f, false);
+        send_order(&f.task, request("s1")).unwrap();
+        delivered_report(&f.task, "%5", Outcome::Blocked, "no database", SHORT).unwrap();
+        assert_eq!(status(&f, "s1"), StepStatus::Blocked);
     }
 
     #[test]
