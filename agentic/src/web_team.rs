@@ -1518,6 +1518,7 @@ mod tests {
                     arguments: serde_json::json!({"action": "preview_start"}),
                     effect: crate::state::Effect::External,
                     status: crate::state::PermissionStatus::Pending,
+                    asked_at: None,
                 });
                 Ok(())
             })
@@ -1525,7 +1526,7 @@ mod tests {
         assert_ne!(stamp(&f.home, &f.devws, &f.task).unwrap(), before);
         assert!(
             f.text("/team/t/")
-                .contains("p1 · application_workflow · external call")
+                .contains("Start a preview of the app, for you to open")
         );
     }
 

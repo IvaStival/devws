@@ -1400,18 +1400,21 @@ fn agent_note(agent: &AgentRow) -> Option<Entry> {
     }
 }
 
-/// A leader call held for your approval: its id, tool and effect, then the
-/// exact arguments, since you approve that one call and nothing else.
+/// A leader call held for your approval, in plain words; its details end
+/// with the exact call, since you approve that one and nothing else.
 fn permission_entry(permission: &PermissionRow) -> Entry {
-    let call = format!(
-        "{} {} · {} · {}",
-        permission.id,
-        permission.tool,
-        permission.effect.name(),
-        permission.arguments
-    );
+    let facts: String = permission
+        .facts
+        .iter()
+        .map(|fact| format!("\n• {fact}"))
+        .collect();
+    let asked = crate::permission_text::asked(permission.asked_at, crate::log::now())
+        .map(|asked| format!("\n\n{asked}."))
+        .unwrap_or_default();
     let detail = format!(
-        "Permission {} waits for your approval.\nTool: {}\nEffect: {}\nArguments: {}\n\nThe approval covers this exact call only. Answer the leader in its pane.",
+        "The leader asks for your permission: {}\n{facts}{asked}\n\nPress m and write allow or deny, or answer the leader in its pane.\n{}\n\nThe exact call\nRequest: {}\nTool: {}\nEffect: {}\nArguments: {}",
+        permission.title,
+        crate::permission_text::ANSWERS,
         permission.id,
         permission.tool,
         permission.effect.name(),
@@ -1423,7 +1426,11 @@ fn permission_entry(permission: &PermissionRow) -> Entry {
         detail,
         true,
     )
-    .toned(vec![("⚠ ".into(), Tone::Mark), (call, Tone::Plain)])
+    .toned(vec![
+        ("⚠ ".into(), Tone::Mark),
+        (permission.title.clone(), Tone::Plain),
+        (format!(" · {}", permission.id), Tone::Muted),
+    ])
 }
 
 /// What Enter on the leader's row shows: how it runs, what it may do, where
@@ -1469,13 +1476,7 @@ fn leader_detail(board: &Board) -> String {
     } else {
         text.push_str(&board.permissions.len().to_string());
         for permission in &board.permissions {
-            text.push_str(&format!(
-                "\n  {} {} · {} · {}",
-                permission.id,
-                permission.tool,
-                permission.effect.name(),
-                permission.arguments
-            ));
+            text.push_str(&format!("\n  {} · {}", permission.title, permission.id));
         }
     }
     if let Some(workflow) = board.details.get("workflow") {

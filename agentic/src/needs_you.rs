@@ -137,13 +137,8 @@ fn collect(
     }
     items.extend(permissions.into_iter().map(|permission| Item {
         id: format!("permission:{}", permission.id),
-        title: format!(
-            "{} · {} · {} call",
-            permission.id,
-            permission.tool,
-            permission.effect.name()
-        ),
-        since: None,
+        title: permission.title.clone(),
+        since: permission.asked_at,
         detail: Detail::Permission(permission),
     }));
     items.extend(
@@ -253,6 +248,9 @@ mod tests {
             id: "p7".into(),
             tool: "application_workflow".into(),
             effect: Effect::External,
+            title: "Start a preview".into(),
+            facts: vec!["Runs for 4 hours.".into()],
+            asked_at: Some(50),
             arguments: "{\"action\":\"preview_start\"}".into(),
         }
     }
@@ -304,7 +302,10 @@ mod tests {
             items[3].title,
             "Plan revision 248 waits for your yes or no (2 changes)"
         );
-        assert_eq!(items[4].title, "p7 · application_workflow · external call");
+        assert_eq!(
+            (items[4].title.as_str(), items[4].since),
+            ("Start a preview", Some(50))
+        );
         assert!(collect(vec![], vec![], None, None, vec![], &[]).is_empty());
     }
 
@@ -329,6 +330,7 @@ mod tests {
                 arguments: serde_json::json!({"action": "preview_start"}),
                 effect: Effect::External,
                 status: crate::state::PermissionStatus::Pending,
+                asked_at: None,
             });
             Ok(())
         })

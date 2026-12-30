@@ -43,6 +43,7 @@ mod orders;
 mod pairing;
 mod panel_view;
 mod performance;
+mod permission_text;
 mod plain_words;
 mod plans;
 mod preview;

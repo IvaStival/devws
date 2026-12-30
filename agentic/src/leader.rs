@@ -1854,6 +1854,7 @@ mod tests {
                 arguments: serde_json::json!({"action": "runner_configure"}),
                 effect: crate::state::Effect::External,
                 status: crate::state::PermissionStatus::Pending,
+                asked_at: None,
             });
             tx.state.questions.push(crate::state::Question {
                 id: "q7".into(),

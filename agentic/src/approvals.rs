@@ -224,7 +224,7 @@ pub fn undo(task: &Task, id: &str, note: Option<String>) -> Result<String> {
 /// Undoes a permission the leader gave itself: a preview stops, a runner
 /// change goes back; anything else the leader takes back itself.
 fn undo_permission(task: &Task, approval: &Approval, words: &str) -> Result<String> {
-    let done = if approval.title.starts_with("preview_start") {
+    let done = if approval.subject == "preview_start" {
         crate::preview::stop(task, "the user undid the leader's approval")?;
         "the preview is stopped".to_string()
     } else if let Some(before) = &approval.before {
@@ -239,8 +239,8 @@ fn undo_permission(task: &Task, approval: &Approval, words: &str) -> Result<Stri
     task.transaction(|tx| {
         tx.state.say_routed(
             format!(
-                "The user undid your approval {} ({}): {done}. Do not make that call again without asking them.{words}",
-                approval.id, approval.title
+                "The user undid your approval {} ({}, {}): {done}. Do not make that call again without asking them.{words}",
+                approval.id, approval.subject, approval.title
             ),
             Route::Urgent,
         );

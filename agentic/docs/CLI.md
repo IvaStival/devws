@@ -298,7 +298,7 @@ legacy agent may run them without asking (`agent_args::OWN_COMMANDS`, with
 | --- | --- | --- |
 | `devagentics board` | `<task> [--once] [--width <n>] [--height <n>] [--view <view>]` | The team board and the dispatcher: the workspace's team pane (`board_tui::run`). `--once` prints it as text and runs no dispatcher; width defaults to 100, height 0 is as many rows as it takes. Views: `overview`, `agents`, `plan`, `steps`, `activity`, `usage` |
 | `devagentics watch` | `<task> [--once]` | The dispatcher and the log as plain lines (`watch::Dispatcher`); starts the devws page when it does not run. `--once` is one pass |
-| `devagentics telegram` | none, or `setup`, `status`, `off` | The teams in your Telegram group, a topic each: what needs you with buttons, your words to the leader, `/status`; with no action the service itself, which a board starts once paired (`telegram::run`, [`TELEGRAM.md`](TELEGRAM.md)) |
+| `devagentics telegram` | none, or `setup`, `status`, `off` | The teams in your Telegram group, a topic per application: what needs you with buttons, your words to the leader, `/status`; with no action the service itself, which a board starts once paired (`telegram::run`, [`TELEGRAM.md`](TELEGRAM.md)) |
 | `devagentics web` | none | The devws page on `http://127.0.0.1:13100` (`DEVAGENTICS_WEB_PORT`): every team, its images to approve and its reference images; one for the machine, which a board starts when it does not run (`web::run`) |
 
 ---

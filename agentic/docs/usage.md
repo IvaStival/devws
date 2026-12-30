@@ -294,6 +294,10 @@ row turns grey once you open its details and shows `✉` once you write to
 the leader from it. The board keeps this in the task folder
 (`board-seen.json`), and a row whose text changes is new again.
 
+A permission row says what the leader wants to do (`Start a preview of the
+app, for you to open`); its details say what that does on this machine,
+since when it waits, and last the exact call.
+
 The details of every NEEDS YOU row (a permission, a question, an agent that
 needs you, a step the leader left), of a step, and of the leader have a **To the
 leader** box: press **m** to write in it, **Enter** sends, **Esc** cancels. The

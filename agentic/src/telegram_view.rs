@@ -4,9 +4,13 @@
 
 use crate::needs_you::{Detail, Item};
 use crate::slices::CardKind;
+use crate::task::TaskConfig;
 
 /// Telegram refuses a message over 4096 characters.
 pub const MAX_TEXT: usize = 4096;
+
+/// The most of a call's arguments a message shows.
+const MAX_CALL: usize = 600;
 
 /// A button's answer, kept behind a short key in the button itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -155,13 +159,30 @@ pub fn item_text(item: &Item) -> String {
             escape(&approval.why),
             list("Changes", &approval.changes),
         ),
-        Detail::Permission(permission) => format!(
-            "🔐 <b>Permission {}</b>: {} ({:?})\n\n<code>{}</code>\n\n<i>Allow runs this exact call once.</i>",
-            escape(&permission.id),
-            escape(&permission.tool),
-            permission.effect,
-            escape(&permission.arguments),
-        ),
+        Detail::Permission(permission) => {
+            let facts: String = permission
+                .facts
+                .iter()
+                .map(|fact| format!("\n• {}", escape(fact)))
+                .collect();
+            let asked = crate::permission_text::asked(permission.asked_at, crate::log::now())
+                .map(|asked| format!("\n\n{asked}."))
+                .unwrap_or_default();
+            // Whole on the board and the page; cut here before the tag
+            // closes, or Telegram refuses the message.
+            let mut call: String = permission.arguments.chars().take(MAX_CALL).collect();
+            if call.len() < permission.arguments.len() {
+                call.push_str(" … (whole on the board)");
+            }
+            format!(
+                "🔐 <b>The leader asks: {}</b>\n{facts}{asked}\n\n<i>{}</i>\n\n<blockquote expandable>The exact call ({}): {} {}</blockquote>",
+                escape(&permission.title),
+                crate::permission_text::ANSWERS,
+                escape(&permission.id),
+                escape(&permission.tool),
+                escape(&call),
+            )
+        }
         Detail::Agent { role, state, step } => format!(
             "● <b>{}</b> ({}) {}{}\n\n<i>Reply with words for the leader about it.</i>",
             escape(item.id.split_once(':').map_or(&item.id, |(_, id)| id)),
@@ -220,9 +241,38 @@ pub fn leader_says(text: &str) -> String {
     fit(&format!("🗣 <b>Leader</b>\n\n{}", escape(text)))
 }
 
-/// One team's line in `/status`, or its detail inside its topic, from
-/// `status::summary`.
-pub fn status(task: &str, running: bool, summary: &serde_json::Value, detail: bool) -> String {
+/// The application a team works on, as the user names it: its repositories.
+pub fn application(config: &TaskConfig) -> String {
+    if config.repos.is_empty() {
+        return config.id.clone();
+    }
+    let names: Vec<&str> = config.repos.iter().map(|repo| repo.name.as_str()).collect();
+    names.join(" + ")
+}
+
+/// The teams whose workspace is closed, in one line of `/status`.
+pub fn closed(teams: &[TaskConfig]) -> String {
+    let names: Vec<String> = teams
+        .iter()
+        .map(|config| {
+            format!(
+                "{} ({})",
+                escape(&application(config)),
+                escape(&config.branch)
+            )
+        })
+        .collect();
+    format!("<i>Closed: {}</i>", names.join(", "))
+}
+
+/// One team in `/status`, its application first and its branch under it; in
+/// detail inside its topic. From `status::summary`.
+pub fn status(
+    config: &TaskConfig,
+    running: bool,
+    summary: &serde_json::Value,
+    detail: bool,
+) -> String {
     let steps = summary["steps"].as_array().cloned().unwrap_or_default();
     let done = steps
         .iter()
@@ -245,10 +295,11 @@ pub fn status(task: &str, running: bool, summary: &serde_json::Value, detail: bo
         .collect();
     let mark = if running { "▶" } else { "⏸" };
     let mut text = format!(
-        "{mark} <b>{}</b> · {} · {done}/{total} steps · {} working",
-        escape(task),
+        "{mark} <b>{}</b> · {} · {done}/{total} steps · {} working\n<i>{}</i>",
+        escape(&application(config)),
         if running { "running" } else { "stopped" },
-        working.len()
+        working.len(),
+        escape(&config.branch)
     );
     if detail {
         if let Some(phase) = summary["phase"].as_str() {
@@ -334,10 +385,22 @@ mod tests {
                 id: "p7".into(),
                 tool: "application_workflow".into(),
                 effect: crate::state::Effect::External,
-                arguments: "{\"action\":\"preview_start\"}".into(),
+                title: "Start a preview".into(),
+                facts: vec!["Runs for 4 hours.".into()],
+                asked_at: Some(0),
+                arguments: format!("{{\"action\":\"{}\"}}", "<".repeat(5000)),
             }),
         );
-        assert!(item_text(&permission).contains("<code>{\"action\":\"preview_start\"}</code>"));
+        let text = item_text(&permission);
+        assert!(
+            text.starts_with("🔐 <b>The leader asks: Start a preview</b>\n\n• Runs for 4 hours."),
+            "{text}"
+        );
+        assert!(text.contains("days ago."), "since when it waits: {text}");
+        assert!(
+            text.ends_with("</blockquote>"),
+            "a long call is cut inside its tag: {text}"
+        );
         assert_eq!(buttons(&permission)[0][0].1, Choice::Allow);
 
         let approval = item(
@@ -357,6 +420,32 @@ mod tests {
             buttons(&question).is_empty(),
             "a question is answered by a reply"
         );
+    }
+
+    fn team(id: &str, branch: &str, repos: &[&str]) -> TaskConfig {
+        let mut text = format!("id = \"{id}\"\nbranch = \"{branch}\"\nworkspace = \"dev-a\"\n");
+        for repo in repos {
+            text.push_str(&format!(
+                "[[repos]]\nname = \"{repo}\"\nworktree = \"/tmp/{repo}\"\n"
+            ));
+        }
+        toml::from_str(&text).unwrap()
+    }
+
+    #[test]
+    fn a_team_is_named_by_its_application_and_its_branch_comes_second() {
+        let owl = team("feat-refactor", "feat/refactor", &["Owl"]);
+        let text = status(&owl, true, &serde_json::json!({}), false);
+        assert!(text.starts_with("▶ <b>Owl</b> · running"), "{text}");
+        assert!(text.ends_with("\n<i>feat/refactor</i>"), "{text}");
+        assert!(!text.contains("feat-refactor"), "no task id: {text}");
+
+        assert_eq!(
+            application(&team("t", "b", &["api", "front"])),
+            "api + front"
+        );
+        assert_eq!(application(&team("t", "b", &[])), "t");
+        assert_eq!(closed(&[owl]), "<i>Closed: Owl (feat/refactor)</i>");
     }
 
     #[test]

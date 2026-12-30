@@ -253,6 +253,16 @@ fn team_card(home: &Home, id: &str) -> String {
     )
 }
 
+/// Whether the team's workspace is open: old tasks and benchmarks are not.
+pub fn workspace_is_open(
+    devws: &dyn crate::devws::Devws,
+    config: &crate::task::TaskConfig,
+) -> bool {
+    devws
+        .pane_with_role(&config.workspace, "agent")
+        .is_ok_and(|pane| pane.is_some())
+}
+
 /// The teams: the ones whose workspace runs first, then the others (old
 /// tasks, benchmarks), quieter.
 fn teams_page(home: &Home, devws: &dyn crate::devws::Devws) -> Result<String> {
@@ -260,14 +270,7 @@ fn teams_page(home: &Home, devws: &dyn crate::devws::Devws) -> Result<String> {
     for id in home.task_ids()? {
         let runs = Task::open(home, &id)
             .and_then(|task| task.config())
-            .ok()
-            .and_then(|config| {
-                devws
-                    .pane_with_role(&config.workspace, "agent")
-                    .ok()
-                    .flatten()
-            })
-            .is_some();
+            .is_ok_and(|config| workspace_is_open(devws, &config));
         let card = team_card(home, &id);
         if runs {
             running.push_str(&card);
