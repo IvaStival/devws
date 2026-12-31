@@ -248,6 +248,9 @@ pub struct Navigation {
     /// The leader's approval the user is undoing: what they write is their
     /// note with it, and Enter undoes it, even with nothing written.
     pub undoing: Option<String>,
+    /// The plan revision the user is saying no to: what they write goes to
+    /// the leader with it, and Enter sends it, even with nothing written.
+    pub declining: Option<String>,
     /// The last one was sent: the details say so until the next key.
     pub sent: bool,
 }
@@ -263,6 +266,7 @@ impl Navigation {
             expanded: false,
             compose: None,
             undoing: None,
+            declining: None,
             sent: false,
         }
     }
@@ -1500,9 +1504,13 @@ fn approval_entry(approval: &crate::board::Approval) -> Entry {
     for change in &approval.changes {
         detail.push_str(&format!("- {change}\n"));
     }
-    detail.push_str("\nAnswer the leader: yes or no, and ask it anything you need explained.");
+    detail.push_str(
+        "\ny: yes, approve it\nx: no, with your words for the leader if you like\nAsk the leader in its pane anything you need explained.",
+    );
+    // Its own prefix: `approval:<id>` is a decision the leader made, and
+    // `y` there means OK, which a revision number does not name.
     Entry::text(
-        format!("approval:{}", approval.revision),
+        format!("revision:{}", approval.revision),
         String::new(),
         detail,
         true,
@@ -3111,6 +3119,10 @@ pub fn screen_map(
                 .flatten()
                 .map(|(y, _)| *y);
             let message = match (&nav.compose, crate::leader::About::from_id(&entry.id)) {
+                (Some(text), _) if nav.declining.is_some() => Message::Field {
+                    title: "No: your words for the leader (Enter sends · Esc cancels)",
+                    text,
+                },
                 (Some(text), _) if nav.undoing.is_some() => Message::Field {
                     title: "Undo: your words for the leader (Enter undoes · Esc cancels)",
                     text,
