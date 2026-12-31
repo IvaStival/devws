@@ -203,6 +203,11 @@ revision waiting for you, leader calls waiting for your authorization, and
 agents waiting or gone. Agents' questions, steps to review and the leader's
 backlog are the leader's work and stay under the CTO.
 
+A plan revision's row (`revision:<number>`) is answered on it, with its
+details open or not: `y` approves it, `x` says no, with your words for the
+leader if you like (Enter sends, even with nothing written). Both go to the
+leader through `needs_you::answer`, as Telegram's and the page's buttons do.
+
 A designer's quick round (the built-in `designer`, see
 [VALIDATION.md](VALIDATION.md#quick-rounds-the-built-in-designer)) pops its
 contact sheet up over the panels once, when the board runs in tmux

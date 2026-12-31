@@ -171,6 +171,10 @@ enum Action {
     ApprovalOk(String),
     /// The user undoes the leader's approval, with their words.
     ApprovalUndo(String, Option<String>),
+    /// The user approves the plan revision only they may approve.
+    RevisionYes(String),
+    /// The user does not approve the plan revision, with their words.
+    RevisionNo(String, Option<String>),
     ToggleOpenCode(String),
     /// Open the model picker of a group's agents on an account.
     ChooseModel(Group, String),
@@ -1600,6 +1604,14 @@ impl Interaction {
                 KeyCode::Esc => {
                     self.nav.compose = None;
                     self.nav.undoing = None;
+                    self.nav.declining = None;
+                }
+                // Saying no takes Enter with nothing written too.
+                KeyCode::Enter if self.nav.declining.is_some() => {
+                    let note = text.trim().to_string();
+                    self.nav.compose = None;
+                    let revision = self.nav.declining.take().expect("checked above");
+                    return Action::RevisionNo(revision, (!note.is_empty()).then_some(note));
                 }
                 // Undoing takes Enter with nothing written too.
                 KeyCode::Enter if self.nav.undoing.is_some() => {
@@ -1661,6 +1673,17 @@ impl Interaction {
             // A dialog's text cannot be selected (the board takes the mouse):
             // y copies all of it.
             KeyCode::Char('y') if self.help => return Action::CopyText(HELP.to_string()),
+            // A revision is answered with y, its details open or not: its
+            // text says so, and copying it there answered nothing.
+            KeyCode::Char('y') if revision_row(self.nav.selected.as_deref()).is_some() => {
+                let revision = revision_row(self.nav.selected.as_deref()).expect("checked above");
+                return Action::RevisionYes(revision);
+            }
+            KeyCode::Char('x') if revision_row(self.nav.selected.as_deref()).is_some() => {
+                self.nav.detail = true;
+                self.nav.declining = revision_row(self.nav.selected.as_deref());
+                self.nav.compose = Some(String::new());
+            }
             KeyCode::Char('y') if self.nav.detail => {
                 if let Some(entry) = selected_entry(&self.nav, entries) {
                     return Action::CopyText(entry.detail.clone());
@@ -2209,6 +2232,26 @@ fn screen_loop(
                             loader.refresh();
                         })
                     }
+                    Action::RevisionYes(revision) => crate::needs_you::answer(
+                        task,
+                        &format!("approval:{revision}"),
+                        Some("approve"),
+                        "",
+                    )
+                    .map(|()| {
+                        ui.nav.sent = true;
+                        loader.refresh();
+                    }),
+                    Action::RevisionNo(revision, note) => crate::needs_you::answer(
+                        task,
+                        &format!("approval:{revision}"),
+                        Some("reject"),
+                        note.as_deref().unwrap_or_default(),
+                    )
+                    .map(|()| {
+                        ui.nav.sent = true;
+                        loader.refresh();
+                    }),
                     Action::OpenSlice(id) => match board.slices.iter().find(|card| card.id == id) {
                         Some(card)
                             if !matches!(card.kind, crate::slices::CardKind::Questions(_)) =>
@@ -2513,6 +2556,11 @@ fn shown_accounts(board: &Board) -> Vec<String> {
 /// The leader's approval a row is of (`approval:<id>`).
 fn approval_row(selected: Option<&str>) -> Option<String> {
     selected?.strip_prefix("approval:").map(str::to_string)
+}
+
+/// The plan revision a row waits on your answer for (`revision:<number>`).
+fn revision_row(selected: Option<&str>) -> Option<String> {
+    selected?.strip_prefix("revision:").map(str::to_string)
 }
 
 fn toggle_codex_team(task: &Task, board: &mut Board) -> Result<()> {
@@ -3659,6 +3707,49 @@ mod tests {
         assert_eq!(
             ui.key(KeyCode::Char('y'), &board, &entries, 10),
             Action::CopyText(HELP.to_string())
+        );
+    }
+
+    #[test]
+    fn y_and_x_answer_a_plan_revision_open_or_not() {
+        let mut board = board_view::tests::board();
+        board.approval = Some(crate::board::Approval {
+            revision: 1,
+            why: "it is the first baseline".into(),
+            changes: vec!["Adds the menu-bar shell".into()],
+        });
+        let entries = board_view::entries(&board, View::Overview, false, &[], None);
+        let mut ui = Interaction::new(View::Overview);
+        ui.nav.reconcile(&entries);
+        let row = entries
+            .iter()
+            .position(|entry| entry.id == "revision:1")
+            .expect("the revision is listed under its own id");
+        ui.nav.index = row;
+        ui.nav.selected = Some("revision:1".into());
+        assert_eq!(
+            ui.key(KeyCode::Char('y'), &board, &entries, 10),
+            Action::RevisionYes("1".into())
+        );
+        ui.nav.detail = true;
+        assert_eq!(
+            ui.key(KeyCode::Char('y'), &board, &entries, 10),
+            Action::RevisionYes("1".into()),
+            "y answers it with its details open too"
+        );
+        ui.key(KeyCode::Char('x'), &board, &entries, 10);
+        for character in "drop M7".chars() {
+            ui.key(KeyCode::Char(character), &board, &entries, 10);
+        }
+        assert_eq!(
+            ui.key(KeyCode::Enter, &board, &entries, 10),
+            Action::RevisionNo("1".into(), Some("drop M7".into()))
+        );
+        ui.key(KeyCode::Char('x'), &board, &entries, 10);
+        assert_eq!(
+            ui.key(KeyCode::Enter, &board, &entries, 10),
+            Action::RevisionNo("1".into(), None),
+            "Enter says no with nothing written"
         );
     }
 

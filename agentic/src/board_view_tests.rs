@@ -2163,7 +2163,7 @@ fn a_revision_waiting_for_you_shows_what_it_changes() {
         ],
     });
     let rows = entries(&board, View::Overview, false, &[], None);
-    let row = rows.iter().find(|entry| entry.id == "approval:49").unwrap();
+    let row = rows.iter().find(|entry| entry.id == "revision:49").unwrap();
     assert_eq!(
         row.label,
         "◆ revision 49 waits for your yes or no (2 changes)"
@@ -2186,13 +2186,18 @@ fn a_revision_waiting_for_you_shows_what_it_changes() {
         "{}",
         row.detail
     );
+    assert!(
+        row.detail.contains("y: yes, approve it"),
+        "the keys that answer it are named: {}",
+        row.detail
+    );
     let heading = rows
         .iter()
         .position(|entry| entry.id == "heading:NEEDS YOU")
         .unwrap();
     let at = rows
         .iter()
-        .position(|entry| entry.id == "approval:49")
+        .position(|entry| entry.id == "revision:49")
         .unwrap();
     assert!(heading < at, "it is under NEEDS YOU");
 }
